@@ -8,6 +8,7 @@
   overflow: hidden;
   pointer-events: none;
   user-select: none;
+  mask-image: linear-gradient(to right, #000 12%, transparent 22% 78%, #000 88%);
 }
 
 .claros-hero-symbol {
@@ -280,6 +281,12 @@
   .claros-hero-symbol--two,
   .claros-hero-symbol--six,
   .claros-hero-symbol--twenty-four {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .claros-hero-symbols {
     display: none;
   }
 }

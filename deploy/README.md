@@ -2,12 +2,12 @@
 
 Claros currently runs as the adopted public Cloud Run service `claros` in
 `us-central1`. FastAPI serves the Vite build and `/api/v2`; a private GCS bucket
-is the only assignment truth. The deployment pipeline builds once, scans the
-image, deploys its immutable Artifact Registry digest for staging validation,
-proves assignment persistence across a new Cloud Run revision, and can then
-owner-approve that exact digest for production. Both environment variables
-target the one authorized service until the owner deliberately provisions a
-separate service. Source checkout and container builds run remotely; no
+is the only assignment truth. The deployment pipeline builds once, scans the image, and promotes its immutable
+Artifact Registry digest through a manual owner-approved production job. When
+a distinct staging service exists, the pipeline first deploys there and checks
+assignment persistence across a second revision. The currently configured
+service names are identical, so the workflow skips staging to protect public
+traffic from an automatic deployment. Source checkout and container builds run remotely; no
 developer workstation Docker daemon is part of the acceptance path.
 
 The owner-only values and console actions are reduced to
@@ -119,9 +119,12 @@ CLAROS_OPENAI_API_KEY_VERSION
 ```
 
 Make the `production` GitHub environment require an approving reviewer. A push
-to the configured deployment branch builds and tests staging. Production runs
-only from a manual dispatch with `promote_to_production` selected, after the
-staging job from that same run passes.
+to the configured deployment branch builds and scans the image. A separate
+staging service, when configured, verifies persistence before production can
+proceed. Production requires a manual dispatch with
+`promote_to_production` selected and approval in the production environment.
+With the shared service, run the independent container and browser gates
+before dispatching production.
 
 All third-party actions are pinned to full commit SHAs. The pipeline performs a
 source/IaC/secret scan, publishes BuildKit provenance and SBOM attestations,
@@ -210,3 +213,9 @@ the deployed staging workflow both pass, including live GCS persistence, Cloud
 Run revision persistence, ownership isolation, and proxy-identity behavior.
 Cloud Run, Artifact Registry, and private GCS remain the only production
 deployment architecture.
+
+## Updating the public origin
+
+For the adopted service, the workflow uses the URL advertised by Cloud Run unless the GitHub environment or repository defines CLAROS_PUBLIC_ORIGIN. Both jobs must use the same origin when they target the same service. Set the variable on both only after the custom domain mapping and HTTPS certificate are ready. The exact origin governs host validation, API browser mutations, and the release smoke. An existing target service is required.
+
+Record the previous revision and traffic before activating a new origin. To recover a single-revision service, use gcloud run services update-traffic with --to-revisions set to the previous revision at 100%, and restore the origin variable if it changed.

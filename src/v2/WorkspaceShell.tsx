@@ -375,8 +375,9 @@ export default function WorkspaceShell({
             actor.send({
               type: "ANALYSIS_FAILED",
               error: {
-                code: "analysis_failed",
+                code: payload.warnings?.[0]?.code ?? "analysis_failed",
                 message:
+                  payload.warnings?.[0]?.message ??
                   "This worksheet could not be checked. Try another PDF.",
                 recoverable: true,
               },
@@ -1184,8 +1185,10 @@ export default function WorkspaceShell({
         actor.send({
           type: "ANALYSIS_FAILED",
           error: {
-            code: "analysis_failed",
-            message: "This worksheet could not be checked. Try another PDF.",
+            code: payload.warnings?.[0]?.code ?? "analysis_failed",
+            message:
+              payload.warnings?.[0]?.message ??
+              "This worksheet could not be checked. Try another PDF.",
             recoverable: true,
           },
         });

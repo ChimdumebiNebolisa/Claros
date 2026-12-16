@@ -209,9 +209,9 @@ overwrite source content.
 
 Export reloads the immutable source generation, current confirmed answers, and
 their evidence and revalidates every hash and placement before invoking the
-selected renderer. `CLAROS_PDF_ENGINE=current|openpdf` is explicit; `current`
-remains the deployment default until a separately authorized production
-selection. Selecting `openpdf` verifies Java 21+, the shaded worker JAR, the
+selected renderer. `CLAROS_PDF_ENGINE=current|openpdf` is explicit. The grant
+readiness release candidate selects `openpdf` in the Cloud Run manifest.
+Selecting `openpdf` verifies Java 21+, the shaded worker JAR, the
 allowlisted Noto Sans font, and qpdf during application startup. Missing
 dependencies fail startup, and there is no silent renderer fallback.
 

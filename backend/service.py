@@ -922,6 +922,12 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=manifest.version,
             )
+        self._check_rate_limit(
+            scope="rephrase-service",
+            subject="all",
+            limit=30,
+            window_seconds=3_600,
+        )
         physical_ir = await self._run_storage(
             partial(self._load_ir, manifest), version=manifest.version
         )
@@ -1430,6 +1436,12 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=versioned.manifest.version,
             )
+        self._check_rate_limit(
+            scope="realtime-service",
+            subject="all",
+            limit=12,
+            window_seconds=3_600,
+        )
         candidate = question.current_candidate
         context = RealtimeSessionContext(
             assignment_id=versioned.manifest.assignment_id,
@@ -1777,6 +1789,8 @@ class AssignmentApplicationService:
             )
             if code == "analysis_timeout":
                 message = "Worksheet checking took too long. Try again."
+            elif code in {"semantic_provider_unavailable", "semantic_timeout"}:
+                message = "Worksheet checking is temporarily unavailable. Try the same PDF later."
             return [SafeWarning(code=code, message=message)]
         if inline < len(manifest.questions):
             return [

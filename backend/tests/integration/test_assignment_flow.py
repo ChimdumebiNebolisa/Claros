@@ -483,7 +483,7 @@ def test_semantic_provider_failure_preserves_safe_assignment_state_and_logs(
     assert payload["warnings"] == [
         {
             "code": "semantic_provider_unavailable",
-            "message": "Claros could not safely check this worksheet. Try another PDF.",
+            "message": "Worksheet checking is temporarily unavailable. Try the same PDF later.",
         }
     ]
     persisted = service.manifests.load(payload["assignment_id"]).manifest

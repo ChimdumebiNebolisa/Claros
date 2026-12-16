@@ -117,7 +117,9 @@ def test_cloud_run_template_freezes_the_p0_envelope_and_secret_boundaries() -> N
     assert service.count("path: /health") == 2
     assert "name: CLAROS_ENVIRONMENT\n              value: production" in service
     assert "name: CLAROS_STORAGE_BACKEND\n              value: gcs" in service
-    assert "name: CLAROS_PDF_ENGINE\n              value: current" in service
+    assert "name: CLAROS_PDF_ENGINE\n              value: openpdf" in service
+    assert "name: CLAROS_SEMANTIC_ENGINE\n              value: openai" in service
+    assert "name: CLAROS_REALTIME_ENGINE\n              value: openai" in service
     assert "name: claros-cookie-secret" in service
     assert "name: claros-review-token-secret" in service
     assert "name: claros-openai-api-key" in service

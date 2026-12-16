@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       promote_to_production:
-        description: Promote the staging-tested image digest to production
+        description: Promote the checked image digest to production
         required: true
         default: false
         type: boolean
@@ -175,6 +175,7 @@ jobs:
           retention-days: 30
 
   staging:
+    if: ${{ vars.CLAROS_STAGING_SERVICE != vars.CLAROS_PRODUCTION_SERVICE }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -207,6 +208,7 @@ jobs:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION }}
           SERVICE_NAME: ${{ vars.CLAROS_STAGING_SERVICE }}
+          PUBLIC_ORIGIN: ${{ vars.CLAROS_PUBLIC_ORIGIN }}
           GCS_BUCKET: ${{ vars.CLAROS_GCS_BUCKET }}
           COOKIE_SECRET_VERSION: ${{ vars.CLAROS_COOKIE_SECRET_VERSION }}
           REVIEW_SECRET_VERSION: ${{ vars.CLAROS_REVIEW_TOKEN_SECRET_VERSION }}
@@ -214,28 +216,18 @@ jobs:
         run: |
           set -euo pipefail
           state_file="$(mktemp)"
-          bootstrap_yaml="$(mktemp)"
           service_yaml="$(mktemp)"
-          rm -f "$state_file" "$bootstrap_yaml" "$service_yaml"
-          trap 'rm -f "$state_file" "$bootstrap_yaml" "$service_yaml"' EXIT
+          rm -f "$state_file" "$service_yaml"
+          trap 'rm -f "$state_file" "$service_yaml"' EXIT
 
-          python scripts/gate3-container-render.py \
-            --output "$bootstrap_yaml" \
-            --project-id "$PROJECT_ID" \
-            --region "$REGION" \
-            --service-name "$SERVICE_NAME" \
-            --image-uri "$IMAGE_URI" \
-            --gcs-bucket "$GCS_BUCKET" \
-            --public-origin "https://bootstrap.invalid" \
-            --release-sha "$GITHUB_SHA" \
-            --cookie-secret-version "$COOKIE_SECRET_VERSION" \
-            --review-secret-version "$REVIEW_SECRET_VERSION" \
-            --openai-secret-version "$OPENAI_SECRET_VERSION"
-          gcloud run services replace "$bootstrap_yaml" \
-            --project "$PROJECT_ID" --region "$REGION" --quiet
+          service_url="$PUBLIC_ORIGIN"
+          if [[ -z "$service_url" ]]; then
+            service_url="$(gcloud run services describe "$SERVICE_NAME" \
+              --project "$PROJECT_ID" --region "$REGION" --format=json | \
+              python scripts/gate3-public-url.py select --service-name "$SERVICE_NAME" \
+                --region "$REGION")"
+          fi
 
-          service_url="$(gcloud run services describe "$SERVICE_NAME" \
-            --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
           python scripts/gate3-container-render.py \
             --output "$service_yaml" \
             --project-id "$PROJECT_ID" \
@@ -281,7 +273,12 @@ jobs:
             --base-url "$service_url" --state-file "$state_file"
 
   production:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_to_production == true }}
+    if: >-
+      ${{ always() && github.event_name == 'workflow_dispatch' &&
+          inputs.promote_to_production && needs.build.result == 'success' &&
+          (needs.staging.result == 'success' ||
+            (needs.staging.result == 'skipped' &&
+              vars.CLAROS_STAGING_SERVICE == vars.CLAROS_PRODUCTION_SERVICE)) }}
     needs:
       - build
       - staging
@@ -316,6 +313,7 @@ jobs:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION }}
           SERVICE_NAME: ${{ vars.CLAROS_PRODUCTION_SERVICE }}
+          PUBLIC_ORIGIN: ${{ vars.CLAROS_PUBLIC_ORIGIN }}
           GCS_BUCKET: ${{ vars.CLAROS_GCS_BUCKET }}
           COOKIE_SECRET_VERSION: ${{ vars.CLAROS_COOKIE_SECRET_VERSION }}
           REVIEW_SECRET_VERSION: ${{ vars.CLAROS_REVIEW_TOKEN_SECRET_VERSION }}
@@ -323,27 +321,17 @@ jobs:
         run: |
           set -euo pipefail
           state_file="$(mktemp)"
-          bootstrap_yaml="$(mktemp)"
           service_yaml="$(mktemp)"
-          rm -f "$state_file" "$bootstrap_yaml" "$service_yaml"
-          trap 'rm -f "$state_file" "$bootstrap_yaml" "$service_yaml"' EXIT
+          rm -f "$state_file" "$service_yaml"
+          trap 'rm -f "$state_file" "$service_yaml"' EXIT
 
-          python scripts/gate3-container-render.py \
-            --output "$bootstrap_yaml" \
-            --project-id "$PROJECT_ID" \
-            --region "$REGION" \
-            --service-name "$SERVICE_NAME" \
-            --image-uri "$IMAGE_URI" \
-            --gcs-bucket "$GCS_BUCKET" \
-            --public-origin "https://bootstrap.invalid" \
-            --release-sha "$GITHUB_SHA" \
-            --cookie-secret-version "$COOKIE_SECRET_VERSION" \
-            --review-secret-version "$REVIEW_SECRET_VERSION" \
-            --openai-secret-version "$OPENAI_SECRET_VERSION"
-          gcloud run services replace "$bootstrap_yaml" \
-            --project "$PROJECT_ID" --region "$REGION" --quiet
-          service_url="$(gcloud run services describe "$SERVICE_NAME" \
-            --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
+          service_url="$PUBLIC_ORIGIN"
+          if [[ -z "$service_url" ]]; then
+            service_url="$(gcloud run services describe "$SERVICE_NAME" \
+              --project "$PROJECT_ID" --region "$REGION" --format=json | \
+              python scripts/gate3-public-url.py select --service-name "$SERVICE_NAME" \
+                --region "$REGION")"
+          fi
 
           python scripts/gate3-container-render.py \
             --output "$service_yaml" \
@@ -364,7 +352,7 @@ jobs:
             --project "$PROJECT_ID" --region "$REGION" \
             --format='value(spec.template.spec.containers[0].image)')"
           if [[ "$deployed_image" != "$IMAGE_URI" ]]; then
-            echo "Production revision does not use the staging-tested digest" >&2
+            echo "Production revision does not use the checked digest" >&2
             exit 1
           fi
           python scripts/gate3-container-staging-smoke.py seed \
