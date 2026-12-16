@@ -54,17 +54,17 @@ class ProviderDeadlineStore(SleepingMissingStore):
         raise TimeoutError("private provider deadline detail")
 
 
-class DelayedCreateStore:
-    def __init__(self, delegate: LocalObjectStore, delay_seconds: float) -> None:
-        self.delegate = delegate
-        self.delay_seconds = delay_seconds
+class TimedCreateStore(LocalObjectStore):
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.elapsed_seconds = 0.0
+
+    def clock(self) -> float:
+        return self.elapsed_seconds
 
     def create(self, *args: Any, **kwargs: Any) -> Any:
-        time.sleep(self.delay_seconds)
-        return self.delegate.create(*args, **kwargs)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.delegate, name)
+        self.elapsed_seconds += 0.1
+        return super().create(*args, **kwargs)
 
 
 class BudgetCapturingExecutor:
@@ -294,13 +294,12 @@ async def test_mutation_timeout_settles_before_the_request_can_return(tmp_path: 
 def test_assignment_uses_one_composite_budget_and_preserves_failed_state(tmp_path: Path) -> None:
     settings = _settings(tmp_path / "objects")
     executor = BudgetCapturingExecutor()
+    store = TimedCreateStore(settings.local_storage_path)
     service = AssignmentApplicationService(
         settings=settings,
-        store=DelayedCreateStore(  # type: ignore[arg-type]
-            LocalObjectStore(settings.local_storage_path),
-            delay_seconds=0.1,
-        ),
+        store=store,
         document_executor=executor,  # type: ignore[arg-type]
+        monotonic=store.clock,
         document_timeout_seconds=0.6,
         storage_timeout_seconds=0.6,
         request_timeout_seconds=0.6,

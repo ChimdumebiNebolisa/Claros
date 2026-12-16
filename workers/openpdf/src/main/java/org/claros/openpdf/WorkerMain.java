@@ -164,8 +164,9 @@ public final class WorkerMain {
             canvas.beginMarkedContentSequence(new PdfName("ClarosAnswer"));
             canvas.beginText();
             canvas.setFontAndSize(font, (float) (line.fontSizeMpt() / 1000.0 / page.userUnit()));
+            // Worksheet coordinates increase downward, but glyph coordinates increase upward.
             canvas.setTextMatrix(
-                    transform[0], transform[1], transform[2], transform[3],
+                    transform[0], transform[1], -transform[2], -transform[3],
                     (float) (applyX(transform, line.xMpt(), line.baselineYMpt())
                             / 1000.0 / page.userUnit()),
                     (float) (applyY(transform, line.xMpt(), line.baselineYMpt())

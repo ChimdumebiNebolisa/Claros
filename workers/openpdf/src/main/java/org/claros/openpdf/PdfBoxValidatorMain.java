@@ -270,7 +270,8 @@ public final class PdfBoxValidatorMain {
                 GlyphPosition position = page.positionAt(offset);
                 double expectedX = line.xMpt() / 1000.0;
                 double expectedY = line.baselineYMpt() / 1000.0;
-                if (Math.hypot(position.x() - expectedX, position.y() - expectedY) > 1.25) {
+                if (!position.upright()
+                        || Math.hypot(position.x() - expectedX, position.y() - expectedY) > 1.25) {
                     throw new ValidationFailure("placement_exact");
                 }
                 offset += line.text().length();
@@ -617,7 +618,7 @@ public final class PdfBoxValidatorMain {
             List<Double> bleedBox, List<Double> artBox, int rotation, float userUnit) {
     }
 
-    private record GlyphPosition(String text, float x, float y) {
+    private record GlyphPosition(String text, float x, float y, boolean upright) {
     }
 
     private record GeneratedPageText(String characters, List<GlyphPosition> positions) {
@@ -644,7 +645,11 @@ public final class PdfBoxValidatorMain {
             String unicode = position.getUnicode();
             if (unicode != null) {
                 text.append(unicode);
-                positions.add(new GlyphPosition(unicode, position.getXDirAdj(), position.getYDirAdj()));
+                var matrix = position.getTextMatrix();
+                boolean upright = matrix.getScaleX() > 0 && matrix.getScaleY() > 0
+                        && matrix.getShearX() == 0 && matrix.getShearY() == 0;
+                positions.add(new GlyphPosition(
+                        unicode, position.getXDirAdj(), position.getYDirAdj(), upright));
             }
             super.processTextPosition(position);
         }
