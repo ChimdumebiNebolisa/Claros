@@ -163,7 +163,7 @@ def main() -> None:
         restored = CloudflareSmokeClient(
             BASE_URL, allow_http=True, owner_cookie=client.owner_cookie_value()
         )
-        smoke["verify_persisted_flow"](restored, evidence)
+        smoke["verify_persisted_flow"](restored, evidence, edge_health=True)
         smoke["assert_cross_owner_denied"](restored, evidence)
         for item in evidence:
             source = restored.request(
@@ -173,6 +173,13 @@ def main() -> None:
                 step="recheck original source",
             ).body
             assert source == before[item.assignment_id]
+            export = restored.request(
+                "GET",
+                f"/api/v2/assignments/{item.assignment_id}/exports/{item.export_id}/download",
+                expected_status=200,
+                step="recheck exported PDF",
+            ).body
+            assert export == (OUTPUT / f"completed-{item.expected_placement}.pdf").read_bytes()
         assert edge.get("/__smoke/running").json() is True
 
     result = {
@@ -183,6 +190,7 @@ def main() -> None:
         "observed_idle_sleep": observed_idle_sleep,
         "observed_restart": "passed",
         "source_bytes_preserved": True,
+        "export_bytes_preserved": True,
         "placements": sorted(item.expected_placement for item in evidence),
     }
     (OUTPUT / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

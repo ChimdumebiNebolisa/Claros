@@ -273,14 +273,15 @@ def verify_pdf_reopens(pdf_bytes: bytes, *, minimum_pages: int) -> int:
     return page_count
 
 
-def assert_health_and_shell(client: HttpClient) -> None:
+def assert_health_and_shell(client: HttpClient, *, edge_health: bool = False) -> None:
     health = client.request("GET", "/health", expected_status=200, step="health check")
-    if health.json_object() != {"status": "ok"}:
+    expected_health = {"status": "ok", "layer": "edge"} if edge_health else {"status": "ok"}
+    if health.json_object() != expected_health:
         raise RuntimeError("health response was not the stable contract")
     shell = client.request("GET", "/app", expected_status=200, step="application shell")
     html = shell.body.decode("utf-8")
     if '<div id="root"></div>' not in html:
-        raise RuntimeError("FastAPI did not serve the Vite application shell")
+        raise RuntimeError("service did not serve the Vite application shell")
     if shell.headers.get("x-content-type-options") != "nosniff":
         raise RuntimeError("application shell omitted security headers")
 
@@ -564,8 +565,10 @@ def run_full_typed_flow(
     ]
 
 
-def verify_persisted_flow(client: HttpClient, evidence: list[AssignmentEvidence]) -> None:
-    assert_health_and_shell(client)
+def verify_persisted_flow(
+    client: HttpClient, evidence: list[AssignmentEvidence], *, edge_health: bool = False
+) -> None:
+    assert_health_and_shell(client, edge_health=edge_health)
     if {item.expected_placement for item in evidence} != {"inline", "appendix"}:
         raise RuntimeError("persistence evidence must cover inline and appendix outcomes")
     for item in evidence:
