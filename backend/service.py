@@ -206,6 +206,7 @@ from backend.storage import (
     physical_ir_object_key,
     source_object_key,
 )
+from backend.storage.r2 import R2ObjectStore
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SAMPLES = {
@@ -2112,6 +2113,8 @@ def build_assignment_service(settings: Settings) -> AssignmentApplicationService
     store: ObjectStore
     if settings.storage_backend == "gcs":
         store = GCSObjectStore(cast(str, settings.gcs_bucket))
+    elif settings.storage_backend == "r2":
+        store = R2ObjectStore()
     else:
         store = LocalObjectStore(settings.local_storage_path)
     current_engine = DocumentProcessExecutor()

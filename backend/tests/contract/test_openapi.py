@@ -257,7 +257,7 @@ def test_health_is_small_and_does_not_require_storage() -> None:
 
 
 def test_production_configuration_rejects_local_storage_and_default_secrets() -> None:
-    with pytest.raises(ValidationError, match="production requires GCS storage"):
+    with pytest.raises(ValidationError, match="production requires GCS or R2 storage"):
         Settings(environment="production", storage_backend="local")
 
     with pytest.raises(ValidationError, match="cookie secret must be at least 32 UTF-8 bytes"):

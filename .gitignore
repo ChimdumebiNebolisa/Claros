@@ -41,3 +41,8 @@ evaluation/pdf_silver_benchmark/reports/
 
 .vercel
 .env*.local
+
+# Cloudflare local state and secrets
+.wrangler/
+.dev.vars
+.dev.vars.*

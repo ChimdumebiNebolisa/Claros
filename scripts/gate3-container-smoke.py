@@ -824,7 +824,7 @@ def assert_production_fails_closed(image: str) -> None:
     combined_output = f"{result.stdout}\n{result.stderr}"
     if result.returncode == 0:
         raise RuntimeError("production accepted a local storage configuration")
-    if "production requires GCS storage" not in combined_output:
+    if "production requires GCS or R2 storage" not in combined_output:
         diagnostic = " ".join(combined_output.split())[-2_000:]
         raise RuntimeError(
             "production rejected local storage with unexpected diagnostics "

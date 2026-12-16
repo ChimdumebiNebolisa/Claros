@@ -17,7 +17,7 @@ RATE_LIMIT_SIGNING_MATERIAL = "l" * 32
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"storage_backend": "local"}, "production requires GCS storage"),
+        ({"storage_backend": "local"}, "production requires GCS or R2 storage"),
         (
             {"storage_backend": "gcs"},
             "production requires CLAROS_GCS_BUCKET",
