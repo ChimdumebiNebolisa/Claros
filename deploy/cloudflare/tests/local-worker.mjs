@@ -5,10 +5,16 @@ export { ObjectMutations, PrivateStorage };
 
 // This entrypoint is only used by the loopback Wrangler smoke configuration.
 export class LocalClarosContainer extends ClarosContainer {
-  idleMs = 5_000;
+  get idleMs() {
+    return 5_000;
+  }
 
   running() {
     return this.ctx.container.running;
+  }
+
+  async stop() {
+    if (this.ctx.container.running) await this.ctx.container.destroy();
   }
 
   runtimeEnvironment(endsAt) {
@@ -28,6 +34,10 @@ export default {
     if (url.origin !== "http://127.0.0.1:18787") return new Response(null, { status: 404 });
     if (url.pathname === "/__smoke/running") {
       return Response.json(await env.CLAROS_CONTAINER.getByName("public").running());
+    }
+    if (url.pathname === "/__smoke/stop" && request.method === "POST") {
+      await env.CLAROS_CONTAINER.getByName("public").stop();
+      return new Response(null, { status: 204 });
     }
     if (url.pathname === "/__smoke/object") {
       if (!url.searchParams.get("key")?.startsWith("assignments/synthetic-smoke/")) {

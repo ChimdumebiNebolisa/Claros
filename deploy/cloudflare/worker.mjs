@@ -49,8 +49,18 @@ export class PrivateStorage extends WorkerEntrypoint {
 export class ClarosContainer extends DurableObject {
   starting;
   inFlight = 0;
-  idleMs = IDLE_MS;
   ready = false;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(this.idleMs));
+    }
+  }
+
+  get idleMs() {
+    return IDLE_MS;
+  }
 
   async fetch(request) {
     if (this.inFlight >= IN_FLIGHT_LIMIT) {

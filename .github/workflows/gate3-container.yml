@@ -189,7 +189,10 @@ jobs:
           trap 'kill "$dev_pid" 2>/dev/null || true' EXIT
           for attempt in {1..180}; do
             if curl --silent --fail --max-time 2 http://127.0.0.1:18787/health >/dev/null; then
-              python deploy/cloudflare/tests/smoke.py
+              if ! python deploy/cloudflare/tests/smoke.py; then
+                tail -n 60 output/cloudflare/dev.log
+                exit 1
+              fi
               exit 0
             fi
             if ! kill -0 "$dev_pid" 2>/dev/null; then

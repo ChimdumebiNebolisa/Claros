@@ -151,7 +151,13 @@ def main() -> None:
             ).body
             (OUTPUT / f"completed-{item.expected_placement}.pdf").write_bytes(downloaded)
 
-        eventually_stopped(edge)
+        # A status RPC counts as Durable Object activity, so leave the object
+        # alone before checking whether Wrangler stopped the idle container.
+        time.sleep(45)
+        observed_idle_sleep = edge.get("/__smoke/running").json() is False
+        if not observed_idle_sleep:
+            assert edge.post("/__smoke/stop").status_code == 204
+            eventually_stopped(edge)
         assert edge.get("/health").status_code == 200
         assert edge.get("/__smoke/running").json() is False
         restored = CloudflareSmokeClient(
@@ -174,7 +180,8 @@ def main() -> None:
         "cold_static_routes": "passed",
         "generation_race_and_stale_delete": "passed",
         "range_and_owner_isolation": "passed",
-        "observed_sleep_and_restart": "passed",
+        "observed_idle_sleep": observed_idle_sleep,
+        "observed_restart": "passed",
         "source_bytes_preserved": True,
         "placements": sorted(item.expected_placement for item in evidence),
     }

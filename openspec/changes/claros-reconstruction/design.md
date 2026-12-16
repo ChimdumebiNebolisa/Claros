@@ -133,7 +133,7 @@ and version, exact-text hash, placement hash, assignment version, and a 10-minut
 expiry. The first confirmation changes state once. An identical retry returns
 the original result; altered, stale, expired, or cross-boundary use fails.
 
-### 5. Persist anonymous ownership and immutable artifacts in GCS
+### 5. Persist anonymous ownership and immutable artifacts in private object storage
 
 Issue a signed `HttpOnly`, `SameSite=Lax` owner cookie and add `Secure` in the
 production HTTPS environment. Store an owner hash in the manifest rather than
@@ -141,7 +141,7 @@ a browser bearer secret. Require same-origin mutation requests and enforce
 owner binding on every assignment object.
 Same-browser reload restoration is P0; shareable or cross-device access is P1.
 
-Production uses private GCS objects:
+Both the Cloudflare candidate and the existing GCS deployment use private objects with the same keys:
 
 ```text
 assignments/{assignment_id}/source/original.pdf
@@ -152,12 +152,21 @@ assignments/{assignment_id}/exports/{export_id}/completed.pdf
 assignments/{assignment_id}/exports/{export_id}/manifest.json
 ```
 
-Create source, IR, and exports with `if_generation_match=0`; update manifests by
+Create source, IR, and exports with a create-only precondition. Update manifests by
 generation-aware compare-and-swap. Export IDs derive from assignment version so
 the same version is idempotent. A local filesystem adapter supports development
 and tests, but production startup fails when configured for local or in-memory
 storage. Anonymous assignments have a 24-hour absolute logical TTL; access
-stops at expiry and GCS lifecycle cleanup is best-effort.
+stops at expiry and object lifecycle cleanup is asynchronous.
+
+The Cloudflare Worker serves the frontend and an edge health response on the
+same public origin. Worksheet requests reach one named Container Durable Object.
+The Docker backend uses a private R2 binding through Container outbound HTTP
+interception. There is no public object endpoint. R2 object metadata carries a
+new generation on each write, including an identical-byte replacement. A
+per-key Durable Object serializes create, compare-and-swap and delete. This
+preserves stale-delete protection and source immutability across container
+replacement. Health and static requests leave the container asleep.
 
 Operational logs contain bounded identifiers, stages, timing, and error codes,
 never raw PDF/question/answer text, audio, transcript, provider payload,

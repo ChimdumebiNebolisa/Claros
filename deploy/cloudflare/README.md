@@ -1,0 +1,73 @@
+# Cloudflare deployment
+
+The Worker serves the Vite build on `https://useclaros.tech`. The public
+`/health` endpoint checks the Worker only and leaves the container asleep.
+Worksheet API requests use a single named Durable Object that starts the
+existing Docker backend as needed. The backend writes to a private R2 binding
+through a Container outbound HTTP intercept.
+
+## Verify before deploying
+
+Use Node 22, Python with the development requirements, and Docker on Linux
+or WSL for the native Wrangler smoke test.
+
+```sh
+npm ci
+npm run build
+node --test deploy/cloudflare/tests/router.test.mjs
+npx --yes wrangler@4.173.1 deploy --dry-run --config deploy/cloudflare/wrangler.toml
+npx --yes wrangler@4.173.1 dev --local --config deploy/cloudflare/tests/wrangler.toml
+```
+
+While the local Worker is running, use a second terminal.
+
+```sh
+python deploy/cloudflare/tests/smoke.py
+```
+
+The smoke config is loopback-only. It tests synthetic document storage,
+guarded writes and deletes, worksheet approval, both OpenPDF placements,
+owner isolation and container restart with Wrangler's local R2. The evidence
+records whether idle shutdown was observed or a controlled stop was needed.
+Live OpenAI and TLS require separate production checks.
+
+## Prepare resources
+
+1. Verify the Cloudflare account, Workers Paid and Containers access, and
+   remaining usage allowances. Add the domain to Cloudflare and confirm DNS
+   delegation before assigning the Worker custom domain.
+2. Create the private Standard R2 bucket named in the Worker config. Set and
+   verify the expiry rule for assignment objects. The API independently
+   enforces the 24-hour logical access window.
+
+   ```sh
+   npx --yes wrangler@4.173.1 r2 bucket lifecycle add claros-worksheets expire-assignments assignments/ --expire-days 2
+   npx --yes wrangler@4.173.1 r2 bucket lifecycle list claros-worksheets
+   ```
+
+3. Set `CLAROS_COOKIE_SECRET`, `CLAROS_REVIEW_TOKEN_SECRET`, and
+   `CLAROS_OPENAI_API_KEY` as Worker secrets. Generate the first two as separate
+   high-entropy values. Keep production secrets out of local config, command
+   arguments and the frontend. Keep the signing secrets across compatible
+   releases so existing anonymous sessions retain access.
+
+## Release and recovery
+
+Deploy with the checked-in config first. It leaves the worksheet API disabled.
+Verify HTTPS, canonical redirects and static pages. Enable traffic with
+`wrangler deploy --config deploy/cloudflare/wrangler.toml --var CLAROS_API_ENABLED:true`
+only after confirming authorized provider access and reviewing available usage.
+Run the browser and HTTP workflow with synthetic worksheets, including a
+container restart, a secure owner cookie and actual text and voice.
+
+The container has a 60-second timeout after its Durable Object becomes inactive.
+The API allows two concurrent requests and three
+ten-minute runtime windows per UTC day. Worker admission and application limits
+also cover requests, uploads, exports, rephrases and Realtime credentials.
+Monitor allocated Container time, Worker and read/write usage, and OpenAI
+usage separately. Published usage allowances are shared by the account.
+
+For an incident, redeploy with the checked-in API-disabled config to keep the
+landing page available. For rollback, retain the Worker version and its matching
+Container image. Keep the R2 bucket and signing secrets so compatible revisions
+can recover existing sessions.

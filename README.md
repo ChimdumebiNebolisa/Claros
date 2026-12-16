@@ -46,6 +46,6 @@ npm run test:e2e
 
 ## Architecture and user data
 
-React, XState and EmbedPDF drive the worksheet workspace. FastAPI owns signed sessions, document validation, question mapping, exact confirmation, placement and export. The OpenPDF path checks derivatives with qpdf and PDFBox before publication. Cloud Run serves one origin with a private GCS store. Local development uses the filesystem store.
+React, XState and EmbedPDF drive the worksheet workspace. FastAPI owns signed sessions, document validation, question mapping, exact confirmation, placement and export. The OpenPDF path checks derivatives with qpdf and PDFBox before publication. The [Cloudflare deployment candidate](deploy/cloudflare/README.md) serves static assets on the Worker and runs the existing Docker backend on demand with a private R2 bucket. Local development uses the filesystem store.
 
 For verification and public demo boundaries, see [supported use and privacy](docs/PUBLIC_DEMO_GUIDE.md). Product and design history remain in the [V2 contract](CLAROS_V2_PRODUCT_CONTRACT.md), [design reference](CLAROS_V2_DESIGN.md), and [Git history](https://github.com/ChimdumebiNebolisa/Claros/commits/main/).
