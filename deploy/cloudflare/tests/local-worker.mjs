@@ -33,7 +33,7 @@ export default {
       if (!url.searchParams.get("key")?.startsWith("assignments/synthetic-smoke/")) {
         return new Response(null, { status: 404 });
       }
-      return ctx.exports.PrivateStorage().fetch(
+      return ctx.exports.PrivateStorage({ props: {} }).fetch(
         new Request(`http://claros-storage.internal/object${url.search}`, request),
       );
     }

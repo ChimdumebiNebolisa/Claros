@@ -53,7 +53,7 @@ def r2_preconditions(client: httpx.Client) -> None:
         created = client.put(
             route, params=key, headers={**headers, "If-None-Match": "*"}, content=original
         )
-    assert created.status_code == 201
+    assert created.status_code == 201, created.status_code
     expect = {"X-Claros-Generation": created.headers["X-Claros-Generation"]}
 
     def write() -> httpx.Response:
@@ -76,6 +76,14 @@ def r2_preconditions(client: httpx.Client) -> None:
         == 204
     )
     assert client.get(route, params=key).status_code == 404
+    invalid = client.put(
+        route,
+        params=key,
+        headers={**headers, "If-None-Match": "*", "X-Claros-SHA256": "0" * 64},
+        content=original,
+    )
+    assert invalid.status_code == 503, invalid.status_code
+    assert client.get(route, params=key).status_code == 404
 
 
 def main() -> None:
@@ -89,6 +97,15 @@ def main() -> None:
         return
 
     smoke = runpy.run_path(str(ROOT / "scripts" / "gate3-container-smoke.py"))
+    smoke_client = smoke["HttpClient"]
+
+    class CloudflareSmokeClient(smoke_client):
+        def request(self, *args, **kwargs):
+            # The basic instance can spend more than 30 seconds in the JVM
+            # and validators. Keep the smoke timeout shorter than the API's.
+            kwargs["timeout"] = max(kwargs.get("timeout", 0), 90)
+            return super().request(*args, **kwargs)
+
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with httpx.Client(base_url=BASE_URL, timeout=90, trust_env=False) as edge:
         eventually_stopped(edge)
@@ -99,8 +116,25 @@ def main() -> None:
         r2_preconditions(edge)
         assert edge.get("/__smoke/running").json() is False
 
-        client = smoke["HttpClient"](BASE_URL, allow_http=True)
-        evidence = smoke["run_full_typed_flow"](client, secure_cookie=False)
+        client = CloudflareSmokeClient(BASE_URL, allow_http=True)
+        appendix = smoke["create_sample_assignment"](client, secure_cookie=False)
+        inline = smoke["create_inline_assignment"](client, smoke["INLINE_FIXTURE"])
+        evidence = [
+            smoke["complete_one_answer"](
+                client,
+                inline,
+                expected_placement="inline",
+                answer=smoke["INLINE_ANSWER"],
+                label="cloudflare-inline",
+            ),
+            smoke["complete_one_answer"](
+                client,
+                appendix,
+                expected_placement="appendix",
+                answer=smoke["APPENDIX_ANSWER"],
+                label="cloudflare-appendix",
+            ),
+        ]
         smoke["assert_cross_owner_denied"](client, evidence)
         assert edge.get("/__smoke/running").json() is True
         before = {}
@@ -120,7 +154,7 @@ def main() -> None:
         eventually_stopped(edge)
         assert edge.get("/health").status_code == 200
         assert edge.get("/__smoke/running").json() is False
-        restored = smoke["HttpClient"](
+        restored = CloudflareSmokeClient(
             BASE_URL, allow_http=True, owner_cookie=client.owner_cookie_value()
         )
         smoke["verify_persisted_flow"](restored, evidence)

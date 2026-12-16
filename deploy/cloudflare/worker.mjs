@@ -7,18 +7,26 @@ const IDLE_MS = 60_000;
 const IN_FLIGHT_LIMIT = 2;
 
 export class ObjectMutations extends DurableObject {
+  #pending = Promise.resolve();
+
   async fetch(request) {
     const key = objectKey(request);
     if (!key || !["PUT", "DELETE"].includes(request.method)) {
       return new Response(null, { status: 404 });
     }
-    return this.ctx.blockConcurrencyWhile(async () => {
-      try {
-        return await mutateObject(this.env.WORKSHEETS, key, request);
-      } catch {
-        return new Response(null, { status: 503 });
-      }
-    });
+    // Keep the lease in this request's I/O context. An input gate across the
+    // R2 I/O can also block delivery of an incoming request body.
+    const previous = this.#pending;
+    let release;
+    this.#pending = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await mutateObject(this.env.WORKSHEETS, key, request);
+    } catch {
+      return new Response(null, { status: 503 });
+    } finally {
+      release();
+    }
   }
 }
 
@@ -77,6 +85,9 @@ export class ClarosContainer extends DurableObject {
     let budget;
     if (path === "/api/v2/assignments") budget = ["upload-budget", 8];
     else if (path === "/api/v2/realtime/client-secret") budget = ["voice-budget", 12];
+    else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/rephrase$/u.test(path)) {
+      budget = ["rephrase-budget", 16];
+    }
     else if (/^\/api\/v2\/assignments\/[^/]+\/exports$/u.test(path)) budget = ["export-budget", 24];
     else return true;
     const [key, limit] = budget;
@@ -104,7 +115,7 @@ export class ClarosContainer extends DurableObject {
     if (!container.running) {
       this.ready = false;
       const env = this.runtimeEnvironment(window.endsAt);
-      await container.interceptOutboundHttp(STORAGE_HOST, this.ctx.exports.PrivateStorage());
+      await container.interceptOutboundHttp(STORAGE_HOST, this.ctx.exports.PrivateStorage({ props: {} }));
       container.start({ image: container.images.base, instance: "basic", enableInternet: true, env });
       await container.setInactivityTimeout(this.idleMs);
     }
