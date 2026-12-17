@@ -504,6 +504,9 @@ export default function WorkspaceShell({
   ]);
 
   const stateKey = JSON.stringify(snapshot.value);
+  const answeringQuestionId = snapshot.matches("conversation")
+    ? context.assignment?.questions[context.activeQuestionIndex]?.id
+    : undefined;
   useLayoutEffect(() => {
     if (editorFocusRequested.current) {
       editorFocusRequested.current = false;
@@ -518,7 +521,8 @@ export default function WorkspaceShell({
     if (!heading.hasAttribute("tabindex"))
       heading.setAttribute("tabindex", "-1");
     heading.focus({ preventScroll: true });
-  }, [stateKey, context.review?.placement]);
+    if (answeringQuestionId && window.scrollY > 0) window.scrollTo(0, 0);
+  }, [stateKey, context.review?.placement, answeringQuestionId]);
 
   const assignment = context.assignment;
   const question = assignment?.questions[context.activeQuestionIndex];
@@ -2308,7 +2312,6 @@ export default function WorkspaceShell({
             onStop={stopVoice}
             onRetry={retryVoice}
             onContinueByTyping={() => {
-              editorFocusRequested.current = true;
               actor.send({ type: "CONTINUE_BY_TYPING" });
             }}
             onInterrupt={interruptVoice}

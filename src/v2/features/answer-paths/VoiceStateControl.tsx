@@ -13,6 +13,7 @@ export type VoiceStateControlProps = {
   state: VoiceState;
   captureState?: CaptureState;
   muted?: boolean;
+  inAnswer?: boolean;
   onStart?: () => void;
   onStop?: () => void;
   onRetry?: () => void;
@@ -47,6 +48,7 @@ export function VoiceStateControl({
   state,
   captureState = state === "listening" ? "active" : "inactive",
   muted = false,
+  inAnswer = false,
   onStart,
   onStop,
   onRetry,
@@ -60,7 +62,11 @@ export function VoiceStateControl({
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
+      className={
+        inAnswer
+          ? "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--claros-line)] px-3 py-2 sm:px-5"
+          : "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
+      }
       aria-label="Voice controls"
     >
       <div
@@ -70,6 +76,7 @@ export function VoiceStateControl({
       >
         <span
           className={`claros-voice-dot ${isActive ? "claros-voice-dot--active" : ""} ${isFailure ? "claros-voice-dot--error" : ""}`}
+          data-answer-voice={inAnswer || undefined}
           aria-hidden="true"
         >
           <span />
@@ -80,16 +87,18 @@ export function VoiceStateControl({
           <strong className="block truncate text-sm font-semibold text-[var(--claros-ink)]">
             {voiceLabels[state]}
           </strong>
-          <small className="block truncate text-xs text-[var(--claros-muted)]">
-            {helpForState[state]}
-          </small>
+          {(!inAnswer || state !== "ready") && (
+            <small className="block truncate text-xs text-[var(--claros-muted)]">
+              {helpForState[state]}
+            </small>
+          )}
         </span>
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {!isFailure && captureState !== "active" ? (
           <Button
-            color="tertiary"
+            color={inAnswer ? "secondary" : "tertiary"}
             size="sm"
             iconLeading={Mic}
             onPress={onStart}

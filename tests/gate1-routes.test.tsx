@@ -37,12 +37,12 @@ function renderRoute(path: string) {
 }
 
 describe("V2 route shell", () => {
-  it("renders the marketing route without a fabricated worksheet", () => {
+  it("renders the landing page without starting a PDF viewer", () => {
     const { container } = renderRoute("/");
 
     expect(
       screen.getByRole("heading", {
-        name: "Think it. Say it. Put it on the page.",
+        name: "Finish worksheets in your own words.",
       }),
     ).toBeInTheDocument();
     expect(container.querySelector("canvas")).not.toBeInTheDocument();
