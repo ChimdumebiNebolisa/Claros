@@ -376,7 +376,7 @@ try {
     flags.draft_restored_exactly && flags.single_sample && flags.single_approval &&
     flags.single_export && flags.no_unexpected_confirmation;
   if (preflight) {
-    flags.passed = Boolean(flags.workspace_opened && flags.release_verified && flags.browser_build_matches &&
+    flags.passed = Boolean(flags.workspace_opened && flags.assets_verified && flags.browser_build_matches &&
       !flags.preflight_blocked_request && !samplePosts && !confirmations && !exportsStarted && !flags.page_exception);
     flags.preflight_only = true;
     flags.provider_checks_requested = false;
@@ -386,3 +386,4 @@ try {
   console.log(JSON.stringify(flags));
   process.exitCode = flags.passed ? 0 : 1;
 }
+
