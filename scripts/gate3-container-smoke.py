@@ -632,7 +632,7 @@ def assert_cross_owner_denied(client: HttpClient, evidence: list[AssignmentEvide
 
 
 def assert_forwarded_header_does_not_select_rate_limit_key(
-    base_url: str,
+    probe: HttpClient,
     *,
     prior_uploads: int,
 ) -> None:
@@ -641,9 +641,7 @@ def assert_forwarded_header_does_not_select_rate_limit_key(
         raise RuntimeError("proxy identity probe received an invalid prior-upload count")
     form_body = parse.urlencode({"sample_id": "missing-proxy-probe"}).encode("ascii")
     allowed_probes = upload_limit - prior_uploads
-    allow_http = base_url.startswith("http://")
     for index in range(allowed_probes):
-        probe = HttpClient(base_url, allow_http=allow_http)
         headers = probe.mutation_headers("application/x-www-form-urlencoded")
         headers["X-Forwarded-For"] = f"203.0.113.{index + 1}"
         response = probe.request(
@@ -656,10 +654,9 @@ def assert_forwarded_header_does_not_select_rate_limit_key(
         )
         assert_error_code(response, "sample_not_found")
 
-    blocked_probe = HttpClient(base_url, allow_http=allow_http)
-    blocked_headers = blocked_probe.mutation_headers("application/x-www-form-urlencoded")
+    blocked_headers = probe.mutation_headers("application/x-www-form-urlencoded")
     blocked_headers["X-Forwarded-For"] = "198.51.100.254"
-    blocked = blocked_probe.request(
+    blocked = probe.request(
         "POST",
         "/api/v2/assignments",
         body=form_body,

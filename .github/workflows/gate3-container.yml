@@ -6,6 +6,7 @@ on:
     branches:
       - main
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -42,7 +43,10 @@ jobs:
 
       - name: Run offline conversation, Realtime, and semantic regressions
         run: |
-          npm run test:conversation
+          npm run lint
+          npm run check:dependencies
+          npm run check:api
+          npm test
           python -m pytest backend/tests/realtime backend/tests/semantic -q
 
   openpdf-release-compatibility:
@@ -85,10 +89,14 @@ jobs:
           CLAROS_PDFJS_RELEASE_CHECK: "1"
         run: |
           mvn -q -f workers/openpdf/pom.xml package -DskipTests
-          python -m pytest backend/tests/openpdf -q
+          python -m pytest backend/tests -q --ignore=backend/tests/container --ignore=backend/tests/semantic --ignore=backend/tests/realtime
 
       - name: Run deterministic real-application browser acceptance
-        run: npm run test:e2e
+        run: |
+          npm run test:e2e
+          npm run build
+          npm run check:bundles
+          npm run test:storybook
 
   container-smoke:
     runs-on: ubuntu-24.04

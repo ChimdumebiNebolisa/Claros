@@ -1,9 +1,6 @@
-name: Build, stage, and promote Claros
+name: Manual Cloud Run fallback
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       promote_to_production:
@@ -55,6 +52,7 @@ jobs:
           python -m pytest backend/tests/realtime backend/tests/semantic -q
 
   build:
+    if: vars.CLAROS_CLOUD_RUN_ENABLED == 'true'
     needs: conversation-regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -276,9 +274,7 @@ jobs:
     if: >-
       ${{ always() && github.event_name == 'workflow_dispatch' &&
           inputs.promote_to_production && needs.build.result == 'success' &&
-          (needs.staging.result == 'success' ||
-            (needs.staging.result == 'skipped' &&
-              vars.CLAROS_STAGING_SERVICE == vars.CLAROS_PRODUCTION_SERVICE)) }}
+          needs.staging.result == 'success' }}
     needs:
       - build
       - staging

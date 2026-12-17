@@ -1,5 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { apiError, backendWindow, route } from "./router.mjs";
+import { apiError, backendWindow, dailyCapacityError, route } from "./router.mjs";
 import { mutateObject, objectKey, readObject, STORAGE_HOST } from "./r2.mjs";
 
 const PORT = 8080;
@@ -69,11 +69,11 @@ export class ClarosContainer extends DurableObject {
     this.inFlight += 1;
     try {
       if (!(await this.admitMutation(request))) {
-        return apiError(429, "demo_capacity", "The demo has reached its daily capacity for this action.", 600);
+        return dailyCapacityError("The demo has reached its daily capacity for this action.");
       }
       this.starting ??= this.ensureReady().finally(() => { this.starting = undefined; });
       if (!(await this.starting)) {
-        return apiError(429, "demo_capacity", "The demo has reached its daily capacity.", 600);
+        return dailyCapacityError("The demo has reached its daily capacity.");
       }
       const publicHost = new URL(this.env.CLAROS_PUBLIC_ORIGIN).host;
       const headers = new Headers(request.headers);
