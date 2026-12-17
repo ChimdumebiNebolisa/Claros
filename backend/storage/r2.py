@@ -1,4 +1,5 @@
 """R2 object storage through the private Cloudflare container egress binding."""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +11,7 @@ import httpx
 from backend.storage.base import ObjectMetadata, StoredObject, StoredObjectRange
 from backend.storage.errors import (
     GenerationConflict,
+    InvalidObjectKey,
     ObjectAlreadyExists,
     ObjectIntegrityError,
     ObjectNotFound,
@@ -111,6 +113,8 @@ class R2ObjectStore:
         content: bytes | None = None,
     ) -> httpx.Response:
         safe_key = validate_object_key(key)
+        if not safe_key.startswith("assignments/"):
+            raise InvalidObjectKey("R2 only accepts private assignment object keys")
         try:
             response = self._client.request(
                 method, "/object", params={"key": safe_key}, headers=headers, content=content
@@ -154,7 +158,9 @@ def _metadata(key: str, headers: httpx.Headers) -> ObjectMetadata:
         raise ObjectIntegrityError("R2 object metadata is missing") from error
     if (
         not 0 < generation < 2**128
+        or str(generation) != headers["X-Claros-Generation"]
         or not 0 <= size <= _MAX_OBJECT_BYTES
+        or str(size) != headers["X-Claros-Object-Size"]
         or not _valid_content_type(content_type)
         or not re.fullmatch(r"[0-9a-f]{64}", digest)
     ):

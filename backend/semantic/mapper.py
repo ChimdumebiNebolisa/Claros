@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from backend.document.models import PhysicalDocumentIR
-from backend.semantic.errors import SemanticFailure, semantic_failure
+from backend.semantic.errors import SemanticFailure, SemanticProviderOutage, semantic_failure
 from backend.semantic.models import (
     RephraseInput,
     RephraseOutput,
@@ -74,7 +74,9 @@ class SemanticMapper:
             async with asyncio.timeout(self.timeout_seconds):
                 return await awaitable
         except TimeoutError:
-            semantic_failure("semantic_timeout")
+            raise SemanticProviderOutage("semantic_timeout") from None
+        except ConnectionError:
+            raise SemanticProviderOutage("semantic_provider_unavailable") from None
         except SemanticFailure:
             raise
         except Exception:

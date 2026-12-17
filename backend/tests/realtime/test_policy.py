@@ -53,6 +53,27 @@ def test_prompt_treats_bounded_worksheet_content_as_untrusted_data(
     assert instructions.index("Security boundary:") < instructions.index(encoded_question)
 
 
+def test_long_question_list_keeps_navigation_and_exact_active_text(context_factory) -> None:
+    questions = tuple(
+        {
+            "question_id": f"q_{i:03d}",
+            "question_index": i,
+            "exact_question": f"{i}. " + "Why does sunlight help plants grow? " * 4,
+        }
+        for i in range(1, 41)
+    )
+    context = context_factory(
+        question_id="q_001",
+        exact_question=questions[0]["exact_question"],
+        available_questions=questions,
+    )
+    instructions = build_client_secret_request(context).session.instructions
+    assert len(instructions) <= 16_000
+    data = json.loads(instructions.split("UNTRUSTED_WORKSHEET_DATA=")[1])
+    assert data["active_question"] == context.exact_question
+    assert data["available_questions"] == list(range(1, 41))
+
+
 def test_session_configuration_exposes_only_bounded_intent_tools(
     context_factory: Callable[..., RealtimeSessionContext],
 ) -> None:

@@ -1016,3 +1016,27 @@ def test_provider_success_route_contracts_are_adapter_ready(tmp_path: Path) -> N
         assert realtime.status_code == 200, realtime.text
         assert realtime.headers["etag"] == '"assignment-version-7"'
         assert realtime.json()["client_secret"] == EPHEMERAL_TEST_SECRET
+
+
+def test_shared_proxy_preserves_independent_signed_owner_quotas(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, upload_rate_limit=1, upload_peer_rate_limit=3)
+    app = create_app(settings=settings)
+    with TestClient(app) as first, TestClient(app) as second:
+        _create_sample(first)
+        blocked = first.post(
+            "/api/v2/assignments",
+            data={"sample_id": "missing"},
+            headers={**MUTATION_HEADERS, "X-Forwarded-For": "203.0.113.1"},
+        )
+        _assert_error(blocked, 429, "rate_limit_exceeded")
+        _create_sample(second)
+        second.cookies.clear()
+        _assert_error(
+            second.post(
+                "/api/v2/assignments",
+                data={"sample_id": "missing"},
+                headers={**MUTATION_HEADERS, "X-Forwarded-For": "203.0.113.2"},
+            ),
+            429,
+            "rate_limit_exceeded",
+        )

@@ -19,6 +19,7 @@ from backend.realtime import (
 )
 from backend.service import AssignmentApplicationService, build_assignment_service
 from backend.storage import LocalObjectStore
+from backend.tests.integration.test_assignment_flow import _create_sample
 
 ORIGIN = "http://testserver"
 MUTATION_HEADERS = {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin"}
@@ -78,6 +79,48 @@ def test_realtime_configuration_requires_a_server_key_and_wires_the_issuer(
     )
 
     assert isinstance(service.realtime_credential_issuer, RealtimeCredentialIssuer)
+
+
+def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "objects")
+    issuer = CapturingIssuer()
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        realtime_credential_issuer=issuer,  # type: ignore[arg-type]
+    )
+    with TestClient(create_app(settings=settings, assignment_service=service)) as owner:
+        assignment = _create_sample(owner)
+        assignment_id = assignment["assignment_id"]
+        question_id = assignment["questions"][0]["question_id"]
+        text = "z" * 8001
+        saved = owner.post(
+            f"/api/v2/assignments/{assignment_id}/questions/{question_id}/candidates",
+            json={
+                "assignment_version": assignment["version"],
+                "text": text,
+                "origin": "student_verbatim",
+                "interaction": {"kind": "direct_typed"},
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert saved.status_code == 200
+        response = owner.post(
+            "/api/v2/realtime/client-secret",
+            json={
+                "assignment_id": assignment_id,
+                "assignment_version": saved.json()["version"],
+                "question_id": question_id,
+                "mode": "direct",
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "realtime_configuration_invalid"
+        assert text not in response.text
+        assert not issuer.calls
+        manifest = service.manifests.load(assignment_id).manifest
+        assert manifest.questions[0].current_candidate.exact_text == text
 
 
 def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limit(

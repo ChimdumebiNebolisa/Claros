@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pikepdf
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.config import Settings
@@ -455,6 +456,63 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
         ]
         assert len(provider.mapping_calls) == 1
         assert len(provider.rephrase_calls) == 1
+
+
+@pytest.mark.parametrize("outage", [ConnectionError(), TimeoutError()])
+def test_semantic_outage_recovers_grounded_questions_for_typed_answers(
+    tmp_path: Path, outage: Exception
+) -> None:
+    provider = FakeSemanticProvider(mapping_results=(outage,))
+    settings = _settings(tmp_path / "offline-objects")
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        semantic_mapper=SemanticMapper(provider, "test"),
+    )
+    with TestClient(create_app(settings=settings, assignment_service=service)) as client:
+        assignment = _create_sample(client)
+        question_id = assignment["questions"][0]["question_id"]
+        candidate = client.post(
+            f"/api/v2/assignments/{assignment['assignment_id']}/questions/{question_id}/candidates",
+            json={
+                "assignment_version": assignment["version"],
+                "origin": "student_verbatim",
+                "interaction": {"kind": "direct_typed"},
+                "text": "Plants use sunlight to make food.",
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert candidate.status_code == 200
+        assert len(provider.mapping_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("result", "code"),
+    [
+        (ProviderResult(refused=True), "semantic_refused"),
+        (ProviderResult(output_text="{"), "semantic_malformed"),
+        (ProviderResult(incomplete=True), "semantic_malformed"),
+    ],
+)
+def test_invalid_semantic_responses_cannot_trigger_offline_grounding(
+    tmp_path: Path, result: ProviderResult, code: str
+) -> None:
+    settings = _settings(tmp_path / "rejection-objects")
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        semantic_mapper=SemanticMapper(FakeSemanticProvider(mapping_results=(result,)), "test"),
+    )
+    with TestClient(create_app(settings=settings, assignment_service=service)) as client:
+        response = client.post(
+            "/api/v2/assignments",
+            data={"sample_id": "biology-short-answer"},
+            headers=MUTATION_HEADERS,
+        )
+    payload = response.json()
+    assert payload["status"] == "analysis_failed"
+    assert payload["warnings"][0]["code"] == code
+    assert payload["questions"] == []
 
 
 def test_semantic_provider_failure_preserves_safe_assignment_state_and_logs(

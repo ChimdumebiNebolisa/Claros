@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     # headroom before the platform terminates the request.
     request_timeout_seconds: int = Field(default=270, ge=1, le=285)
     upload_rate_limit: int = Field(default=10, ge=1, le=1_000)
+    upload_peer_rate_limit: int | None = Field(default=None, ge=1, le=1_000)
     upload_rate_window_seconds: int = Field(default=3_600, ge=1, le=86_400)
     realtime_rate_limit: int = Field(default=20, ge=1, le=1_000)
     realtime_rate_window_seconds: int = Field(default=60, ge=1, le=3_600)

@@ -220,3 +220,16 @@ def test_rate_limiter_prunes_expired_keys_and_evicts_oldest_active_key() -> None
     now[0] = 20.0
     limiter.check(scope="voice", subject="after-expiry", limit=1, window_seconds=10)
     assert len(limiter._events) <= 2
+
+
+def test_pruning_a_short_window_preserves_the_hourly_provider_limit() -> None:
+    now = [0.0]
+    limiter = SlidingWindowRateLimiter(
+        secret=RATE_LIMIT_SIGNING_MATERIAL, clock=lambda: now[0], max_keys=2
+    )
+    limiter.check(scope="realtime-service", subject="all", limit=1, window_seconds=3_600)
+    limiter.check(scope="realtime", subject="first-owner", limit=1, window_seconds=60)
+    now[0] = 61.0
+    limiter.check(scope="realtime", subject="second-owner", limit=1, window_seconds=60)
+    with pytest.raises(RateLimitExceeded):
+        limiter.check(scope="realtime-service", subject="all", limit=1, window_seconds=3_600)

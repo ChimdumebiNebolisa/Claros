@@ -35,6 +35,7 @@ from backend.storage.manifests import (
     deserialize_manifest,
     serialize_manifest,
 )
+from backend.storage.r2 import R2ObjectStore
 from backend.storage.ranges import ByteRange, parse_byte_range
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "ObjectMetadata",
     "ObjectNotFound",
     "ObjectStore",
+    "R2ObjectStore",
     "RangeNotSatisfiable",
     "StorageError",
     "StoredObject",
