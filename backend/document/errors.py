@@ -50,6 +50,9 @@ SAFE_MESSAGES = {
     ),
     "invalid_physical_evidence": "This PDF contains page geometry that Claros cannot safely use.",
     "unsafe_question_evidence": "Claros could not safely match this question.",
+    "unsupported_question_type": (
+        "This worksheet includes a question that needs something other than a short written answer."
+    ),
     "ambiguous_question_boundaries": (
         "Claros could not safely distinguish the worksheet questions."
     ),

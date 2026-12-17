@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -15,10 +16,11 @@ from backend.document.errors import DocumentEngineError, document_error
 from backend.document.fonts import (
     BOLD_FONT_NAME,
     REGULAR_FONT_NAME,
+    appendix_title,
     ensure_supported_text,
     register_fonts,
 )
-from backend.document.geometry import PlacementPlan, _wrap_exact_text
+from backend.document.geometry import PlacementPlan
 from backend.document.models import PhysicalDocumentIR, PhysicalPage, sha256_hex
 
 APPENDIX_PAGE_SIZE = (612.0, 792.0)
@@ -98,35 +100,33 @@ def render_inline_overlay(page: PhysicalPage, plans: Sequence[PlacementPlan]) ->
 
 def _wrapped_lines(text: str, width_points: float, font_name: str, font_size: float) -> list[str]:
     ensure_supported_text(text, bold=font_name == BOLD_FONT_NAME)
-    if font_name != REGULAR_FONT_NAME:
-        # Headings are short; retain their exact text on one line when possible.
-        if pdfmetrics.stringWidth(text, font_name, font_size) <= width_points:
-            return [text]
-        words = text.split(" ")
-        lines: list[str] = []
-        current = ""
-        for word in words:
-            trial = word if not current else f"{current} {word}"
-            if pdfmetrics.stringWidth(trial, font_name, font_size) <= width_points:
-                current = trial
-            elif current:
-                lines.append(current)
-                current = word
-            else:
+    lines: list[str] = []
+    for paragraph in re.split(r"\r\n?|\n", text):
+        start = 0
+        while start < len(paragraph):
+            width = 0.0
+            end = start
+            while end < len(paragraph):
+                width += pdfmetrics.stringWidth(paragraph[end], font_name, font_size)
+                if width > width_points:
+                    break
+                end += 1
+            if end == start:
                 raise document_error("invalid_export")
-        lines.append(current)
-        return lines
-    wrapped = _wrap_exact_text(text, round(width_points * 1000), round(font_size * 1000))
-    if wrapped is None:
-        raise document_error("invalid_export")
-    return [line.text for line in wrapped]
+            # Prefer a word boundary, but a single long token still needs a readable page.
+            space = paragraph.rfind(" ", start + 1, end + 1) if end < len(paragraph) else -1
+            lines.append(paragraph[start : space if space >= 0 else end])
+            start = space + 1 if space >= 0 else end
+        if not paragraph:
+            lines.append("")
+    return lines
 
 
 def render_appendix(entries: Sequence[AppendixEntry], worksheet_title: str) -> AppendixRenderResult:
     if not entries:
         return AppendixRenderResult(pdf_bytes=b"", page_count=0, entries=())
     register_fonts()
-    ensure_supported_text(worksheet_title, bold=True)
+    worksheet_title = appendix_title(worksheet_title)
     width, height = APPENDIX_PAGE_SIZE
     content_width = width - 2 * APPENDIX_MARGIN
     output = io.BytesIO()
@@ -160,20 +160,23 @@ def render_appendix(entries: Sequence[AppendixEntry], worksheet_title: str) -> A
             cursor -= 17
         pdf.setFont(REGULAR_FONT_NAME, 10)
         pdf.drawString(APPENDIX_MARGIN, cursor - 2, f"Source page {entry.source_page_number}")
-        cursor -= 28
+        return cursor - 28
+
+    def end_page() -> None:
+        pdf.setFont(REGULAR_FONT_NAME, 9)
+        pdf.drawRightString(width - APPENDIX_MARGIN, 34, f"Attached page {global_page_count}")
+        pdf.showPage()
+
+    for entry in entries:
+        first_page = global_page_count
+        cursor = begin_page(entry, continued=False)
         pdf.setFont(BOLD_FONT_NAME, 10)
         pdf.drawString(APPENDIX_MARGIN, cursor, "Exact source question")
         cursor -= 16
         pdf.setFont(REGULAR_FONT_NAME, 11)
         for line in _wrapped_lines(entry.exact_question, content_width, REGULAR_FONT_NAME, 11):
             if cursor < 120:
-                pdf.setFont(REGULAR_FONT_NAME, 9)
-                pdf.drawRightString(
-                    width - APPENDIX_MARGIN,
-                    34,
-                    f"Attached page {global_page_count}",
-                )
-                pdf.showPage()
+                end_page()
                 cursor = begin_page(entry, continued=True)
                 pdf.setFont(BOLD_FONT_NAME, 10)
                 pdf.drawString(APPENDIX_MARGIN, cursor, "Exact source question (continued)")
@@ -184,17 +187,7 @@ def render_appendix(entries: Sequence[AppendixEntry], worksheet_title: str) -> A
         cursor -= 10
         pdf.setFont(BOLD_FONT_NAME, 10)
         pdf.drawString(APPENDIX_MARGIN, cursor, "Exact approved answer")
-        return cursor - 18
-
-    for entry in entries:
-        for value, bold in (
-            (entry.display_identifier, True),
-            (entry.exact_question, False),
-            (entry.exact_answer, False),
-        ):
-            ensure_supported_text(value, bold=bold)
-        first_page = global_page_count
-        cursor = begin_page(entry, continued=False)
+        cursor -= 18
         answer_lines = _wrapped_lines(
             entry.exact_answer,
             content_width,
@@ -205,13 +198,7 @@ def render_appendix(entries: Sequence[AppendixEntry], worksheet_title: str) -> A
         pdf.setFont(REGULAR_FONT_NAME, APPENDIX_FONT_SIZE_MPT / 1000)
         for line in answer_lines:
             if cursor < 58:
-                pdf.setFont(REGULAR_FONT_NAME, 9)
-                pdf.drawRightString(
-                    width - APPENDIX_MARGIN,
-                    34,
-                    f"Attached page {global_page_count}",
-                )
-                pdf.showPage()
+                end_page()
                 cursor = begin_page(entry, continued=True)
                 pdf.setFont(BOLD_FONT_NAME, 10)
                 pdf.drawString(APPENDIX_MARGIN, cursor, "Exact approved answer (continued)")
@@ -220,9 +207,7 @@ def render_appendix(entries: Sequence[AppendixEntry], worksheet_title: str) -> A
             pdf.drawString(APPENDIX_MARGIN, cursor, line)
             rendered_lines.append(line)
             cursor -= APPENDIX_LEADING_MPT / 1000
-        pdf.setFont(REGULAR_FONT_NAME, 9)
-        pdf.drawRightString(width - APPENDIX_MARGIN, 34, f"Attached page {global_page_count}")
-        pdf.showPage()
+        end_page()
         evidence.append(
             AppendixRenderEvidence(
                 question_id=entry.question_id,
@@ -261,15 +246,15 @@ def assemble_derivative(
                 raise document_error("invalid_export")
             by_page.setdefault(plan.region.page_index, []).append(plan)
         writer = PdfWriter()
-        for page_index, source_page in enumerate(source_reader.pages):
+        writer.append(source_reader)
+        for page_index, output_page in enumerate(writer.pages):
             if page_index in by_page:
                 overlay_bytes = render_inline_overlay(
                     document.pages[page_index],
                     by_page[page_index],
                 )
                 overlay_page = PdfReader(io.BytesIO(overlay_bytes), strict=True).pages[0]
-                source_page.merge_page(overlay_page, over=True)
-            writer.add_page(source_page)
+                output_page.merge_page(overlay_page, over=True)
         if source_reader.metadata:
             metadata = {
                 str(key): str(value)

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
+from pypdf import PdfReader
 
 from backend.config import Settings
 from backend.document import (
@@ -21,7 +24,7 @@ from backend.openpdf import (
     OpenPdfWorkerExportEngine,
 )
 from backend.service import build_assignment_service
-from backend.tests.document.factories import worksheet_pdf
+from backend.tests.document.factories import widget_worksheet_pdf, worksheet_pdf
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
@@ -105,6 +108,31 @@ def test_semantic_selection_requires_key_and_supported_model(tmp_path: Path) -> 
         )
 
 
+def test_openpdf_startup_probes_use_restricted_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jar, java, qpdf = (tmp_path / name for name in ("worker.jar", "java", "qpdf"))
+    for path in (jar, java, qpdf):
+        path.touch()
+    monkeypatch.setenv("CLAROS_PROBE_SENTINEL", "private")
+    monkeypatch.setenv("JAVA_TOOL_OPTIONS", "-Dprobe=private")
+    engine = OpenPdfWorkerExportEngine(
+        runtime=OpenPdfRuntime(jar_path=jar, java_command=str(java), qpdf_path=qpdf)
+    )
+
+    with patch("backend.openpdf.adapter.subprocess.run") as run:
+        run.return_value.returncode = 0
+        run.return_value.stdout = b'openjdk version "21"'
+        engine.verify_runtime()
+
+    assert [call.args[0][1] for call in run.call_args_list] == ["-version", "--version"]
+    for call in run.call_args_list:
+        env = call.kwargs["env"]
+        assert env["NO_PROXY"] == "*"
+        assert "CLAROS_PROBE_SENTINEL" not in env
+        assert "JAVA_TOOL_OPTIONS" not in env
+
+
 def test_application_factory_selects_the_real_openpdf_engine(
     tmp_path: Path,
     openpdf_worker_jar: Path,
@@ -173,6 +201,37 @@ async def test_openpdf_accepts_multiblock_source_question_newlines(
 def test_pdf_engine_setting_rejects_unknown_values() -> None:
     with pytest.raises(ValidationError):
         Settings(environment="test", pdf_engine="automatic")
+
+
+@pytest.mark.anyio
+async def test_real_openpdf_preserves_blank_lines_and_avoids_widget_overlays(
+    tmp_path: Path, openpdf_worker_jar: Path, qpdf_executable: Path
+) -> None:
+    engine = OpenPdfWorkerExportEngine(
+        runtime=OpenPdfRuntime(
+            jar_path=openpdf_worker_jar, qpdf_path=qpdf_executable, work_root=tmp_path
+        )
+    )
+    source, ir, inline = _answer("Alpha\r\n\nBeta")
+    result = await engine.export(source, ir, "Worksheet", (inline,), timeout_seconds=30)
+    page = PdfReader(BytesIO(result.pdf_bytes)).pages[0]
+    assert "Alpha" in page.extract_text() and "Beta" in page.extract_text()
+
+    source = widget_worksheet_pdf()
+    ir = extract_physical_ir(source)
+    evidence = QuestionEvidence("q1", "1", (ir.pages[0].blocks[0].id,))
+    text = "  Alpha   beta\n\n\n\n" + "W" * 110
+    plan = resolve_placement(ir, evidence, text)
+    assert plan.outcome == "appendix"
+    answer = ConfirmedAnswerForExport(
+        "q1", "1", evidence.prompt_block_ids, (), text, plan.placement_hash
+    )
+    result = await engine.export(source, ir, "Homework 🌱", (answer,), timeout_seconds=30)
+    pdf = PdfReader(BytesIO(result.pdf_bytes))
+    assert "answer" in (pdf.get_fields() or {})
+    assert len(pdf.pages) == 2
+    attached = pdf.pages[-1].extract_text().replace("\n", "")
+    assert "Alpha   beta" in attached and "W" * 110 in attached
 
 
 @pytest.mark.parametrize(

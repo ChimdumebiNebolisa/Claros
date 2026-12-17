@@ -135,9 +135,9 @@ final class ContractSupport {
                 keys(line, Set.of("text", "separator_after", "x_mpt", "baseline_y_mpt",
                         "font_size_mpt"));
                 String lineText = text(line, "text", 16_384);
-                String separator = text(line, "separator_after", 1);
-                if (lineText.isEmpty() || !(separator.isEmpty() || separator.equals(" ")
-                        || separator.equals("\n"))) {
+                String separator = text(line, "separator_after", 16_384);
+                if (!separator.codePoints().allMatch(c ->
+                        Character.isWhitespace(c) || Character.isSpaceChar(c))) {
                     throw new ContractException("invalid_contract");
                 }
                 lines.add(new Line(
@@ -160,7 +160,7 @@ final class ContractSupport {
                 }
                 List<String> paragraphs = new ArrayList<>();
                 for (JsonNode paragraph : paragraphNodes) {
-                    if (!paragraph.isTextual() || paragraph.textValue().isEmpty()
+                    if (!paragraph.isTextual()
                             || paragraph.textValue().length() > 262_144) {
                         throw new ContractException("invalid_contract");
                     }

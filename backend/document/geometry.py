@@ -285,8 +285,11 @@ def _question_details(
     context_blocks = tuple(
         document.block_by_id(block_id) for block_id in evidence.context_block_ids
     )
-    if any(block.kind != "text" for block in (*prompt_blocks, *context_blocks)):
+    if any(block.kind != "text" for block in prompt_blocks) or any(
+        block.kind not in {"text", "image"} for block in context_blocks
+    ):
         raise document_error("unsafe_question_evidence")
+    context_text_ids = tuple(block.id for block in context_blocks if block.kind == "text")
     prompt_orders = [(block.page_index, block.reading_order) for block in prompt_blocks]
     context_orders = [(block.page_index, block.reading_order) for block in context_blocks]
     if prompt_orders != sorted(prompt_orders) or context_orders != sorted(context_orders):
@@ -299,10 +302,8 @@ def _question_details(
     evidence_payload = {
         **evidence.to_dict(),
         "exact_question_sha256": sha256_hex(exact_question.encode("utf-8")),
-        "context_sha256": sha256_hex(
-            document.reconstruct_text(evidence.context_block_ids).encode("utf-8")
-        )
-        if evidence.context_block_ids
+        "context_sha256": sha256_hex(document.reconstruct_text(context_text_ids).encode("utf-8"))
+        if context_text_ids
         else sha256_hex(b""),
     }
     page = document.pages[prompt_blocks[0].page_index]
@@ -384,7 +385,8 @@ def _collides_with_source(
             continue
         if block.kind not in {"text", "line", "rect", "shape", "image", "form_field"}:
             continue
-        if block.bbox.intersects(region.bbox_mpt, clearance_mpt=1_000):
+        stroke_radius = ((block.stroke_width_mpt or 0) + 1) // 2
+        if block.bbox.intersects(region.bbox_mpt, clearance_mpt=1_000 + stroke_radius):
             return True
     return False
 
@@ -399,6 +401,9 @@ def _form_field_regions(
         for block in page.blocks
         if block.kind == "form_field"
         and block.writable is True
+        # A live widget may paint its appearance above page content.
+        # A writable flag alone is not proof that page ink will be visible.
+        and block.filled is False
         and block.bbox.width >= MIN_REGION_WIDTH_MPT
         and block.bbox.height >= MIN_REGION_HEIGHT_MPT
         and _below_prompt(block, prompt_box, boundary)
@@ -418,6 +423,7 @@ def _rect_regions(
         for block in page.blocks
         if block.kind == "rect"
         and block.filled is not True
+        and (block.stroke_width_mpt or 0) // 2 < DEFAULT_PADDING_MPT
         and block.bbox.width >= MIN_REGION_WIDTH_MPT
         and block.bbox.height >= MIN_REGION_HEIGHT_MPT
         and _below_prompt(block, prompt_box, boundary)
@@ -459,11 +465,29 @@ def _line_regions(
     for group in groups:
         first_y = group[0].bbox.y0
         last_y = group[-1].bbox.y1
+        # A single rule needs a complete, unobstructed writing band above its ink.
+        if len(group) == 1:
+            line = group[0]
+            if (
+                len(groups) != 1
+                or first_y - prompt_box.y1 > 72_000
+                or abs(line.bbox.x0 - prompt_box.x0) > 36_000
+                or (line.stroke_width_mpt or 0) > 2_000
+            ):
+                continue
+            radius = ((group[0].stroke_width_mpt or 0) + 1) // 2
+            bottom = min(boundary, first_y - radius - 1_000)
+            top = max(prompt_box.y1 + 2_000, bottom - MIN_REGION_HEIGHT_MPT)
+        else:
+            top = max(prompt_box.y1 + 2_000, first_y - 22_000)
+            bottom = min(boundary, max(first_y, last_y))
+        if bottom - top < MIN_REGION_HEIGHT_MPT:
+            continue
         box = CanonicalBox(
             x0=max(0, min(line.bbox.x0 for line in group)),
-            y0=max(prompt_box.y1 + 2_000, first_y - 18_000),
+            y0=top,
             x1=min(page.width_mpt, max(line.bbox.x1 for line in group)),
-            y1=min(boundary, max(first_y, last_y)),
+            y1=bottom,
         )
         if box.width >= MIN_REGION_WIDTH_MPT and box.height >= MIN_REGION_HEIGHT_MPT:
             regions.append(
@@ -491,6 +515,8 @@ def _whitespace_regions(
         and block.bbox.y0 > prompt_box.y1 + 24_000
     ]
     if not following:
+        return ()
+    if max(36_000, prompt_box.x0) + MIN_REGION_WIDTH_MPT > page.width_mpt - 36_000:
         return ()
     next_block = min(following, key=lambda block: (block.bbox.y0, block.bbox.x0))
     box = CanonicalBox(
@@ -725,6 +751,8 @@ def _appendix_plan(
     exact_question: str,
     exact_text: str,
 ) -> PlacementPlan:
+    ensure_supported_text(exact_question)
+    ensure_supported_text(evidence.display_identifier, bold=True)
     return _make_plan(
         document=document,
         evidence=evidence,
@@ -792,6 +820,17 @@ def resolve_placement(
         fit = fit_text(candidate, exact_text)
         if fit is None:
             continue
+        if candidate.kind == "line_group":
+            rules = [document.block_by_id(block_id) for block_id in candidate.source_block_ids]
+            if any(
+                line.text
+                and line.baseline_y_mpt - fit.font_size_mpt <= rule.bbox.y1 + radius
+                and line.baseline_y_mpt + fit.font_size_mpt // 3 >= rule.bbox.y0 - radius
+                for rule in rules
+                for radius in [((rule.stroke_width_mpt or 0) + 1) // 2]
+                for line in fit.lines
+            ):
+                continue
         return _make_plan(
             document=document,
             evidence=evidence,

@@ -130,7 +130,7 @@ public final class PdfBoxValidatorMain {
             verifyGeneratedText(inlineLines, generatedPages);
             verifyPlacement(inlineLines, generatedPages);
             phaseStarted = record(timings, "coordinates_ms", phaseStarted);
-            verifyContinuation(job, derivativeText, sourcePages);
+            verifyContinuation(job, derivative, sourcePages);
             phaseStarted = record(timings, "continuation_ms", phaseStarted);
             renderAllPages(derivative);
             phaseStarted = record(timings, "rendering_ms", phaseStarted);
@@ -318,54 +318,43 @@ public final class PdfBoxValidatorMain {
     }
 
     private static void verifyContinuation(
-            ContractSupport.Job job, List<String> text, int sourcePages)
-            throws ValidationFailure {
-        List<ContractSupport.Answer> appendices = job.answers().stream()
-                .filter(answer -> answer.classification().equals("appendix"))
-                .toList();
-        if (appendices.isEmpty()) {
-            if (text.size() != sourcePages) {
-                throw new ValidationFailure("continuation_order");
-            }
-            return;
+            ContractSupport.Job job, PDDocument document, int sourcePages)
+            throws ValidationFailure, IOException {
+        int page = sourcePages;
+        for (ContractSupport.Answer answer : job.answers()) {
+            if (!answer.classification().equals("appendix")) continue;
+            ContractSupport.Continuation continuation = answer.continuation();
+            // Newlines move the text cursor; the remaining glyphs, including spaces,
+            // must match exactly and may not be borrowed from another entry.
+            String expected = ("CLAROS ATTACHED ANSWER PAGE" + continuation.worksheetTitle()
+                    + "Source page " + continuation.sourcePageNumber() + answer.displayIdentifier()
+                    + "Exact source question" + continuation.sourceQuestion()
+                    + "Exact approved answer" + answer.committedText())
+                    .replace("\r", "").replace("\n", "");
+            int cursor = 0;
+            do {
+                if (++page > document.getNumberOfPages()) {
+                    throw new ValidationFailure("continuation_order");
+                }
+                PositionStripper stripper = new PositionStripper();
+                stripper.setStartPage(page);
+                stripper.setEndPage(page);
+                stripper.getText(document);
+                String actual = stripper.result().characters();
+                String footer = "Attached answer page " + (page - sourcePages);
+                if (!actual.endsWith(footer)) {
+                    throw new ValidationFailure("continuation_numbering");
+                }
+                String content = actual.substring(0, actual.length() - footer.length());
+                if (!expected.startsWith(content, cursor)) {
+                    throw new ValidationFailure("continuation_content");
+                }
+                cursor += content.length();
+            } while (cursor < expected.length());
         }
-        if (text.size() <= sourcePages) {
+        if (page != document.getNumberOfPages()) {
             throw new ValidationFailure("continuation_order");
         }
-        String continuationText = String.join("\n", text.subList(sourcePages, text.size()));
-        int cursor = 0;
-        for (ContractSupport.Answer answer : appendices) {
-            int identifier = continuationText.indexOf(answer.displayIdentifier(), cursor);
-            if (identifier < 0
-                    || !tokensInOrder(answer.committedText(), continuationText.substring(identifier))
-                    || !tokensInOrder(answer.continuation().sourceQuestion(),
-                    continuationText.substring(identifier))) {
-                throw new ValidationFailure("continuation_content");
-            }
-            cursor = identifier + answer.displayIdentifier().length();
-        }
-        for (int page = sourcePages + 1; page <= text.size(); page++) {
-            String expected = "Attached answer page " + (page - sourcePages);
-            if (!text.get(page - 1).contains(expected)) {
-                throw new ValidationFailure("continuation_numbering");
-            }
-        }
-    }
-
-    private static boolean tokensInOrder(String expected, String actual) {
-        String[] expectedTokens = expected.strip().split("\\s+");
-        String[] actualTokens = actual.strip().split("\\s+");
-        int cursor = 0;
-        for (String token : expectedTokens) {
-            while (cursor < actualTokens.length && !actualTokens[cursor].equals(token)) {
-                cursor++;
-            }
-            if (cursor == actualTokens.length) {
-                return false;
-            }
-            cursor++;
-        }
-        return true;
     }
 
     private static void renderAllPages(PDDocument document) throws IOException, ValidationFailure {

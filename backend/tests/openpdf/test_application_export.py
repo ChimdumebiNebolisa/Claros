@@ -180,9 +180,7 @@ def test_normal_application_factory_endpoint_exports_with_openpdf(
         with pikepdf.open(BytesIO(download.content)) as document:
             in_answer = False
             answer_matrices = []
-            for operands, operator in pikepdf.parse_content_stream(
-                document.pages[0], "BMC EMC Tm"
-            ):
+            for operands, operator in pikepdf.parse_content_stream(document.pages[0], "BMC EMC Tm"):
                 if operator == pikepdf.Operator("BMC"):
                     in_answer = operands[0] == pikepdf.Name("/ClarosAnswer")
                 elif operator == pikepdf.Operator("EMC"):
@@ -262,6 +260,7 @@ def test_normal_application_factory_endpoint_exports_with_openpdf(
         ("oversize", 422, "invalid_export", 5.0),
         ("wrong-coordinate", 422, "invalid_export", 15.0),
         ("wrong-text", 422, "invalid_export", 15.0),
+        ("wrong-appendix", 422, "invalid_export", 15.0),
         ("validator-fail", 422, "invalid_export", 15.0),
     ),
 )
@@ -302,6 +301,10 @@ def test_worker_or_validator_failure_blocks_publication_and_preserves_confirmati
     with TestClient(app) as client:
         assignment = _create(client)
         exact = "The confirmed office answer survives export failure."
+        if mode == "wrong-appendix":
+            # The second entry must not satisfy a missing first entry's text check.
+            exact = " ".join([exact] * 14)
+            _confirm(client, assignment, 1, exact)
         _confirm(client, assignment, 0, exact)
         service._document_timeout_seconds = timeout
         failed = client.post(
