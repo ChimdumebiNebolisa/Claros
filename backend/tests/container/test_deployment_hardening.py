@@ -301,6 +301,10 @@ def test_retired_cloud_run_workflow_requires_manual_opt_in_and_staging() -> None
     assert "workflow_dispatch:" in deploy
     assert "vars.CLAROS_CLOUD_RUN_ENABLED == 'true'" in deploy
     assert "vars.CLAROS_STAGING_SERVICE != vars.CLAROS_PRODUCTION_SERVICE" in deploy
+    assert "uses: ./.github/workflows/gate3-container.yml" in deploy
+    assert "needs: acceptance" in deploy
+    assert "vars.CLAROS_STAGING_GCS_BUCKET != vars.CLAROS_GCS_BUCKET" in deploy
+    assert "GCS_BUCKET: ${{ vars.CLAROS_STAGING_GCS_BUCKET }}" in deploy
     assert "needs.staging.result == 'success'" in deploy
     assert "needs.staging.result == 'skipped'" not in deploy
     assert "bootstrap.invalid" not in deploy
