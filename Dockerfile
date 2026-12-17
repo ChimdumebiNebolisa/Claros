@@ -30,7 +30,52 @@ RUN --mount=type=cache,target=/root/.m2 \
     mvn -q package -DskipTests
 
 
-FROM python:3.11.16-slim-trixie@sha256:9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464 AS wolfi
+
+# Wolfi 2.11.0-r0 predates the upstream fixes in Expat PRs 1537, 1542, 1535 and 1545.
+# Remove this temporary build when the distribution ships those fixes.
+FROM wolfi AS expat-build
+WORKDIR /build
+RUN apk add --no-cache bash build-base cmake samurai
+ADD --checksum=sha256:b842107833af970c7bf2a8b77648a69edc00610af83b9d27c25028009a178b4c \
+    https://codeload.github.com/libexpat/libexpat/tar.gz/c878885fe8fbee8b63ab2d7068be70c83cd7f1b4 expat.tar.gz
+RUN tar -xzf expat.tar.gz --strip-components=1 \
+    && cmake -S expat -B out -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_FLAGS="-D_FORTIFY_SOURCE=3 -fstack-protector-strong" \
+        -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,relro,-z,now" \
+        -DEXPAT_BUILD_TESTS=ON -DEXPAT_BUILD_DOCS=OFF -DEXPAT_BUILD_EXAMPLES=OFF \
+    && cmake --build out --parallel 2
+RUN ctest --test-dir out --no-tests=error --output-on-failure \
+    && strip --strip-unneeded -o /build/libexpat.so.1 out/libexpat.so.1
+
+
+FROM wolfi AS python-base
+
+RUN --mount=type=bind,from=expat-build,source=/build,target=/patched \
+    apk upgrade --no-cache \
+    && apk add --no-cache python-3.11-base fontconfig ttf-dejavu qpdf \
+        'libexpat1>=2.11.0-r0' 'sqlite-libs>=3.55.0-r0' 'ncurses>=6.6.20261212-r0' \
+    && if apk info -e 'libexpat1=2.11.0-r0'; then \
+        install -m 755 /patched/libexpat.so.1 "$(readlink -f /usr/lib/libexpat.so.1)" \
+        && install -Dm 644 /patched/expat/COPYING /usr/share/licenses/expat/COPYING \
+        && echo c878885fe8fbee8b63ab2d7068be70c83cd7f1b4 > /usr/share/licenses/expat/upstream-commit; \
+    fi
+
+
+FROM python-base AS python-build
+
+COPY requirements-server.txt /build/requirements-server.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    apk add --no-cache py3.11-pip-base \
+    && python3.11 -m venv --without-pip /opt/venv \
+    && python3.11 -m pip --python /opt/venv install --require-hashes --only-binary=:all: \
+        --requirement /build/requirements-server.txt
+
+
+FROM python-base AS runtime
+
+RUN addgroup -S -g 10001 claros \
+    && adduser -S -D -H -u 10001 -G claros -h /nonexistent -s /sbin/nologin claros
 
 ARG VCS_REF="unknown"
 ARG BUILD_DATE="unknown"
@@ -45,31 +90,16 @@ LABEL org.opencontainers.image.title="Claros V2" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1 \
+    LANG=C.UTF-8 \
     PORT=8080 \
     CLAROS_ENVIRONMENT=production \
     CLAROS_STORAGE_BACKEND=gcs \
     JAVA_HOME=/opt/java/openjdk \
-    PATH="/opt/java/openjdk/bin:${PATH}"
+    PATH="/opt/venv/bin:/opt/java/openjdk/bin:${PATH}"
 
 WORKDIR /app
 
-RUN groupadd --gid 10001 claros \
-    && useradd --uid 10001 --gid 10001 --no-create-home \
-        --home-dir /nonexistent --shell /usr/sbin/nologin claros
-
-RUN apt-get update \
-    && apt-get upgrade --yes \
-    && apt-get install --yes --no-install-recommends fontconfig libfreetype6 qpdf \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements-server.txt ./
-RUN --mount=type=cache,target=/root/.cache/pip \
-    python -m pip install --require-hashes --only-binary=:all: \
-        --requirement requirements-server.txt \
-    && python -m pip uninstall --yes setuptools wheel
-
+COPY --from=python-build /opt/venv /opt/venv
 COPY --chown=0:0 backend ./backend
 COPY --chown=0:0 assets ./assets
 COPY --chown=0:0 public ./public

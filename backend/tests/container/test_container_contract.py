@@ -8,7 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_dockerfile_has_reproducible_two_stage_least_privilege_runtime() -> None:
+def test_dockerfile_has_pinned_multistage_least_privilege_runtime() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
     assert dockerfile.startswith(
@@ -21,8 +21,8 @@ def test_dockerfile_has_reproducible_two_stage_least_privilege_runtime() -> None
         in dockerfile
     )
     assert (
-        "FROM python:3.11.16-slim-trixie@sha256:"
-        "9534e5a8e315485d4061ed659af0fd78a284c015f9b73661b41d6bab25604534 AS runtime" in dockerfile
+        "FROM cgr.dev/chainguard/wolfi-base:latest@sha256:"
+        "349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464 AS wolfi" in dockerfile
     )
     assert (
         "FROM maven:3.9.11-eclipse-temurin-21@sha256:"
@@ -31,13 +31,20 @@ def test_dockerfile_has_reproducible_two_stage_least_privilege_runtime() -> None
     )
     assert "npm ci --no-audit --no-fund" in dockerfile
     assert "RUN npm run build" in dockerfile
-    assert "python -m pip install --require-hashes --only-binary=:all:" in dockerfile
+    assert "pip --python /opt/venv install --require-hashes --only-binary=:all:" in dockerfile
     assert "COPY --from=web-build" in dockerfile
+    assert "apk upgrade" in dockerfile
+    assert "apk add --no-cache python-3.11-base fontconfig ttf-dejavu qpdf" in dockerfile
     assert (
-        "apt-get install --yes --no-install-recommends fontconfig libfreetype6 qpdf" in dockerfile
+        "ADD --checksum=sha256:b842107833af970c7bf2a8b77648a69edc00610af83b9d27c25028009a178b4c"
+        in dockerfile
     )
-    assert "apt-get upgrade --yes" in dockerfile
-    assert "python -m pip uninstall --yes setuptools wheel" in dockerfile
+    assert "ctest --test-dir out --no-tests=error" in dockerfile
+    assert "if apk info -e 'libexpat1=2.11.0-r0'" in dockerfile
+    assert "python3.11 -m venv --without-pip /opt/venv" in dockerfile
+    runtime = dockerfile.split("FROM python-base AS runtime", 1)[1]
+    assert "COPY --from=python-build /opt/venv /opt/venv" in runtime
+    assert "apk add" not in runtime
     assert "COPY --from=openpdf-build --chown=0:0 /opt/java/openjdk /opt/java/openjdk" in dockerfile
     assert "claros-openpdf-worker-0.1.0-SNAPSHOT-all.jar" in dockerfile
     assert "CLAROS_PDF_ENGINE=openpdf" not in dockerfile

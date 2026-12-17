@@ -6,6 +6,23 @@ Worksheet API requests use a single named Durable Object that starts the
 existing Docker backend as needed. The backend writes to a private R2 binding
 through a Container outbound HTTP intercept.
 
+## Runtime updates
+
+The final image uses a digest-pinned Wolfi base with Python 3.11, Java 21,
+qpdf and fontconfig. Python wheels are hash-checked in a separate build stage.
+The PR workflow scans the same image that passed the container tests.
+
+Wolfi's `libexpat1=2.11.0-r0` predates the
+[upstream fix for CVE-2026-137992](https://github.com/libexpat/libexpat/pull/1537).
+For that package revision only, the Dockerfile builds and tests a pinned
+upstream revision and replaces the shared library used by Python and fontconfig.
+The APK database still reports the distribution version. Check
+`/usr/share/licenses/expat/upstream-commit` for the build revision. When
+refreshing the base, verify the package includes the fixes before removing
+this temporary build. [Trivy's Wolfi coverage](https://trivy.dev/docs/latest/coverage/os/wolfi/)
+excludes unfixed issues, so compare the installed versions with upstream
+advisories as well as checking the scan.
+
 ## Verify before deploying
 
 Use Node 22, Python with the development requirements, and Docker on Linux
