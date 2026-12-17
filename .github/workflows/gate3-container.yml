@@ -147,8 +147,19 @@ jobs:
         id: container_smoke
         run: |
           python scripts/gate3-container-smoke.py \
-            --image claros-v2:gate3-${GITHUB_SHA} \
+            --image claros-v2:gate3-${{ github.sha }} \
             --artifact-dir artifacts/gate3-container-smoke
+
+      - name: Scan the tested runtime image
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
+        with:
+          version: v0.69.3
+          scan-type: image
+          image-ref: claros-v2:gate3-${{ github.sha }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: false
 
       - name: Upload container logs and reopened exports
         if: ${{ always() && steps.container_smoke.outcome != 'skipped' }}

@@ -319,6 +319,14 @@ def test_remote_container_smoke_is_dispatchable_and_persists_safe_artifacts() ->
     assert "container-smoke:" in workflow
     assert "scripts/gate3-container-smoke.py" in workflow
     assert "--artifact-dir artifacts/gate3-container-smoke" in workflow
+    image = "claros-v2:gate3-${{ github.sha }}"
+    assert f"--image {image}" in workflow
+    image_scan = workflow.split("scan-type: image", 1)[1].split("- name:", 1)[0]
+    assert f"image-ref: {image}" in image_scan
+    assert "scanners: vuln,secret" in image_scan
+    assert "severity: HIGH,CRITICAL" in image_scan
+    assert 'exit-code: "1"' in image_scan
+    assert "ignore-unfixed: false" in image_scan
     assert "if: ${{ always() && steps.container_smoke.outcome != 'skipped' }}" in workflow
     assert "actions/upload-artifact@" in workflow
     assert "if-no-files-found: error" in workflow
