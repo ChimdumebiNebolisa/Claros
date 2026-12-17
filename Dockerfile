@@ -74,7 +74,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 FROM python-base AS runtime
 
-RUN addgroup -S -g 10001 claros \
+RUN apk add --no-cache openjdk-21-jre-headless \
+    && addgroup -S -g 10001 claros \
     && adduser -S -D -H -u 10001 -G claros -h /nonexistent -s /sbin/nologin claros
 
 ARG VCS_REF="unknown"
@@ -94,8 +95,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080 \
     CLAROS_ENVIRONMENT=production \
     CLAROS_STORAGE_BACKEND=gcs \
-    JAVA_HOME=/opt/java/openjdk \
-    PATH="/opt/venv/bin:/opt/java/openjdk/bin:${PATH}"
+    JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
+    PATH="/opt/venv/bin:/usr/lib/jvm/java-21-openjdk/bin:${PATH}"
 
 WORKDIR /app
 
@@ -104,7 +105,6 @@ COPY --chown=0:0 backend ./backend
 COPY --chown=0:0 assets ./assets
 COPY --chown=0:0 public ./public
 COPY --chown=0:0 scripts/gate3-container-entrypoint.py ./scripts/gate3-container-entrypoint.py
-COPY --from=openpdf-build --chown=0:0 /opt/java/openjdk /opt/java/openjdk
 COPY --from=openpdf-build --chown=0:0 \
     /build/target/claros-openpdf-worker-0.1.0-SNAPSHOT-all.jar \
     ./workers/openpdf/target/claros-openpdf-worker-0.1.0-SNAPSHOT-all.jar

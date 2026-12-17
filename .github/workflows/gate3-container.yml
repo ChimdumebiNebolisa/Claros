@@ -143,10 +143,17 @@ jobs:
           ignore-unfixed: false
           skip-dirs: node_modules,.venv,.git
 
-      - name: Build and run the hardened full-flow smoke
+      - name: Build the runtime image
+        run: |
+          docker build --pull --progress=plain \
+            --tag claros-v2:gate3-${{ github.sha }} \
+            --build-arg VCS_REF="${GITHUB_SHA}" \
+            --build-arg SOURCE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" .
+
+      - name: Run the hardened full-flow smoke
         id: container_smoke
         run: |
-          python scripts/gate3-container-smoke.py \
+          python scripts/gate3-container-smoke.py --skip-build \
             --image claros-v2:gate3-${{ github.sha }} \
             --artifact-dir artifacts/gate3-container-smoke
 

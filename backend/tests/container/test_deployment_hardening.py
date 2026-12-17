@@ -320,6 +320,8 @@ def test_remote_container_smoke_is_dispatchable_and_persists_safe_artifacts() ->
     assert "scripts/gate3-container-smoke.py" in workflow
     assert "--artifact-dir artifacts/gate3-container-smoke" in workflow
     image = "claros-v2:gate3-${{ github.sha }}"
+    assert f"--tag {image}" in workflow
+    assert "scripts/gate3-container-smoke.py --skip-build" in workflow
     assert f"--image {image}" in workflow
     image_scan = workflow.split("scan-type: image", 1)[1].split("- name:", 1)[0]
     assert f"image-ref: {image}" in image_scan

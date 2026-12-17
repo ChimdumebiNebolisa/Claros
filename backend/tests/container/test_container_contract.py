@@ -44,8 +44,10 @@ def test_dockerfile_has_pinned_multistage_least_privilege_runtime() -> None:
     assert "python3.11 -m venv --without-pip /opt/venv" in dockerfile
     runtime = dockerfile.split("FROM python-base AS runtime", 1)[1]
     assert "COPY --from=python-build /opt/venv /opt/venv" in runtime
-    assert "apk add" not in runtime
-    assert "COPY --from=openpdf-build --chown=0:0 /opt/java/openjdk /opt/java/openjdk" in dockerfile
+    assert "apk add --no-cache openjdk-21-jre-headless" in runtime
+    assert "JAVA_HOME=/usr/lib/jvm/java-21-openjdk" in runtime
+    assert "py3.11-pip" not in runtime
+    assert "/opt/java/openjdk" not in runtime
     assert "claros-openpdf-worker-0.1.0-SNAPSHOT-all.jar" in dockerfile
     assert "CLAROS_PDF_ENGINE=openpdf" not in dockerfile
     assert "PYTHONPATH=/app" in dockerfile
