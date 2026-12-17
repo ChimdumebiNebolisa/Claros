@@ -1,11 +1,9 @@
 ## Context
 
-The current branch is a verified V1 vertical slice: React/Vite/TypeScript,
-Radix-oriented UI, `react-pdf`, XState, and a Node `/api/v1` service whose
-assignment data is process-local and whose upload path accepts one known sample.
-It demonstrates exact review and server-owned placement tokens, but it cannot
-satisfy the V2 document, persistence, voice, accessibility, or deployment
-contract.
+Claros has one V2 application. The original V1 sample demonstrated exact review
+and server-owned placement tokens. Its Node service and browser routes are
+retired. The December 2026 deployment target is Cloudflare Workers, Containers,
+and private R2. The earlier Cloud Run and GCS evidence remains historical.
 
 The controlling sources, in descending order, are the V2 execution PRD, V2
 product contract, V2 design authority, accepted tests/evaluation thresholds,
@@ -14,9 +12,8 @@ in the lower authorities: the Claros-owned open-code presentation layer and Embe
 the product/design documents still mention older component systems or React-PDF. Historical code
 is a source of tested invariants, never a branch to restore wholesale.
 
-The delivery deadline is 2026-09-18. Gates are cumulative: a later gate cannot
-waive an earlier product, PDF-integrity, accessibility, security, or evidence
-requirement. Production code does not begin until Gate 0 is recorded as passed.
+The September delivery gates remain cumulative. The code cutover does not
+establish production readiness or replace human acceptance evidence.
 
 ## Goals / Non-Goals
 
@@ -28,7 +25,7 @@ requirement. Production code does not begin until Gate 0 is recorded as passed.
   while keeping the visible workflow accessible and recoverable.
 - Preserve the original PDF and exact confirmed Unicode answer while choosing
   inline or attached-page placement deterministically.
-- Keep runtime truth durable across Cloud Run instance replacement and expose a
+- Keep assignment state durable across container replacement and expose a
   generated, versioned API contract to the browser.
 - Make every high-risk claim observable through corpus, contract, browser,
   accessibility, visual, security, and deployed smoke evidence.
@@ -42,24 +39,25 @@ requirement. Production code does not begin until Gate 0 is recorded as passed.
   indefinite font shrinking.
 - Cross-device/shareable anonymous resume, background workers, multiple
   services, or other P1 work before all P0 gates pass.
-- Retaining either product generation permanently after the Gate 6 cutover.
+- Maintaining a second application or legacy API.
 
 ## Decisions
 
-### 1. Rebaseline the existing change and migrate behind `/legacy`
+### 1. Serve one workspace and one API
 
-Continue `claros-reconstruction` because there are no archived base specs and a
-second change would duplicate eight new capabilities without a valid delta
-relationship. Preserve the previous 17/19 checklist as historical disposition,
-then start a distinct unchecked V2 Gate 0–7 task graph.
+The 17 December 2026 consolidation moves the code cutover ahead of cloud
+promotion. V2 owns `/`, `/app`, assignment review and export. The Worker serves
+the Vite bundle and routes `/api/v2` to FastAPI. The Node API, V1 UI and styles, and direct
+React-PDF viewer dependencies have been retired. Historical evidence remains
+in version control. Restore an earlier revision separately if required.
 
-Create `codex/claros-v2-nerdy` from the audited baseline commit. V2 owns `/`,
-`/app`, `/app/:assignmentId`, `/app/:assignmentId/review`, and
-`/app/:assignmentId/export/:exportId`; V1 is frozen at `/legacy` until Gate 6.
-The old `/api/v1` service remains only as migration evidence and is removed with
-its unused dependencies after V2 passes. A wholesale historical restore was
-rejected because it would reintroduce Gemini, PyMuPDF, OCR, teacher, and manual
-placement scope that conflicts with P0.
+V1's printed-label, footer, single-rule, mixed-size page and restored-work
+checks carry forward. A rule with a full clear band above its painted stroke
+can support a short answer. A covered region, unsafe rule or live field may
+require an attached page. Always disclose the resulting placement at review.
+The student can regain a draft only on its own question. A delayed response
+must match the active question and review. A voice command must start within
+the active listening review and stay bound to it until receipt.
 
 ### 2. Use one V2 visual foundation and load expensive capabilities on demand
 
@@ -68,8 +66,8 @@ foundation. Ordinary V2 controls use a small Claros-owned, shadcn-style open-cod
 layer with Lucide icons. Radix may supply focused accessibility primitives such
 as dialogs without defining a competing visual theme. MIT-licensed 21st.dev and
 Beautiful UI compositions may be adapted after removing demo state and unsupported
-features. Claros-specific document and voice treatments remain specialized. Legacy
-CSS is scoped under the legacy route root so it cannot alter V2 behavior.
+features. Claros-specific document and voice treatments remain specialized.
+The workspace and marketing entry share the V2 foundation.
 
 Use EmbedPDF packages pinned to one version for both authentic source rendering
 and controlled page-region crops. The full viewer is read-only and disables
@@ -107,10 +105,11 @@ and a fake Realtime adapter remain explicit preview/test inputs only.
 
 ### 4. Make FastAPI OpenAPI the transport authority
 
-Build one Python 3.11 FastAPI service under `/api/v2`; it serves the production
-Vite assets and excludes `/api` and `/health` from SPA fallback. `/health` is
-the Cloud Run probe because repository history shows `/healthz` can be
-intercepted in that environment.
+The Worker serves assets and public `/health` at `https://useclaros.tech`
+without starting the container. When API traffic is enabled, one named
+Durable Object starts the FastAPI container and checks its internal `/health`.
+Public health alone cannot prove worksheet readiness. Local FastAPI can serve
+the same built application. API requests never use the SPA fallback.
 
 The API covers assignment creation/status, Range-capable authorized source
 streaming, page context, candidate creation, optional rephrasing, review,
@@ -133,7 +132,7 @@ and version, exact-text hash, placement hash, assignment version, and a 10-minut
 expiry. The first confirmation changes state once. An identical retry returns
 the original result; altered, stale, expired, or cross-boundary use fails.
 
-### 5. Persist anonymous ownership and immutable artifacts in private object storage
+### 5. Persist anonymous assignments and immutable artifacts in private R2
 
 Issue a signed `HttpOnly`, `SameSite=Lax` owner cookie and add `Secure` in the
 production HTTPS environment. Store an owner hash in the manifest rather than
@@ -141,7 +140,7 @@ a browser bearer secret. Require same-origin mutation requests and enforce
 owner binding on every assignment object.
 Same-browser reload restoration is P0; shareable or cross-device access is P1.
 
-Both the Cloudflare candidate and the existing GCS deployment use private objects with the same keys:
+The private R2 bucket retains the established assignment keys.
 
 ```text
 assignments/{assignment_id}/source/original.pdf
@@ -152,21 +151,15 @@ assignments/{assignment_id}/exports/{export_id}/completed.pdf
 assignments/{assignment_id}/exports/{export_id}/manifest.json
 ```
 
-Create source, IR, and exports with a create-only precondition. Update manifests by
-generation-aware compare-and-swap. Export IDs derive from assignment version so
-the same version is idempotent. A local filesystem adapter supports development
-and tests, but production startup fails when configured for local or in-memory
-storage. Anonymous assignments have a 24-hour absolute logical TTL; access
-stops at expiry and object lifecycle cleanup is asynchronous.
+FastAPI reaches the Worker’s private R2 binding through intercepted outbound
+HTTP. The bridge has no public route. A Durable Object per key serializes
+create-only writes, manifest compare-and-swap and generation-checked deletes.
+Each write gets a fresh generation even for identical bytes. Export retries
+for the same assignment version remain idempotent across container restarts.
 
-The Cloudflare Worker serves the frontend and an edge health response on the
-same public origin. Worksheet requests reach one named Container Durable Object.
-The Docker backend uses a private R2 binding through Container outbound HTTP
-interception. There is no public object endpoint. R2 object metadata carries a
-new generation on each write, including an identical-byte replacement. A
-per-key Durable Object serializes create, compare-and-swap and delete. This
-preserves stale-delete protection and source immutability across container
-replacement. Health and static requests leave the container asleep.
+Local development and tests can use the filesystem. Production rejects local
+storage. Owner access expires after 24 hours. R2 lifecycle deletion happens
+asynchronously.
 
 Operational logs contain bounded identifiers, stages, timing, and error codes,
 never raw PDF/question/answer text, audio, transcript, provider payload,
@@ -192,8 +185,13 @@ OpenAI Responses receives stable IDs, exact text, kind, page, order, and bounded
 deterministic relation hints. It returns strict structured question mappings
 containing existing block IDs and semantic warnings, never coordinates.
 Post-validation rejects unknown/duplicate/overlapping/reordered IDs,
-unsupported types, unsafe ambiguity, and failed exact reconstruction. Calls use
+unsupported types, missing or merged numbered prompts, unsafe ambiguity, and
+failed exact reconstruction. Calls use
 `store: false`, no tools, and treat worksheet text as untrusted data.
+
+On a classified provider outage, the isolated parser may recover sequential
+text questions. Apply the same evidence checks and require student verification.
+Refusals, malformed responses and rejected mappings remain failures.
 
 Benchmark semantic models in the order `gpt-5.6-luna`, `gpt-5.6-terra`, then
 `gpt-5.6-sol`. Select the first with 100% required-gold correctness, zero
@@ -218,9 +216,8 @@ overwrite source content.
 
 Export reloads the immutable source generation, current confirmed answers, and
 their evidence and revalidates every hash and placement before invoking the
-selected renderer. `CLAROS_PDF_ENGINE=current|openpdf` is explicit. The grant
-readiness release candidate selects `openpdf` in the Cloud Run manifest.
-Selecting `openpdf` verifies Java 21+, the shaded worker JAR, the
+selected renderer. Local startup and the Cloudflare container configuration
+select OpenPDF. Startup verifies Java 21+, the shaded worker JAR, the
 allowlisted Noto Sans font, and qpdf during application startup. Missing
 dependencies fail startup, and there is no silent renderer fallback.
 
@@ -322,32 +319,22 @@ area. No more than three implementation agents run concurrently after Gate 0.
   review, and include Unicode corpus fixtures and extracted-text assertions.
 - [Provider nondeterminism] → Strict schemas, closed-world validation, recorded
   responses, a measured model gate, and typed/provider-failure fallbacks.
-- [Cloud Run concurrency] → GCS generation CAS, versioned mutations, immutable
-  objects, idempotent operations, and persistence-across-revision tests.
+- [Concurrent updates] → Serialize mutations per R2 key and test stale writes,
+  stale deletes, owner isolation and persistence across container replacement.
 - [Large frontend bundles] → Route-level splits and assertions that `/` omits
   PDF/Realtime while fixture adapters stay outside the ordinary runtime.
-- [Legacy style leakage] → Route-scope V1 styles and delete the route and old
-  component dependencies only after cutover evidence exists.
-- [Synchronous request limits] → Enforce input bounds, explicit timeout/error
-  behavior, and measure the corpus against Cloud Run's 300-second envelope.
+- [Synchronous request limits] → Enforce input bounds and measure analysis and
+  export against the container’s 120-second application budget.
 
 ## Migration Plan
 
-1. Complete and commit Gate 0 authorities, audit synthesis, conflict decisions,
-   this OpenSpec rebaseline, dependency plan, and clean baseline verification.
-2. Add the V2 design-system/provider shell and authentic PDF spike while V1
-   remains reachable at `/legacy`; roll back by routing `/app` to V1.
-3. Keep fixture-driven states for deterministic previews and tests while the
-   ordinary application uses real persistence, PDF, Responses, and Realtime
-   integrations and reports actual service failures.
-4. Freeze `/api/v2` and domain contracts, then integrate FastAPI/GCS/document
-   work and generated frontend types in bounded slices.
-5. Add Responses and Realtime behind environment-controlled adapters only after
-   deterministic typed flow passes; disable provider flags to roll back.
-6. Promote one tested image digest to staging, prove durable assignments and
-   complete gates, then remove legacy code/dependencies and deploy production.
-7. Preserve immutable source/export evidence and the previous deployable image
-   for rollback; schema changes remain additive during P0.
+1. Verify the single V2 build, generated API client, Worker routes and private
+   R2 bridge using synthetic worksheets and a container restart.
+2. Keep API traffic disabled until the candidate passes the release checks in
+   [the Cloudflare runbook](../../../deploy/cloudflare/README.md). Verify the
+   actual typed and voice flows separately from static health.
+3. Roll back the Worker and its matching container image together. Preserve
+   the private bucket and signing secrets so compatible sessions can resume.
 
 ## Open Questions
 

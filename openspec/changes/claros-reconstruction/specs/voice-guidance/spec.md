@@ -126,23 +126,26 @@ geometry, rewrite source questions, choose an arbitrary question, export, or
 write a PDF. Every product mutation MUST pass the normal authenticated API and
 version checks.
 
-An intent tool result MUST remain pending until the application reports an
-accepted, failed, rejected, timed-out, or superseded outcome bound to its
-originating question and context. The agent MUST acknowledge navigation or a
-draft/review result only after application acceptance and MUST answer status
-questions from fresh application-owned draft, persistence, review, approval,
-and export state. Relative navigation such as `next` or `back` MUST be resolved
-from the application's actual active question. Accepted navigation MUST name
-the application-owned destination question; a stale or superseded request MUST
-NOT announce success.
+#### Scenario: A tool submits an intent
+- **WHEN** the agent requests an application action
+- **THEN** the tool result MUST remain pending until the application reports acceptance, failure, rejection, timeout, or supersession for the originating question and context
+- **AND** the agent MUST acknowledge navigation, draft or review success only after application acceptance
+
+#### Scenario: A student asks about progress
+- **WHEN** the student requests status
+- **THEN** the agent MUST use fresh application state for drafts, persistence, review, approval and export
+
+#### Scenario: A student requests relative navigation
+- **WHEN** the student requests a relative move such as `next` or `back`
+- **THEN** the destination MUST be resolved from the application's actual active question
 
 #### Scenario: Navigation is accepted by the application
 - **WHEN** a grounded navigation intent is resolved and the active question changes
-- **THEN** the tool result reports the destination's actual number and exact application-owned question text before Claros acknowledges success
+- **THEN** the tool result MUST report the destination's actual number and exact application-owned question text before Claros acknowledges success
 
 #### Scenario: Application action is stale or fails
-- **WHEN** an intent no longer matches its originating question/context or the application rejects it
-- **THEN** its result reports failure or supersession and Claros does not describe the requested mutation as completed
+- **WHEN** the application rejects or supersedes an intent, or it no longer matches its originating question or context
+- **THEN** the result reports failure or supersession and Claros MUST NOT announce success
 
 #### Scenario: Voice tool requests PDF write
 - **WHEN** a model emits a tool name or payload outside the permitted schema
