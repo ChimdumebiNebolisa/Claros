@@ -2,17 +2,19 @@
 
 Claros helps students who find typing difficult put their own answers into short-answer worksheets. Students can type or speak, check the detected questions against the source, review their exact wording, and approve each answer before it reaches a new PDF.
 
-Open the [public demo](https://useclaros.tech/app) with a synthetic worksheet. The demo has a shared daily limit that resets at midnight UTC. Use the local setup below when all three ten-minute windows have been used.
+**[Try Claros in your browser](https://useclaros.tech/app)** and select **Try the biology sample**. Use fictional worksheets only. Worksheet text and drafts may go to OpenAI, and starting voice sends audio to OpenAI Realtime. See [how the demo handles your data](docs/PUBLIC_DEMO_GUIDE.md).
+
+The demo shares three ten-minute processing windows across all visitors each day. The homepage can still load when worksheet processing is unavailable. If you reach the limit, [run Claros locally](#run-locally) or try again after midnight UTC.
 
 ![Claros landing page on desktop](docs/images/claros-home.png)
 
 ## Try the workflow
 
-1. Open the workspace and upload a supported worksheet or choose the [synthetic biology sample](public/fixtures/claros-biology-short-answer.pdf).
-2. Inspect the detected questions and correct any source selections before accepting the mapping.
-3. Answer by typing, or start voice when a microphone and the live service are available.
-4. Review the exact words and their placement, then approve the answer.
-5. Download a new PDF. A partial export contains only approved answers. Your original file is preserved.
+1. Choose the [biology sample](public/fixtures/claros-biology-short-answer.pdf) or upload a supported worksheet.
+2. Check each question against the original PDF. Correct any selections, then choose **Looks right. Start**.
+3. Type an answer or use **Start speaking** if voice is available. You can finish the whole worksheet without a microphone.
+4. Choose **Review answer**. Check the wording and placement, then select **Use this exact answer**.
+5. Open **Review answers** and choose **Download completed PDF**. You can export after one approval. Unanswered questions stay blank, and the original PDF stays unchanged.
 
 ![Detected questions beside the original worksheet](docs/images/claros-question-check.png)
 
@@ -20,22 +22,53 @@ Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, an
 
 ## Run locally
 
-Use Node 22, Python 3.11 or 3.12, Java 21, Maven 3.9.11, and qpdf. The Windows launcher can obtain the pinned qpdf distribution if needed.
+Use **Python 3.11**, **Node.js 22.12 or later in the 22.x series**, JDK 21 and Maven 3.9.11. Install qpdf on macOS or Linux. On Windows the launcher downloads and verifies qpdf if needed.
 
-~~~sh
-python -m venv .venv
-# Activate the environment for your shell.
-python -m pip install --require-hashes -r requirements-dev.txt
-npm ci
+From the repository root, create a virtual environment and configure qpdf for your shell.
+
+**Windows PowerShell**
+
+~~~powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+$env:CLAROS_TEST_QPDF_PATH = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-qpdf.ps1
 ~~~
 
-Copy `.env.example` to `.env` for local use. The default configuration supports typed answers without an API key. To use live question mapping or speech, set `CLAROS_OPENAI_API_KEY` on the server and select `openai` for `CLAROS_SEMANTIC_ENGINE` or `CLAROS_REALTIME_ENGINE` respectively. Keep keys out of Git and the frontend. Run the application and open [the local workspace](http://127.0.0.1:8080/app).
+**macOS or Linux**
 
 ~~~sh
+python3.11 -m venv .venv
+. .venv/bin/activate
+export CLAROS_OPENPDF_QPDF_PATH="$(python -c 'import os, shutil; print(os.path.realpath(shutil.which("qpdf")))')"
+export CLAROS_TEST_QPDF_PATH="$CLAROS_OPENPDF_QPDF_PATH"
+~~~
+
+The launcher and tests use different qpdf settings. Keep these variables in the shell where you run the commands. Without qpdf, pytest can skip PDF integration tests.
+
+**Install and start**
+
+~~~sh
+python -m pip install --require-hashes -r requirements-dev.txt
+npm ci
 npm start
 ~~~
 
-FastAPI serves the built Vite frontend and the V2 API. OpenPDF produces the completed worksheet. The browser suite uses fictional worksheets and replayed voice events so it can run offline.
+Once the frontend and OpenPDF worker finish building, open [the local workspace](http://127.0.0.1:8080/app). Try approving one answer and downloading the sample. Typed answers and PDF export work without an API key.
+
+### Optional live features
+
+Use [.env.example](.env.example) as a template for a local `.env` file. Preserve any existing settings. Set `CLAROS_OPENAI_API_KEY` on the server and enable the features you want, then restart the server with `npm start`.
+
+| Feature | Setting |
+| --- | --- |
+| Question mapping and suggested wording via OpenAI | `CLAROS_SEMANTIC_ENGINE=openai` |
+| Live voice | `CLAROS_REALTIME_ENGINE=openai` |
+
+Keep keys out of Git and the frontend.
+
+## Run the tests
+
+Stop the local server with Ctrl+C and use the same shell. The browser suite starts its own server on port 18080 and uses fictional worksheets and replayed voice events. No live provider key is required.
 
 ~~~sh
 npm test
@@ -48,4 +81,4 @@ npm run test:e2e
 
 React, XState and EmbedPDF drive the worksheet workspace. FastAPI owns signed sessions, document validation, question mapping, exact confirmation, placement and export. The OpenPDF path checks derivatives with qpdf and PDFBox before publication. The [Cloudflare deployment](deploy/cloudflare/README.md) serves static assets on the Worker and runs the existing Docker backend on demand with a private R2 bucket. Local development uses the filesystem store.
 
-For verification and public demo boundaries, see [supported use and privacy](docs/PUBLIC_DEMO_GUIDE.md). Product and design history remain in the [V2 contract](CLAROS_V2_PRODUCT_CONTRACT.md), [design reference](CLAROS_V2_DESIGN.md), and [Git history](https://github.com/ChimdumebiNebolisa/Claros/commits/main/).
+For implementation decisions, start with the [V2 execution PRD](CLAROS_V2_SOL_ULTRA_EXECUTION_PRD.md), [product contract](CLAROS_V2_PRODUCT_CONTRACT.md), [design reference](CLAROS_V2_DESIGN.md) and [engineering guide](docs/agents/engineering.md).
