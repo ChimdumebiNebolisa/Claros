@@ -19,10 +19,7 @@ vi.mock("../src/v2/document/WorksheetDialog", () => ({
   ),
 }));
 
-await Promise.all([
-  import("../src/v2/WorkspaceShell"),
-  import("../src/ui/App"),
-]);
+await import("../src/v2/WorkspaceShell");
 
 afterEach(cleanup);
 
@@ -83,26 +80,13 @@ describe("V2 route shell", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps V1 available only beneath the legacy route", async () => {
-    renderRoute("/legacy");
-
-    expect(
-      await screen.findByRole(
-        "heading",
-        {
-          name: /The answer is yours\.\s*Getting it onto the page can be easier\./,
-        },
-        { timeout: 25_000 },
-      ),
-    ).toBeInTheDocument();
-    expect(document.querySelector(".legacy-root")).toBeInTheDocument();
-  });
-
-  it("shows an explicit not-found screen for an unknown route", () => {
-    renderRoute("/not-a-route");
-
-    expect(
-      screen.getByRole("heading", { name: "That page is not available." }),
-    ).toBeInTheDocument();
-  });
+  it.each(["/legacy", "/legacy/demo", "/not-a-route"])(
+    "shows an explicit not-found screen for %s",
+    (path) => {
+      renderRoute(path);
+      expect(
+        screen.getByRole("heading", { name: "That page is not available." }),
+      ).toBeInTheDocument();
+    },
+  );
 });

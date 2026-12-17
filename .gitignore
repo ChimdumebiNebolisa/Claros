@@ -25,6 +25,7 @@ vite.config.js
 vite.config.d.ts
 *.local
 output/
+artifacts/docker-fix-smoke-*/
 browser-profiles/
 provider-cache/
 ocr-cache/

@@ -259,6 +259,9 @@ def install_spa_routes(app: FastAPI, *, dist_path: Path) -> None:
                 },
             )
 
+        if request_path.split("/", 1)[0] == "legacy":
+            return Response(status_code=404)
+
         asset = resolved_asset_path(request_path)
         if asset is not None:
             return FileResponse(asset)

@@ -16,7 +16,7 @@ const required = {
   "@embedpdf/plugin-render": ["2.15.0", "MIT"],
   "@embedpdf/react-pdf-viewer": ["2.15.0", "MIT"],
   "@fontsource/instrument-serif": ["5.3.0", "OFL-1.1"],
-  "@openai/agents": ["0.18.0", "MIT"],
+  "@openai/agents": ["0.23.2", "MIT"],
   "@tanstack/react-query": ["5.102.8", "MIT"],
   "lucide-react": ["0.468.0", "ISC"],
   motion: ["12.43.0", "MIT"],
@@ -66,8 +66,8 @@ for (const legacy of [
   "react-dropzone",
   "react-resizable-panels",
 ]) {
-  if (!packageJson.dependencies[legacy]) {
-    problems.push(`${legacy} must remain present until the Gate 6 cutover`);
+  if (direct[legacy] || lock.packages?.[`node_modules/${legacy}`]) {
+    problems.push(`${legacy} is retired and must not be reintroduced`);
   }
 }
 
@@ -101,5 +101,5 @@ if (problems.length) {
 }
 
 console.log(
-  `Verified ${Object.keys(required).length} exact versions/licenses, ${foundationFiles.length} Claros-owned open-code foundation files, ${integratedSurfaceFiles.length} integrated V2 surfaces, Node 22, and retained legacy-only dependencies.`,
+  `Verified ${Object.keys(required).length} exact versions/licenses, ${foundationFiles.length} Claros-owned open-code foundation files, ${integratedSurfaceFiles.length} integrated V2 surfaces, Node 22, and removal of the V1 dependencies.`,
 );

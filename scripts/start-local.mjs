@@ -76,8 +76,6 @@ const child = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
-      CLAROS_SEMANTIC_ENGINE: "openai",
-      CLAROS_REALTIME_ENGINE: "openai",
       CLAROS_PDF_ENGINE: "openpdf",
       CLAROS_OPENPDF_QPDF_PATH: resolveQpdf(),
       CLAROS_PUBLIC_ORIGIN: "http://127.0.0.1:8080",
