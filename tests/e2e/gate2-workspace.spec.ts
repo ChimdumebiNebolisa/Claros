@@ -109,6 +109,40 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
   ).toBeVisible();
 });
 
+test("refresh retains a confirmed answer and restores the reviewed draft only on question two", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  const confirmed = "Plants use light energy to make food.";
+  const draft = "Sunlight supplies energy for photosynthesis.";
+  await enterReview(page, confirmed);
+  await page.getByRole("button", { name: "Use this exact answer" }).click();
+  await page.getByRole("button", { name: "Continue to Question 2" }).click();
+  await enterReview(page, draft);
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { level: 1, name: questionTwo }),
+  ).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "Proposed answer" });
+  await expect(editor).toHaveValue(draft);
+  await expect(
+    page.getByRole("button", { name: "Use this exact answer" }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "Review answers" }).click();
+  const questions = page.getByRole("list", { name: "Worksheet questions" });
+  const first = questions
+    .getByRole("listitem")
+    .filter({ hasText: questionOne });
+  const second = questions
+    .getByRole("listitem")
+    .filter({ hasText: questionTwo });
+  await expect(first).toContainText(confirmed);
+  await expect(first).not.toContainText(draft);
+  await second.getByRole("button", { name: "Answer question" }).click();
+  await expect(editor).toHaveValue(draft);
+});
+
 test("disconnect preserves the question-bound draft and hands control to typing", async ({
   page,
 }) => {
@@ -354,6 +388,32 @@ test("OpenPDF export contains confirmed answers only and preserves the source", 
   expect(
     createHash("sha256").update(Uint8Array.from(sourceAfter)).digest("hex"),
   ).toBe(created.source.sha256);
+});
+
+test("mobile review keeps exact wording, visible focus and partial export reachable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openWorkspace(page);
+  const answer = "Plants use light.\n  Two spaces.";
+  await enterReview(page, answer);
+  await expect(
+    page.getByRole("heading", { name: "Review your exact answer" }),
+  ).toBeFocused();
+  await expect(page.locator("blockquote")).toHaveCSS("white-space", "pre-wrap");
+  await page.getByRole("button", { name: "Use this exact answer" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Answer added/ }),
+  ).toBeFocused();
+  await page.getByRole("link", { name: "Review answers" }).click();
+  await expect(
+    page.getByRole("button", { name: "Download completed PDF" }),
+  ).toBeEnabled();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    ),
+  ).toBe(0);
 });
 
 test("workspace supports keyboard-only review and has no automated axe violations", async ({

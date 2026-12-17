@@ -156,6 +156,8 @@ export default function WorkspaceShell({
   const snapshot = useWorkspaceSnapshot();
   const { context } = snapshot;
   const taskRef = useRef<HTMLElement>(null);
+  const visibleReview = useRef<WorkspaceContext["review"]>(null);
+  const reviewSpeechTurn = useRef<string | null>(null);
   const editorFocusRequested = useRef(false);
   const realtimeAdapterRef = useRef<RealtimeAdapter | null>(null);
   const realtimeAdapterKindRef = useRef<"fake" | "real" | null>(null);
@@ -407,6 +409,7 @@ export default function WorkspaceShell({
             confirmedAnswers: restored.confirmedAnswers,
             activeQuestionIndex: restored.activeQuestionIndex,
             candidate: restored.candidate,
+            drafts: restored.drafts,
           });
           if (!questionSetup.verified) {
             return;
@@ -504,6 +507,12 @@ export default function WorkspaceShell({
   ]);
 
   const stateKey = JSON.stringify(snapshot.value);
+  const reviewOnScreen =
+    snapshot.matches("exactReview") && !isWorksheetOpen ? context.review : null;
+  useLayoutEffect(() => {
+    visibleReview.current = reviewOnScreen;
+    reviewSpeechTurn.current = null;
+  }, [reviewOnScreen]);
   const answeringQuestionId = snapshot.matches("conversation")
     ? context.assignment?.questions[context.activeQuestionIndex]?.id
     : undefined;
@@ -512,17 +521,25 @@ export default function WorkspaceShell({
       editorFocusRequested.current = false;
       const editor = taskRef.current?.querySelector("textarea");
       if (editor) {
-        editor.focus({ preventScroll: true });
+        editor.focus();
         return;
       }
     }
-    const heading = taskRef.current?.querySelector("h1");
+    const heading =
+      taskRef.current?.querySelector<HTMLElement>(
+        "#review-title, #answer-added-title",
+      ) ?? taskRef.current?.querySelector("h1");
     if (!heading) return;
     if (!heading.hasAttribute("tabindex"))
       heading.setAttribute("tabindex", "-1");
-    heading.focus({ preventScroll: true });
+    heading.focus({ preventScroll: Boolean(answeringQuestionId) });
     if (answeringQuestionId && window.scrollY > 0) window.scrollTo(0, 0);
-  }, [stateKey, context.review?.placement, answeringQuestionId]);
+  }, [
+    stateKey,
+    context.review?.placement,
+    context.activeQuestionIndex,
+    answeringQuestionId,
+  ]);
 
   const assignment = context.assignment;
   const question = assignment?.questions[context.activeQuestionIndex];
@@ -540,6 +557,7 @@ export default function WorkspaceShell({
         snapshot.matches("exporting") ||
         snapshot.matches("exportFailed") ||
         snapshot.matches("exportComplete"));
+  const activeAnswer = question && context.confirmedAnswers[question.id];
   const inlineCount =
     assignment?.questions.filter((item) => item.placement === "inline")
       .length ?? 0;
@@ -666,6 +684,18 @@ export default function WorkspaceShell({
       const current = actor.getSnapshot();
 
       if (event.type === "voice_state") {
+        if (event.state === "listening" && event.sourceTurnId) {
+          if (current.context.captureState !== "active") return;
+          setCaptions((previous) => ({ ...previous, student: "" }));
+          reviewSpeechTurn.current =
+            current.matches("exactReview") &&
+            current.context.review === visibleReview.current
+              ? event.sourceTurnId
+              : null;
+        }
+        if (event.state === "thinking") {
+          setCaptions((previous) => ({ ...previous, claros: "" }));
+        }
         if (
           event.state === "speaking" &&
           (current.matches("guided") || current.matches("conversation"))
@@ -696,15 +726,22 @@ export default function WorkspaceShell({
         });
         if (!event.final) return;
 
-        if (
-          event.speaker === "student" &&
-          current.matches("exactReview") &&
-          isCanonicalVoiceConfirmation(event.text)
-        ) {
-          actor.send({
-            type: "VOICE_CONFIRMATION",
-            phrase: CANONICAL_CONFIRMATION_PHRASE,
-          });
+        if (event.speaker === "student" && current.matches("exactReview")) {
+          if (
+            event.input === "voice" &&
+            event.sourceTurnId === reviewSpeechTurn.current &&
+            current.context.captureState === "active" &&
+            current.context.review &&
+            current.context.review === visibleReview.current
+          ) {
+            reviewSpeechTurn.current = null;
+            if (isCanonicalVoiceConfirmation(event.text)) {
+              actor.send({
+                type: "VOICE_CONFIRMATION",
+                phrase: CANONICAL_CONFIRMATION_PHRASE,
+              });
+            }
+          }
           return;
         }
 
@@ -838,11 +875,14 @@ export default function WorkspaceShell({
       }
 
       if (event.type === "confirmation_phrase") {
-        actor.send({ type: "VOICE_CONFIRMATION", phrase: event.phrase });
+        if (import.meta.env.DEV && realtimeAdapterKindRef.current === "fake") {
+          actor.send({ type: "VOICE_CONFIRMATION", phrase: event.phrase });
+        }
         return;
       }
 
       if (event.type === "error") {
+        reviewSpeechTurn.current = null;
         actor.send({
           type:
             event.code === "microphone_unavailable"
@@ -864,6 +904,7 @@ export default function WorkspaceShell({
   }, []);
 
   const releaseRealtimeAdapter = useCallback(() => {
+    reviewSpeechTurn.current = null;
     realtimeConnectionGenerationRef.current += 1;
     clearRealtimeAdvanceTimer();
     realtimeUnsubscribeRef.current?.();
@@ -1089,12 +1130,28 @@ export default function WorkspaceShell({
     return () => releaseRealtimeAdapter();
   }, [assignment?.id, question?.id, releaseRealtimeAdapter]);
 
+  const hasVoiceControls =
+    snapshot.matches("conversation") ||
+    snapshot.matches("direct") ||
+    snapshot.matches("guided") ||
+    snapshot.matches("confirming") ||
+    snapshot.matches("answerAdded") ||
+    snapshot.matches("exactReview");
   const shouldMaintainCapture =
     context.captureState === "active" &&
     Boolean(assignment && question) &&
-    (snapshot.matches("conversation") ||
-      snapshot.matches("answerAdded") ||
-      snapshot.matches("exactReview"));
+    hasVoiceControls;
+
+  // Conversation controls disappear during worksheet review and export.
+  // Invalidate pending connections as well as already-open microphones.
+  const pauseVoice = isWorksheetOpen || !hasVoiceControls;
+  useLayoutEffect(() => {
+    if (!pauseVoice) return;
+    releaseRealtimeAdapter();
+    if (actor.getSnapshot().context.captureState === "active") {
+      actor.send({ type: "VOICE_STOP" });
+    }
+  }, [actor, pauseVoice, releaseRealtimeAdapter]);
 
   useEffect(() => {
     if (!shouldMaintainCapture) return;
@@ -1224,6 +1281,7 @@ export default function WorkspaceShell({
         confirmedAnswers: restored.confirmedAnswers,
         activeQuestionIndex: restored.activeQuestionIndex,
         candidate: restored.candidate,
+        drafts: restored.drafts,
       });
       setAnalysisPreview(undefined);
     } catch (error) {
@@ -1300,7 +1358,12 @@ export default function WorkspaceShell({
     const currentQuestion =
       currentAssignment?.questions[current.activeQuestionIndex];
     const candidate = current.candidate;
-    if (!currentAssignment || !currentQuestion || !candidate) {
+    if (
+      !currentAssignment ||
+      !currentQuestion ||
+      !candidate ||
+      candidate.questionId !== currentQuestion.id
+    ) {
       throw new Error("A complete candidate is required before review.");
     }
     const localRevision =
@@ -1310,28 +1373,12 @@ export default function WorkspaceShell({
     if (
       remembered?.assignmentId === currentAssignment.id &&
       remembered.assignmentVersion === currentAssignment.version &&
+      remembered.candidate.questionId === currentQuestion.id &&
       remembered.candidate.id === candidate.id &&
       remembered.candidate.version === candidate.version &&
       remembered.candidate.text === candidate.text
     ) {
       return { version: currentAssignment.version, candidate };
-    }
-    const existingEvidence = realtimeCandidateEvidenceRef.current;
-    if (
-      usesRealApi &&
-      current.path === "conversation" &&
-      (existingEvidence?.questionId !== currentQuestion.id ||
-        existingEvidence.text !== candidate.text)
-    ) {
-      const session = await ensureRealtimeAdapter("conversation", false);
-      const evidence = session?.adapter.registerTypedCandidate(candidate.text);
-      if (evidence) {
-        realtimeCandidateEvidenceRef.current = {
-          ...evidence,
-          questionId: currentQuestion.id,
-          text: candidate.text,
-        };
-      }
     }
     const request = candidateRequestForCurrentState(current);
     if (!request) {
@@ -1342,6 +1389,13 @@ export default function WorkspaceShell({
       currentQuestion.id,
       request,
     );
+    if (
+      actor.getSnapshot().context.assignment?.id !== currentAssignment.id ||
+      persisted.candidate.questionId !== currentQuestion.id ||
+      persisted.candidate.text !== candidate.text
+    ) {
+      throw new DOMException("Candidate changed", "AbortError");
+    }
     actor.send({
       type: "CANDIDATE_PERSISTED",
       ...persisted,
@@ -1380,7 +1434,9 @@ export default function WorkspaceShell({
   const beginVoice = async () => {
     const current = actor.getSnapshot();
     const answerPath =
-      current.matches("conversation") || current.matches("exactReview")
+      current.matches("conversation") ||
+      current.matches("exactReview") ||
+      current.matches("answerAdded")
         ? "conversation"
         : current.matches("guided")
           ? "guided"
@@ -1421,6 +1477,7 @@ export default function WorkspaceShell({
   };
 
   const stopVoice = () => {
+    reviewSpeechTurn.current = null;
     actor.send({ type: "VOICE_STOP" });
     const adapter = realtimeAdapterRef.current;
     if (!adapter) return;
@@ -1549,6 +1606,7 @@ export default function WorkspaceShell({
         latest.assignment?.questions[latest.activeQuestionIndex];
       const latestDraft = latest.drafts[question.id];
       if (
+        !actor.getSnapshot().matches("conversation") ||
         latest.assignment?.id !== assignment.id ||
         latestQuestion?.id !== question.id ||
         latestDraft?.localRevision !== requestDraft?.localRevision ||
@@ -1563,6 +1621,9 @@ export default function WorkspaceShell({
         candidate: reviewed.candidate,
       };
       actor.send({ type: "REVIEW_READY", ...reviewed });
+      if (actor.getSnapshot().context.review !== reviewed.review) {
+        throw new DOMException("Review changed", "AbortError");
+      }
       return {
         status: "accepted",
         message: `Exact review is ready for Question ${question.index}. The answer is not approved yet.`,
@@ -1667,6 +1728,20 @@ export default function WorkspaceShell({
       if (!assignment || !question || !selected || version === undefined) {
         throw new Error("Wording selection unavailable");
       }
+      const stillSelecting = () => {
+        const latest = actor.getSnapshot();
+        return (
+          (latest.matches("comparison") || latest.matches("rephrasing")) &&
+          latest.context.assignment?.id === assignment.id &&
+          latest.context.assignment.questions[
+            latest.context.activeQuestionIndex
+          ]?.id === question.id &&
+          latest.context.contextEpoch === current.contextEpoch &&
+          latest.context.rephraseId === current.rephraseId &&
+          latest.context.drafts[question.id]?.localRevision ===
+            current.drafts[question.id]?.localRevision
+        );
+      };
 
       if (selection === "suggestion") {
         if (!current.rephraseId) throw new Error("Rephrase unavailable");
@@ -1674,6 +1749,7 @@ export default function WorkspaceShell({
         if (
           remembered?.assignmentId === assignment.id &&
           remembered.assignmentVersion === version &&
+          remembered.candidate.questionId === question.id &&
           remembered.candidate.origin === "claros_rephrase" &&
           remembered.candidate.text === selected.text
         ) {
@@ -1693,11 +1769,22 @@ export default function WorkspaceShell({
               },
             },
           );
-          persistedCandidateRef.current = {
-            assignmentId: assignment.id,
-            assignmentVersion: persisted.version,
-            candidate: persisted.candidate,
-          };
+          if (
+            actor.getSnapshot().context.assignment?.id !== assignment.id ||
+            persisted.candidate.questionId !== question.id ||
+            persisted.candidate.text !== selected.text
+          )
+            return;
+          // A cancelled selection still advanced the server version.
+          const selectionActive = stillSelecting();
+          actor.send({
+            type: "CANDIDATE_PERSISTED",
+            ...persisted,
+            questionId: question.id,
+            localRevision: current.drafts[question.id]?.localRevision,
+            contextEpoch: current.contextEpoch,
+            preserveDraft: !selectionActive,
+          });
           if (revisionSourceRef.current?.questionId === question.id) {
             revisionSourceRef.current = {
               questionId: question.id,
@@ -1705,7 +1792,12 @@ export default function WorkspaceShell({
               candidateVersion: persisted.candidate.version,
             };
           }
-          actor.send({ type: "CANDIDATE_PERSISTED", ...persisted });
+          if (!selectionActive) return;
+          persistedCandidateRef.current = {
+            assignmentId: assignment.id,
+            assignmentVersion: persisted.version,
+            candidate: persisted.candidate,
+          };
           selected = persisted.candidate;
           version = persisted.version;
         }
@@ -1716,6 +1808,13 @@ export default function WorkspaceShell({
         candidate_id: selected.id,
         candidate_version: selected.version,
       });
+      if (
+        !stillSelecting() ||
+        reviewed.candidate.id !== selected.id ||
+        reviewed.candidate.version !== selected.version ||
+        reviewed.candidate.text !== selected.text
+      )
+        return;
       persistedCandidateRef.current = {
         assignmentId: assignment.id,
         assignmentVersion: reviewed.version,
@@ -1764,6 +1863,13 @@ export default function WorkspaceShell({
       .then((confirmed) => {
         if (actor.getSnapshot().context.assignment?.id !== assignment.id)
           return;
+        if (
+          confirmed.answer.questionId !== review.questionId ||
+          confirmed.answer.text !== review.exactText ||
+          confirmed.answer.placement !== review.placement
+        ) {
+          throw new Error("The confirmation did not match this review.");
+        }
         revisionSourceRef.current = null;
         persistedCandidateRef.current = null;
         exportIdempotencyRef.current = null;
@@ -1974,11 +2080,14 @@ export default function WorkspaceShell({
   const retryVoice = async () => {
     actor.send({ type: "RETRY_VOICE" });
     const current = actor.getSnapshot();
-    const answerPath = current.matches("conversation")
-      ? "conversation"
-      : current.matches("guided")
-        ? "guided"
-        : "direct";
+    const answerPath =
+      current.matches("conversation") ||
+      current.matches("exactReview") ||
+      current.matches("answerAdded")
+        ? "conversation"
+        : current.matches("guided")
+          ? "guided"
+          : "direct";
     if (usesRealApi) {
       const adapter = realtimeAdapterRef.current;
       if (adapter && realtimeAdapterKindRef.current === "real") {
@@ -2454,9 +2563,10 @@ export default function WorkspaceShell({
             onStart={beginVoice}
             onStop={stopVoice}
             onRetry={retryVoice}
-            onContinueByTyping={() =>
-              actor.send({ type: "CONTINUE_BY_TYPING" })
-            }
+            onContinueByTyping={() => {
+              editorFocusRequested.current = true;
+              actor.send({ type: "CONTINUE_BY_TYPING" });
+            }}
             onInterrupt={interruptVoice}
             onToggleMute={toggleMute}
             onMakeClearer={() => void requestRephrase()}
@@ -2466,7 +2576,7 @@ export default function WorkspaceShell({
                 candidate={context.candidate}
                 placement={context.review?.placement ?? question.placement}
                 isHearing={isHearing}
-                error={context.error}
+                error={isVoiceInlineError ? null : context.error}
                 onHear={hearExact}
                 onChangeAnswer={() => actor.send({ type: "CHANGE_ANSWER" })}
                 onConfirm={() => void confirmAnswer()}
@@ -2479,10 +2589,17 @@ export default function WorkspaceShell({
     }
     if (snapshot.matches("confirming") && context.candidate) {
       return (
-        <ConfirmingAnswerState
-          candidate={context.candidate}
-          placement={context.review?.placement ?? question.placement}
-        />
+        <>
+          <ConfirmingAnswerState
+            candidate={context.candidate}
+            placement={context.review?.placement ?? question.placement}
+          />
+          {context.captureState === "active" ? (
+            <Button color="secondary" onPress={stopVoice}>
+              Stop listening
+            </Button>
+          ) : null}
+        </>
       );
     }
     if (snapshot.matches("answerAdded")) {
@@ -2601,6 +2718,7 @@ export default function WorkspaceShell({
         </span>
         {assignment &&
         !snapshot.matches("worksheetReview") &&
+        !snapshot.matches("confirming") &&
         !isQuestionSetup ? (
           <Link
             className="v2-topbar-action"
@@ -2659,9 +2777,11 @@ export default function WorkspaceShell({
                     : "Worksheet preview"}
                 </strong>
                 <span>
-                  {showsCompletedPreview
-                    ? "Source page preserved · confirmed answer shown"
-                    : "Focused on the current question"}
+                  {activeAnswer?.placement === "appendix"
+                    ? "Answer on an attached page"
+                    : activeAnswer && !showsCompletedPreview
+                      ? "Answer approved · original page shown"
+                      : "Focused on the current question"}
                 </span>
               </div>
               <Button

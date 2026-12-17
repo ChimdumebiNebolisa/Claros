@@ -101,6 +101,20 @@ const questionSetupFor = (projection: typeof assignment) => ({
   })),
 });
 
+const twoQuestions = {
+  ...assignment,
+  question_count: 2,
+  questions: [
+    ...assignment.questions,
+    {
+      ...assignment.questions[0],
+      question_id: "q_runtime_2",
+      index: 2,
+      prompt: "Second question?",
+    },
+  ],
+};
+
 beforeEach(() => {
   apiMocks.getQuestionSetup.mockResolvedValue(questionSetupFor(assignment));
 });
@@ -114,6 +128,224 @@ afterEach(() => {
 });
 
 describe("Gate 3 runtime boundaries", () => {
+  it("restores each saved candidate only under its own verified question", async () => {
+    apiMocks.getQuestionSetup.mockResolvedValue(questionSetupFor(twoQuestions));
+    const candidate = {
+      question_id: "q_runtime_2",
+      candidate_id: "second",
+      candidate_version: 1,
+      origin: "student_verbatim",
+      text: "Only for number two.",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          ...twoQuestions,
+          questions: [
+            assignment.questions[0],
+            { ...twoQuestions.questions[1], candidate },
+          ],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/app/asgn_runtime"]}>
+        <AppProviders>
+          <RootApp />
+        </AppProviders>
+      </MemoryRouter>,
+    );
+    await screen.findByRole(
+      "heading",
+      { name: "Second question?" },
+      { timeout: 5000 },
+    );
+    const proposed = () =>
+      screen.getByRole("textbox", { name: "Proposed answer" });
+    expect(proposed()).toHaveValue(candidate.text);
+    await user.click(screen.getByRole("link", { name: "Review answers" }));
+    await user.click(
+      screen.getAllByRole("button", { name: "Answer question" })[0],
+    );
+    expect(proposed()).toHaveValue("");
+    await user.click(screen.getByRole("link", { name: "Review answers" }));
+    await user.click(
+      screen.getAllByRole("button", { name: "Answer question" })[1],
+    );
+    expect(proposed()).toHaveValue(candidate.text);
+  });
+
+  it("keeps the original draft when a suggestion saves after Change answer", async () => {
+    const original = {
+      question_id: "q_runtime",
+      candidate_id: "first",
+      candidate_version: 1,
+      origin: "student_verbatim",
+      text: "My wording.",
+    };
+    const suggestion = {
+      ...original,
+      candidate_id: "suggested",
+      candidate_version: 2,
+      origin: "claros_rephrase",
+      text: "A suggestion.",
+    };
+    let finishSave!: (response: Response) => void;
+    const pendingSave = new Promise<Response>((resolve) => {
+      finishSave = resolve;
+    });
+    const saves: { assignment_version: number; text: string }[] = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/candidates")) {
+          saves.push(JSON.parse(String(init?.body)));
+          if (saves.length === 2) return pendingSave;
+          return Response.json({
+            version: saves.length === 1 ? 4 : 7,
+            candidate: original,
+          });
+        }
+        if (url.endsWith("/rephrase"))
+          return Response.json({
+            version: 5,
+            original,
+            rephrase_id: "rp",
+            suggestion,
+          });
+        if (url.endsWith("/review"))
+          return Response.json({
+            version: 7,
+            candidate: original,
+            placement: "appendix",
+            question_id: "q_runtime",
+            review_token: "review-original",
+            expires_at: "2040-01-01T00:00:00Z",
+          });
+        return Response.json(assignment);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/app/asgn_runtime"]}>
+        <AppProviders>
+          <RootApp />
+        </AppProviders>
+      </MemoryRouter>,
+    );
+    await user.type(
+      await screen.findByRole("textbox", { name: "Proposed answer" }),
+      original.text,
+    );
+    await user.click(screen.getByRole("button", { name: "Make it clearer" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Use suggestion" }),
+    );
+    expect(saves[1]).toMatchObject({
+      assignment_version: 5,
+      text: suggestion.text,
+    });
+    await user.click(screen.getByRole("button", { name: "Change answer" }));
+    await act(async () => {
+      finishSave(Response.json({ version: 6, candidate: suggestion }));
+    });
+    expect(
+      screen.getByRole("textbox", { name: "Proposed answer" }),
+    ).toHaveValue(original.text);
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith("/review")),
+    ).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Review answer" }));
+    expect(saves[2]).toMatchObject({
+      assignment_version: 6,
+      text: original.text,
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Review your exact answer" }),
+    ).toBeInTheDocument();
+  });
+
+  it("ignores a late wording selection review after moving to another question", async () => {
+    apiMocks.getQuestionSetup.mockResolvedValue(questionSetupFor(twoQuestions));
+    const original = {
+      question_id: "q_runtime",
+      candidate_id: "first",
+      candidate_version: 1,
+      origin: "student_verbatim",
+      text: "Only for number one.",
+    };
+    let finishReview!: (response: Response) => void;
+    const pendingReview = new Promise<Response>((resolve) => {
+      finishReview = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/candidates"))
+        return Response.json({ version: 4, candidate: original });
+      if (url.endsWith("/rephrase"))
+        return Response.json({
+          version: 5,
+          original,
+          rephrase_id: "rp",
+          suggestion: {
+            ...original,
+            candidate_id: "other",
+            text: "A suggestion.",
+            origin: "claros_rephrase",
+          },
+        });
+      if (url.endsWith("/review")) return pendingReview;
+      return Response.json(twoQuestions);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/app/asgn_runtime"]}>
+        <AppProviders>
+          <RootApp />
+        </AppProviders>
+      </MemoryRouter>,
+    );
+    await user.type(
+      await screen.findByRole("textbox", { name: "Proposed answer" }),
+      original.text,
+    );
+    await user.click(screen.getByRole("button", { name: "Make it clearer" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Keep my wording" }),
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith("/review")),
+    ).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Review answers" }));
+    await user.click(
+      screen.getAllByRole("button", { name: "Answer question" })[1],
+    );
+    await act(async () => {
+      finishReview(
+        Response.json({
+          version: 5,
+          candidate: original,
+          placement: "appendix",
+          question_id: "q_runtime",
+          review_token: "review-first",
+          expires_at: "2040-01-01T00:00:00Z",
+        }),
+      );
+    });
+    expect(
+      screen.getByRole("heading", { name: "Second question?" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Proposed answer" }),
+    ).toHaveValue("");
+    expect(
+      screen.queryByRole("button", { name: "Use this exact answer" }),
+    ).not.toBeInTheDocument();
+  });
   it("polls a reload-safe analyzing assignment until it is ready", async () => {
     const analyzing = {
       ...assignment,
@@ -291,6 +523,11 @@ describe("Gate 3 runtime boundaries", () => {
     expect(
       screen.getByRole("button", { name: "Start speaking" }),
     ).toBeEnabled();
+    act(() =>
+      listener?.({ id: "restarted", type: "voice_state", state: "listening" }),
+    );
+    await user.click(screen.getByRole("link", { name: "Review answers" }));
+    expect(liveAdapter.destroy).toHaveBeenCalled();
   });
 
   it("discards late events from the question that owned the Realtime listener", async () => {
@@ -522,6 +759,10 @@ describe("Gate 3 runtime boundaries", () => {
     await screen.findByRole("heading", { name: "Review your exact answer" });
 
     const hearButton = screen.getByRole("button", { name: "Hear it" });
+    expect(realtimeMocks.loadOpenAI).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { name: "Review your exact answer" }),
+    ).toHaveFocus();
     await user.click(hearButton);
     await waitFor(() => expect(hearButton).toBeEnabled());
     expect(adapters).toHaveLength(1);
@@ -783,11 +1024,43 @@ describe("Gate 3 runtime boundaries", () => {
       screen.getByRole("heading", { name: "Review your exact answer" }),
     ).toBeInTheDocument();
 
+    await user.click(
+      screen.getByRole("button", { name: "Mute spoken output" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Unmute spoken output" }),
+    );
+    expect(liveAdapter.setMuted.mock.calls.slice(-2)).toEqual([
+      [true],
+      [false],
+    ]);
     act(() => {
+      listener?.({
+        id: "late_confirmation",
+        type: "transcript",
+        speaker: "student",
+        input: "voice",
+        text: "Use this exact answer",
+        final: true,
+        sourceTurnId: "before-review",
+      });
+    });
+    expect(
+      screen.getByRole("heading", { name: "Review your exact answer" }),
+    ).toBeInTheDocument();
+    act(() => {
+      listener?.({
+        id: "approval-start",
+        type: "voice_state",
+        state: "listening",
+        sourceTurnId: "approval",
+      });
       listener?.({
         id: "exact_confirmation",
         type: "transcript",
         speaker: "student",
+        input: "voice",
+        sourceTurnId: "approval",
         text: "Use this exact answer",
         final: true,
       });

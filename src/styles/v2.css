@@ -426,6 +426,7 @@ a {
 }
 
 .v2-task h1 {
+  scroll-margin-top: 84px;
   max-width: 720px;
   margin: 0;
   font-size: clamp(28px, 3.2vw, 32px);
@@ -433,8 +434,9 @@ a {
   line-height: 1.2;
 }
 
-.v2-task h1:focus {
-  outline: none;
+.v2-task h1:focus-visible {
+  outline: 2px solid var(--claros-blue);
+  outline-offset: 3px;
 }
 
 .v2-task-copy {
@@ -579,14 +581,17 @@ a {
   }
 
   .v2-topbar {
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 12px;
     padding: 0 16px;
   }
 
-  .v2-topbar-title,
-  .v2-topbar-action {
+  .v2-topbar-title {
     display: none;
+  }
+
+  .v2-topbar-action {
+    padding: 0;
   }
 
   .v2-topbar-progress {
