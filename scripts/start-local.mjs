@@ -29,7 +29,8 @@ function resolveQpdf() {
   if (process.env.CLAROS_OPENPDF_QPDF_PATH) {
     return process.env.CLAROS_OPENPDF_QPDF_PATH;
   }
-  if (!isWindows) return "qpdf";
+  // Leave the path unset so the backend resolves qpdf on PATH.
+  if (!isWindows) return undefined;
   const result = spawnSync(
     "powershell.exe",
     [
