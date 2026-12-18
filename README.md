@@ -24,7 +24,7 @@ Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, an
 
 Use **Python 3.11**, **Node.js 22.12 or later in the 22.x series**, JDK 21 and Maven 3.9.11. Install qpdf on macOS or Linux. On Windows the launcher downloads and verifies qpdf if needed.
 
-From the repository root, create a virtual environment and configure qpdf for your shell.
+From the repository root, create and activate a virtual environment.
 
 **Windows PowerShell**
 
@@ -39,11 +39,10 @@ $env:CLAROS_TEST_QPDF_PATH = powershell.exe -NoProfile -ExecutionPolicy Bypass -
 ~~~sh
 python3.11 -m venv .venv
 . .venv/bin/activate
-export CLAROS_OPENPDF_QPDF_PATH="$(python -c 'import os, shutil; print(os.path.realpath(shutil.which("qpdf")))')"
-export CLAROS_TEST_QPDF_PATH="$CLAROS_OPENPDF_QPDF_PATH"
+qpdf --version
 ~~~
 
-The launcher and tests use different qpdf settings. Keep these variables in the shell where you run the commands. Without qpdf, pytest can skip PDF integration tests.
+On macOS and Linux, both the launcher and the tests find qpdf on `PATH`. On Windows, keep the PowerShell session open so pytest can find the downloaded executable through `CLAROS_TEST_QPDF_PATH`. Otherwise it can skip PDF integration tests.
 
 **Install and start**
 
