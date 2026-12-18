@@ -5,7 +5,6 @@ import org.openpdf.text.Document;
 import org.openpdf.text.DocumentException;
 import org.openpdf.text.Font;
 import org.openpdf.text.PageSize;
-import org.openpdf.text.Paragraph;
 import org.openpdf.text.Phrase;
 import org.openpdf.text.Rectangle;
 import org.openpdf.text.pdf.BaseFont;
@@ -164,8 +163,9 @@ public final class WorkerMain {
             canvas.beginMarkedContentSequence(new PdfName("ClarosAnswer"));
             canvas.beginText();
             canvas.setFontAndSize(font, (float) (line.fontSizeMpt() / 1000.0 / page.userUnit()));
+            // Worksheet coordinates increase downward, but glyph coordinates increase upward.
             canvas.setTextMatrix(
-                    transform[0], transform[1], transform[2], transform[3],
+                    transform[0], transform[1], -transform[2], -transform[3],
                     (float) (applyX(transform, line.xMpt(), line.baselineYMpt())
                             / 1000.0 / page.userUnit()),
                     (float) (applyY(transform, line.xMpt(), line.baselineYMpt())
@@ -204,30 +204,58 @@ public final class WorkerMain {
             }
             first = false;
             ContractSupport.Continuation continuation = answer.continuation();
-            add(document, "CLAROS ATTACHED ANSWER PAGE", eyebrow, 8);
-            add(document, continuation.worksheetTitle(), label, 3);
-            add(document, "Source page " + continuation.sourcePageNumber(), label, 12);
-            add(document, answer.displayIdentifier(), heading, 14);
-            add(document, "Exact source question", label, 4);
-            add(document, continuation.sourceQuestion(), body, 18);
-            add(document, "Exact approved answer", label, 6);
-            for (String paragraphText : continuation.paragraphs()) {
-                Paragraph paragraph = new Paragraph(paragraphText, body);
-                paragraph.setLeading(15);
-                paragraph.setSpacingAfter(12);
-                document.add(paragraph);
-            }
+            float y = draw(document, writer, document.top(), "CLAROS ATTACHED ANSWER PAGE", eyebrow);
+            y = draw(document, writer, y - 8, continuation.worksheetTitle(), label);
+            y = draw(document, writer, y - 3, "Source page " + continuation.sourcePageNumber(), label);
+            y = draw(document, writer, y - 12, answer.displayIdentifier(), heading);
+            y = draw(document, writer, y - 14, "Exact source question", label);
+            y = draw(document, writer, y - 4, continuation.sourceQuestion(), body);
+            y = draw(document, writer, y - 18, "Exact approved answer", label);
+            draw(document, writer, y - 6, answer.committedText(), body);
         }
         document.close();
         return output.toByteArray();
     }
 
-    private static void add(Document document, String text, Font font, float spacing)
-            throws DocumentException {
-        Paragraph paragraph = new Paragraph(text, font);
-        paragraph.setLeading(font.getSize() + 4);
-        paragraph.setSpacingAfter(spacing);
-        document.add(paragraph);
+    // Keep every source glyph, including repeated spaces at a soft wrap. Paragraph
+    // layout otherwise discards whitespace that must survive exact answer review.
+    private static float draw(Document document, PdfWriter writer, float y, String text, Font font) {
+        float width = document.right() - document.left();
+        float leading = font.getSize() + 4;
+        for (String paragraph : text.split("\\r\\n?|\\n", -1)) {
+            int start = 0;
+            do {
+                int end = start;
+                int lastBreak = start;
+                float advance = 0;
+                while (end < paragraph.length()) {
+                    int codePoint = paragraph.codePointAt(end);
+                    advance += font.getBaseFont().getWidthPoint(codePoint, font.getSize());
+                    if (advance > width && end > start) {
+                        if (lastBreak > start) end = lastBreak;
+                        break;
+                    }
+                    end += Character.charCount(codePoint);
+                    if (codePoint == ' ') lastBreak = end;
+                }
+                if (y - leading < document.bottom()) {
+                    document.newPage();
+                    y = document.top();
+                }
+                y -= leading;
+                PdfContentByte canvas = writer.getDirectContent();
+                canvas.saveState();
+                canvas.setColorFill(font.getColor());
+                canvas.beginText();
+                canvas.setFontAndSize(font.getBaseFont(), font.getSize());
+                canvas.setTextMatrix(document.left(), y);
+                canvas.showText(paragraph.substring(start, end));
+                canvas.endText();
+                canvas.restoreState();
+                start = end;
+            } while (start < paragraph.length());
+        }
+        return y;
     }
 
     private static int appendContinuation(PdfStamper stamper, int sourcePages, byte[] payload)

@@ -84,7 +84,7 @@ def test_full_http_smoke_survives_process_replacement(tmp_path: Path) -> None:
         assert {item.expected_placement for item in evidence} == {"inline", "appendix"}
         shared["assert_cross_owner_denied"](first_client, evidence)
         shared["assert_forwarded_header_does_not_select_rate_limit_key"](
-            first_origin,
+            first_client,
             prior_uploads=len(evidence),
         )
     finally:
@@ -200,6 +200,7 @@ def test_cloud_run_renderer_accepts_only_digest_and_numeric_secret_versions() ->
         "openai_secret_version": "5",
     }
     rendered = renderer["render_template"](template, **valid)
+    assert '"claros-runtime@claros-prod1.iam.gserviceaccount.com"' in rendered
     assert "{{" not in rendered
     assert "key: latest" not in rendered
     assert 'key: "3"' in rendered
@@ -288,9 +289,25 @@ def test_workflows_pin_actions_scan_supply_chain_and_promote_one_digest() -> Non
     assert "ignore-unfixed: false" in runtime_report
     assert 'exit-code: "1"' in runtime_gate
     assert "ignore-unfixed: true" in runtime_gate
-    assert deploy.count(
-        "python -m pip install --require-hashes --requirement requirements-server.txt"
-    ) >= 2
+    assert (
+        deploy.count("python -m pip install --require-hashes --requirement requirements-server.txt")
+        >= 2
+    )
+
+
+def test_retired_cloud_run_workflow_requires_manual_opt_in_and_staging() -> None:
+    deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert "\n  push:" not in deploy
+    assert "workflow_dispatch:" in deploy
+    assert "vars.CLAROS_CLOUD_RUN_ENABLED == 'true'" in deploy
+    assert "vars.CLAROS_STAGING_SERVICE != vars.CLAROS_PRODUCTION_SERVICE" in deploy
+    assert "uses: ./.github/workflows/gate3-container.yml" in deploy
+    assert "needs: acceptance" in deploy
+    assert "vars.CLAROS_STAGING_GCS_BUCKET != vars.CLAROS_GCS_BUCKET" in deploy
+    assert "GCS_BUCKET: ${{ vars.CLAROS_STAGING_GCS_BUCKET }}" in deploy
+    assert "needs.staging.result == 'success'" in deploy
+    assert "needs.staging.result == 'skipped'" not in deploy
+    assert "bootstrap.invalid" not in deploy
 
 
 def test_remote_container_smoke_is_dispatchable_and_persists_safe_artifacts() -> None:
@@ -302,6 +319,16 @@ def test_remote_container_smoke_is_dispatchable_and_persists_safe_artifacts() ->
     assert "container-smoke:" in workflow
     assert "scripts/gate3-container-smoke.py" in workflow
     assert "--artifact-dir artifacts/gate3-container-smoke" in workflow
+    image = "claros-v2:gate3-${{ github.sha }}"
+    assert f"--tag {image}" in workflow
+    assert "scripts/gate3-container-smoke.py --skip-build" in workflow
+    assert f"--image {image}" in workflow
+    image_scan = workflow.split("scan-type: image", 1)[1].split("- name:", 1)[0]
+    assert f"image-ref: {image}" in image_scan
+    assert "scanners: vuln,secret" in image_scan
+    assert "severity: HIGH,CRITICAL" in image_scan
+    assert 'exit-code: "1"' in image_scan
+    assert "ignore-unfixed: false" in image_scan
     assert "if: ${{ always() && steps.container_smoke.outcome != 'skipped' }}" in workflow
     assert "actions/upload-artifact@" in workflow
     assert "if-no-files-found: error" in workflow
@@ -317,7 +344,7 @@ def test_container_smoke_decodes_docker_output_as_utf8() -> None:
     assert 'errors="replace"' in docker_helper
 
 
-def test_deployment_remains_single_cloud_run_and_gcs_architecture() -> None:
+def test_deployment_documents_active_cloudflare_and_retired_cloud_run() -> None:
     deployment_text = "\n".join(
         path.read_text(encoding="utf-8")
         for root in (ROOT / "deploy", ROOT / ".github" / "workflows")
@@ -330,5 +357,6 @@ def test_deployment_remains_single_cloud_run_and_gcs_architecture() -> None:
     assert not (ROOT / "vercel.json").exists()
     assert "vercel blob" not in deployment_text
     assert "@vercel/" not in deployment_text
+    assert "cloudflare" in deployment_text
     assert "cloud run" in deployment_text
     assert "gcs" in deployment_text

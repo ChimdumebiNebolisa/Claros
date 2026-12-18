@@ -4,7 +4,6 @@ import MarketingShell from "./MarketingShell";
 import NotFound from "./NotFound";
 
 const WorkspaceShell = lazy(() => import("./WorkspaceShell"));
-const LegacyApp = lazy(() => import("../ui/App"));
 
 function RouteLoading() {
   return (
@@ -30,14 +29,6 @@ export default function RootApp() {
       <Route
         path="/app/:assignmentId/export/:exportId"
         element={workspace("export")}
-      />
-      <Route
-        path="/legacy/*"
-        element={
-          <Suspense fallback={<RouteLoading />}>
-            <LegacyApp />
-          </Suspense>
-        }
       />
       <Route path="*" element={<NotFound />} />
     </Routes>

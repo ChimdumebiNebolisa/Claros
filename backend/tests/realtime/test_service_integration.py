@@ -19,6 +19,7 @@ from backend.realtime import (
 )
 from backend.service import AssignmentApplicationService, build_assignment_service
 from backend.storage import LocalObjectStore
+from backend.tests.integration.test_assignment_flow import _create_sample
 
 ORIGIN = "http://testserver"
 MUTATION_HEADERS = {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin"}
@@ -78,6 +79,48 @@ def test_realtime_configuration_requires_a_server_key_and_wires_the_issuer(
     )
 
     assert isinstance(service.realtime_credential_issuer, RealtimeCredentialIssuer)
+
+
+def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "objects")
+    issuer = CapturingIssuer()
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        realtime_credential_issuer=issuer,  # type: ignore[arg-type]
+    )
+    with TestClient(create_app(settings=settings, assignment_service=service)) as owner:
+        assignment = _create_sample(owner)
+        assignment_id = assignment["assignment_id"]
+        question_id = assignment["questions"][0]["question_id"]
+        text = "z" * 8001
+        saved = owner.post(
+            f"/api/v2/assignments/{assignment_id}/questions/{question_id}/candidates",
+            json={
+                "assignment_version": assignment["version"],
+                "text": text,
+                "origin": "student_verbatim",
+                "interaction": {"kind": "direct_typed"},
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert saved.status_code == 200
+        response = owner.post(
+            "/api/v2/realtime/client-secret",
+            json={
+                "assignment_id": assignment_id,
+                "assignment_version": saved.json()["version"],
+                "question_id": question_id,
+                "mode": "direct",
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "realtime_configuration_invalid"
+        assert text not in response.text
+        assert not issuer.calls
+        manifest = service.manifests.load(assignment_id).manifest
+        assert manifest.questions[0].current_candidate.exact_text == text
 
 
 def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limit(
@@ -193,3 +236,50 @@ def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limi
         assert expired.json()["error"]["code"] == "assignment_not_found"
 
     assert len(issuer.calls) == 1
+
+
+def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "shared", realtime_rate_limit=20)
+    issuer = CapturingIssuer()
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        now=MutableClock(),
+        realtime_credential_issuer=issuer,  # type: ignore[arg-type]
+    )
+    app = create_app(settings=settings, assignment_service=service)
+
+    with TestClient(app) as first_owner, TestClient(app) as second_owner:
+        for owner in (first_owner, second_owner):
+            assignment_response = owner.post(
+                "/api/v2/assignments",
+                data={"sample_id": "biology-short-answer"},
+                headers=MUTATION_HEADERS,
+            )
+            assert assignment_response.status_code == 201
+            assignment = assignment_response.json()
+            assignment_id = assignment["assignment_id"]
+            setup_response = owner.patch(
+                f"/api/v2/assignments/{assignment_id}/question-setup",
+                json={"assignment_version": assignment["version"], "operation": {"kind": "accept"}},
+                headers=MUTATION_HEADERS,
+            )
+            assert setup_response.status_code == 200
+            payload = {
+                "assignment_id": assignment_id,
+                "assignment_version": setup_response.json()["version"],
+                "question_id": assignment["questions"][0]["question_id"],
+                "mode": "guided",
+            }
+            for _ in range(6):
+                issued = owner.post(
+                    "/api/v2/realtime/client-secret", json=payload, headers=MUTATION_HEADERS
+                )
+                assert issued.status_code == 200
+
+        limited = second_owner.post(
+            "/api/v2/realtime/client-secret", json=payload, headers=MUTATION_HEADERS
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+    assert len(issuer.calls) == 12

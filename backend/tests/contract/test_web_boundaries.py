@@ -224,7 +224,9 @@ def test_static_assets_and_spa_fallback_stay_out_of_api_namespace(
 
     assert client.get("/").text == "<main>Claros V2</main>"
     assert client.get("/app/assignment_1/review").status_code == 200
-    assert client.get("/legacy").status_code == 200
+    assert client.get("/legacy").status_code == 404
+    assert client.get("/legacy/demo").status_code == 404
+    assert client.get("/api/v1/demo").status_code == 404
     assert client.get("/assets/app.js").text == "export {};"
     assert client.get("/assets/missing.js").status_code == 404
     missing_api = client.get("/api/v2/not-a-route")

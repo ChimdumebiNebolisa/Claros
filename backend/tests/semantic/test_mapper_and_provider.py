@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from openai import AuthenticationError
 
-from backend.semantic.errors import SemanticFailure
+from backend.semantic.errors import SemanticFailure, SemanticProviderOutage
 from backend.semantic.mapper import SemanticMapper
 from backend.semantic.models import RephraseInput, RephraseOutput, SemanticMappingInput
 from backend.semantic.prompt import build_mapping_input
@@ -14,6 +17,7 @@ from backend.semantic.provider import (
     OpenAIResponsesSemanticProvider,
     ProviderResult,
 )
+from backend.semantic.validation import validate_rephrase
 
 
 class RecordingResponses:
@@ -155,6 +159,18 @@ async def test_refused_and_malformed_outputs_are_stable(semantic_ir, result, cod
 
 
 @pytest.mark.asyncio
+async def test_semantic_authentication_failure_is_a_sanitized_outage(semantic_ir) -> None:
+    response = httpx.Response(401, request=httpx.Request("POST", "https://provider.invalid"))
+    failure = AuthenticationError("private provider detail", response=response, body=None)
+    responses = SimpleNamespace(parse=AsyncMock(side_effect=failure))
+    provider = OpenAIResponsesSemanticProvider(SimpleNamespace(responses=responses))
+    with pytest.raises(SemanticProviderOutage) as raised:
+        await SemanticMapper(provider, "test").map_document(semantic_ir)
+    assert raised.value.code == "semantic_provider_unavailable"
+    assert "provider detail" not in str(raised.value)
+
+
+@pytest.mark.asyncio
 async def test_provider_exception_is_sanitized(semantic_ir) -> None:
     provider = FakeSemanticProvider(mapping_results=(RuntimeError("provider detail"),))
     with pytest.raises(SemanticFailure) as raised:
@@ -203,6 +219,44 @@ async def test_rephrase_input_validation_is_a_stable_failure(semantic_ir) -> Non
         )
     assert raised.value.code == "semantic_input_invalid"
     assert provider.rephrase_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "suggestion",
+    [
+        "The container holds 20 liters.",
+        "The container holds 2 milliliters.",
+        "The container holds 2 liters, up from 1 liter.",
+        "The container does not hold 2 liters.",
+        "The container holds two liters.",
+        pytest.param("The container holds 2 liters." + "ä" * 4096, id="over-utf8-limit"),
+    ],
+)
+async def test_rephrase_cannot_self_certify_changed_values(semantic_ir, suggestion) -> None:
+    provider = FakeSemanticProvider(
+        rephrase_results=(
+            ProviderResult(parsed=RephraseOutput(suggestion=suggestion, meaning_preserved=True)),
+        )
+    )
+    with pytest.raises(SemanticFailure) as raised:
+        await SemanticMapper(provider, "test").rephrase(
+            ir=semantic_ir,
+            question_key="q_001",
+            exact_question="How much?",
+            exact_candidate="The container holds 2 liters.",
+        )
+    assert raised.value.code == "semantic_unsafe_rephrase"
+
+
+def test_rephrase_keeps_quantities_with_their_units() -> None:
+    result = validate_rephrase(
+        exact_original="It is a 2.5 liter bottle.",
+        provider_output=RephraseOutput(
+            suggestion="The bottle has a 2.5 liter capacity.", meaning_preserved=True
+        ),
+    )
+    assert result.exact_suggestion == "The bottle has a 2.5 liter capacity."
 
 
 @pytest.mark.asyncio

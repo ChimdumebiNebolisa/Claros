@@ -26,7 +26,9 @@ const bundledPython = resolve(
   ".venv",
   isWindows ? "Scripts/python.exe" : "bin/python",
 );
-const pythonCommand = existsSync(bundledPython) ? bundledPython : "python";
+const pythonCommand =
+  process.env.CLAROS_GATE3_PYTHON ??
+  (existsSync(bundledPython) ? bundledPython : "python");
 
 function resolveQpdf() {
   if (process.env.CLAROS_TEST_QPDF_PATH) {

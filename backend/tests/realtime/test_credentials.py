@@ -65,6 +65,23 @@ def _provider_response(request: ClientSecretRequest, now: datetime) -> dict[str,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["What is El Niño?", "Explain a plant\u2019s growth."])
+async def test_unicode_instructions_survive_provider_echo(context_factory, text: str) -> None:
+    now = datetime(2040, 1, 1, tzinfo=UTC)
+    context = context_factory(exact_question=text)
+    request = build_client_secret_request(context)
+    response = _provider_response(request, now)
+    provider = FakeRealtimeCredentialProvider(response=response)
+    issuer = RealtimeCredentialIssuer(provider, now=lambda: now)
+
+    credential = await issuer.issue(context=context, safety_subject="test-owner")
+    assert credential.session_id == response["session"]["id"]
+    response["session"]["instructions"] += "é"
+    with pytest.raises(RealtimeError):
+        await issuer.issue(context=context, safety_subject="test-owner")
+
+
+@pytest.mark.asyncio
 async def test_issuer_returns_only_ephemeral_browser_credential_and_fixed_policy(
     context_factory: Any,
 ) -> None:

@@ -51,7 +51,11 @@ spec:
             - name: CLAROS_STORAGE_BACKEND
               value: gcs
             - name: CLAROS_PDF_ENGINE
-              value: current
+              value: openpdf
+            - name: CLAROS_SEMANTIC_ENGINE
+              value: openai
+            - name: CLAROS_REALTIME_ENGINE
+              value: openai
             - name: CLAROS_GCS_BUCKET
               value: "{{GCS_BUCKET}}"
             - name: CLAROS_PUBLIC_ORIGIN

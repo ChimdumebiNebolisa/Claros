@@ -84,6 +84,14 @@
 .comparisonText,
 .exactText {
   margin: 12px 0 0;
+}
+
+.answerCard blockquote,
+.comparisonText,
+.exactText,
+.handoffAnswer p,
+.answerPreview {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

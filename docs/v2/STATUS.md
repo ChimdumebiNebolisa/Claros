@@ -1,5 +1,29 @@
 # Claros V2 Delivery Status
 
+## 2026-12-17 — Cloudflare integration
+
+V2 is the only application. The integration combines the grant release
+branch at `daeccd5` with the V2 consolidation and corrections through
+`ea02202`. The deployment target is a Cloudflare Worker serving the Vite
+build, one FastAPI container for `/api/v2`, and private R2 for assignments
+and exports. [Decision D-029](DECISIONS.md#d-029---cloudflare-grant-deployment-target-2026-12-17)
+records the storage and recovery contract.
+
+[GitHub run 50019085399](https://github.com/ChimdumebiNebolisa/Claros/actions/runs/50019085399)
+passed all four jobs at `ea02202`. Local Wrangler observed idle sleep and
+restart, private-object generation checks, and byte-identical source and export
+recovery. All 16 browser tests passed. A separate loopback run used real
+Responses and Realtime with synthetic microphone audio. Acrobat opened the
+approved export and read the exact answer on the attached page.
+
+The public demo returned `429 demo_capacity` when creating the sample.
+No deployment of the integrated changes is recorded here. Public `/health`
+checks the Worker alone. Verify the specific release with synthetic
+worksheets, owner isolation, container restart, confirmed PDF export and
+live voice acceptance. The September Google Cloud results remain historical.
+
+## September 2026 gate record
+
 - **As of:** 2026-09-13
 - **Branch:** `codex/claros-v2-nerdy`
 - **Baseline:** `5fb217715e4b3278f21a882b2652d928f2cca628`
@@ -132,7 +156,7 @@ assistant response transcript/audio-output lifecycle, but it could not supply
 human speech to a physical microphone or have a human confirm audible playback.
 Those two sensory checks remain unverified and do not close tasks 5.7 or 5.8.
 
-## Current milestone
+## September milestone
 
 - **Gate 4 checkpoint:** All seven tasks pass. `gpt-5.6-luna` is selected after
   33/33 live corpus results, zero invalid IDs, 7,142 ms p95 latency, and one
@@ -174,8 +198,8 @@ Those two sensory checks remain unverified and do not close tasks 5.7 or 5.8.
 - **OpenPDF promotion:** The validated Java renderer is integrated behind
   explicit `CLAROS_PDF_ENGINE=openpdf` selection in the real `/api/v2` service.
   OpenPDF output is quarantined behind qpdf and PDFBox; PDF.js is a CI/release
-  compatibility check only. The Cloud Run template remains explicitly set to
-  `current`, and no deployment or infrastructure mutation is part of this work.
+  compatibility check only. At this checkpoint, the Cloud Run template used
+  `current` and the renderer work did not include deployment.
 - **Promotion verification:** Focused real-endpoint and failure-path tests pass
   locally with Java 21.0.10, OpenPDF 3.0.5, PDFBox 3.0.8, qpdf 12.3.2, and the
   allowlisted Noto Sans Regular font. Clean-worktree, real-browser, sample PDF,
@@ -197,7 +221,7 @@ Those two sensory checks remain unverified and do not close tasks 5.7 or 5.8.
 - **Remote evidence:** GitHub run `33941739290` retained privacy-safe logs and
   both synthetic PDFs. Cloud Build `8bcf24be-5be9-4e81-a8e5-fc2947d39754`
   produced digest `sha256:b4058b7bb22210a82690db7859354dad4fdf354441d57ee46a79deea6d7d5b66`;
-  revision `claros-00075-xtv` serves it at 100 percent after live persistence,
+  revision `claros-00075-xtv` served it at 100 percent after live persistence,
   ownership-isolation, and proxy-identity checks.
 - **Next action:** Run the seven-step physical-microphone checklist in the
   prepared local application, including audible playback and downloaded-PDF
@@ -346,9 +370,9 @@ accepted clean checkpoint `88cda664f55abf698a1d56567e814e024708ad0a`.
 | Live GCS/Cloud Run replacement     | Revisions `claros-00074-kxl` → `claros-00075-xtv` passed live GCS persistence, ownership isolation, forged-proxy identity, inline/appendix export, and parser reopen        |
 | Deployed privacy                   | 69 Cloud Logging entries scanned with zero worksheet, answer, cookie/token, or credential canary matches                                                                    |
 
-The implementation reserves 30 seconds beneath the 300-second Cloud Run
-request ceiling, bounds GCS RPCs and retries, persists owner-recoverable
-analysis failures, and lets unsafe higher-priority placement candidates fall
+The Gate 3 implementation reserved 30 seconds beneath the 300-second Cloud Run
+request ceiling, bounded GCS RPCs and retries, persisted owner-recoverable
+analysis failures, and let unsafe higher-priority placement candidates fall
 through deterministically to lower-priority classes. These fixes were included
 before the checkpoint and exercised through both remote acceptance paths.
 
@@ -379,7 +403,7 @@ Expected authority hashes are listed in `BASELINE_AUDIT.md`. The dependency and
 production-source diff must be empty for Gate 0. Any HIGH/CRITICAL runtime
 finding or unavailable npm audit keeps Gate 1 blocked.
 
-## Delivery gates
+## Delivery gates at the September checkpoint
 
 | Gate | Deliverable                                                                            | Blocking evidence                                                                                             | State                        |
 | ---- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -410,8 +434,8 @@ checklist evidence rather than represented as automation.
 - Review token TTL: 10 minutes, single-mutation with idempotent exact replay.
 - P0 processing: bounded synchronous analysis/export with reload-safe status.
 - Source delivery: same-origin, authorized, Range-capable proxy.
-- Production: one stateless FastAPI/Vite Cloud Run service plus private GCS.
-- Health endpoint: `/health`.
+- Cloudflare serves the Vite assets and routes the API to FastAPI with private R2.
+- The public `/health` route and internal readiness probe check separate layers.
 - Realtime default: `gpt-realtime-2.1`; semantic default is selected by the
   Gate 4 corpus benchmark.
 - P0 restoration: owning browser session only; cross-device/shareable resume

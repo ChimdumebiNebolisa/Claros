@@ -5,6 +5,9 @@
 The root V2 execution PRD controls implementation, followed by the product
 contract and then the design contract. Older OpenSpec text, tests, code, and git
 history are useful only after conflicts are resolved against that order.
+The December cutover leaves one V2 application. Follow
+[D-029](../v2/DECISIONS.md#d-029---cloudflare-grant-deployment-target-2026-12-17)
+for Cloudflare deployment. Cloud Run and GCS records describe earlier releases.
 
 V2 supports native-text, sequential short-answer PDFs with at most eight pages
 and forty questions. A grounded question may use a validated inline region or
@@ -14,16 +17,19 @@ and unsupported question documents fail with stable reason codes.
 
 ## Modules and seams
 
-- `src/domain` owns typed product states, exact-answer integrity, placement
+- `src/v2/domain` owns typed product states, exact-answer integrity, placement
   outcomes, and transition guards. It does not render UI or call vendors.
-- `src/domain/assignment-machine.ts` owns the XState graph; feature UI consumes
+- `src/v2/domain/workspaceMachine.ts` owns the XState graph; feature UI consumes
   snapshots and dispatches typed events.
-- `src/adapters` owns the generated API client and browser-facing integrations.
+- `src/v2/api` owns the generated API client and browser-facing requests.
   EmbedPDF and Realtime stay behind narrow document and voice adapters.
-- `src/features` owns accessible V2 presentation. It never invents coordinates,
+- `src/v2/features` owns accessible V2 presentation. It never invents coordinates,
   trusts model output, or commits answers without a server review token.
-- `backend` owns FastAPI schemas, assignment services, GCS/local persistence,
-  OpenAI adapters, deterministic document analysis, placement, and export.
+- `backend` owns FastAPI schemas, assignment services, the R2 and local storage
+  adapters, OpenAI integrations, deterministic analysis, placement and export.
+- `deploy/cloudflare` owns the public Worker, container lifecycle and private
+  R2 bridge. Preserve create-only artifacts, generation-checked manifest
+  updates and guarded deletes. Never expose an object endpoint to browsers.
 
 ## Invariants
 
@@ -52,8 +58,10 @@ Test observable behavior through stable interfaces: domain transitions,
 OpenAPI contracts, review-token replay/version conflicts, physical-IR and PDF
 corpora, exact-text/placement/export invariants, Storybook state stories,
 keyboard and screen-reader behavior, Playwright/axe flows, visual screenshots,
-and container/deployed persistence smoke. Run the narrowest check after each
-slice and every applicable earlier gate before handoff.
+and [Cloudflare persistence checks](../../deploy/cloudflare/README.md).
+Verify owner isolation and recovery after a container restart. Public
+`/health` checks only the Worker. Run the narrowest check after each slice and
+every applicable earlier gate before handoff.
 
 ## Documentation and change hygiene
 
@@ -68,5 +76,6 @@ unreviewed generated corpus output.
 execution PRD. Claros-owned open-code primitives, Tailwind composition, Lucide,
 and Radix accessibility primitives form the visible V2 component foundation;
 EmbedPDF renders authentic source content. The task is first in DOM and visual
-order, the marketing hero is typography-led with one action, and legacy styles
-are scoped to `/legacy` until removal.
+order. The marketing page uses the V2 paper artwork and one primary action.
+The Worker serves the Vite application and routes enabled `/api/v2`
+requests to FastAPI. Local FastAPI can serve the same bundle.

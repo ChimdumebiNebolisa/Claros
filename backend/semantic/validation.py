@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
 
 from backend.document.models import PhysicalBlock, PhysicalDocumentIR
+from backend.domain.models import validate_exact_text
+from backend.domain.question_types import unsupported_question_type
 from backend.semantic.errors import semantic_failure
 from backend.semantic.models import (
     SafeRephrase,
@@ -101,6 +104,36 @@ def _positions(ir: PhysicalDocumentIR) -> dict[str, tuple[int, int]]:
         for page in ir.pages
         for block in page.blocks
     }
+
+
+_QUESTION_NUMBER = re.compile(r"^(?:(?:question|q)\s*)?\d{1,2}[.):\-](?!\d)", re.I)
+
+
+def _validate_prompt_coverage(
+    ir: PhysicalDocumentIR, questions: tuple[SemanticQuestionOutput, ...]
+) -> None:
+    """Check visible prompt boundaries independently of the provider's completeness flag."""
+    owners = {block_id: q.question_key for q in questions for block_id in q.prompt_block_ids}
+    numbered: set[str] = set()
+    for page in ir.pages:
+        texts = [(block.id, block.text.strip()) for block in page.blocks if block.text]
+        if unsupported_question_type("\n".join(text for _, text in texts)):
+            semantic_failure("semantic_unsupported")
+        separate_label = False
+        for block_id, text in texts:
+            number = _QUESTION_NUMBER.match(text)
+            if number and number.end() == len(text):
+                separate_label = True
+                continue
+            if number or separate_label or text.endswith("?"):
+                owner = owners.get(block_id)
+                if owner is None:
+                    semantic_failure("semantic_incomplete")
+                if number or separate_label:
+                    if owner in numbered:
+                        semantic_failure("semantic_incomplete")
+                    numbered.add(owner)
+            separate_label = False
 
 
 def _assert_unique(ids: tuple[str, ...]) -> None:
@@ -236,6 +269,7 @@ def validate_mapping(
     }
     if not set(expectations.required_prompt_block_ids).issubset(used_prompt_ids):
         semantic_failure("semantic_incomplete")
+    _validate_prompt_coverage(ir, output.questions)
 
     validated: list[ValidatedQuestion] = []
     for question in output.questions:
@@ -255,6 +289,13 @@ def validate_mapping(
     return ValidatedMapping(document_id=ir.document_id, questions=tuple(validated))
 
 
+_QUANTITY = re.compile(
+    r"[+\-\u2212]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:[Ee][+-]?\d+)?"
+    r"(?:\s*(?:%|\u00b0[CF]?|[^\W\d_]+(?:/[^\W\d_]+)?))?"
+)
+_NEGATION = re.compile(r"\b(?:no|not|never|without|cannot)\b|n['\u2019]t\b", re.I)
+
+
 def validate_rephrase(*, exact_original: str, provider_output: Any) -> SafeRephrase:
     from backend.semantic.models import RephraseOutput
 
@@ -266,12 +307,16 @@ def validate_rephrase(*, exact_original: str, provider_output: Any) -> SafeRephr
         )
     except (ValidationError, TypeError, ValueError):
         semantic_failure("semantic_malformed")
+    try:
+        validate_exact_text(parsed.suggestion)
+    except ValueError:
+        semantic_failure("semantic_unsafe_rephrase")
     if (
         not parsed.meaning_preserved
         or parsed.factual_changes
         or parsed.unsupported_claims
-        or "\x00" in parsed.suggestion
-        or not parsed.suggestion.strip()
+        or _QUANTITY.findall(exact_original) != _QUANTITY.findall(parsed.suggestion)
+        or _NEGATION.findall(exact_original.lower()) != _NEGATION.findall(parsed.suggestion.lower())
     ):
         semantic_failure("semantic_unsafe_rephrase")
     return SafeRephrase(

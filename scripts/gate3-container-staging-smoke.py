@@ -63,7 +63,7 @@ def seed(
         evidence=evidence,
     )
     if verify_proxy_identity:
-        assert_proxy_identity(url, prior_uploads=len(evidence))
+        assert_proxy_identity(client, prior_uploads=len(evidence))
     runpy.run_path(str(ROOT / "scripts" / "gate3-public-url.py"))["verify_homepage"](url)
     return {
         "public_homepage": "ok",

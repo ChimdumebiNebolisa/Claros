@@ -1,61 +1,83 @@
 # Claros
 
-Claros is a conversational worksheet workspace for students who need less
-typing. A student uploads a PDF, talks naturally with one agent, reviews the
-exact proposed answer, explicitly approves it, and downloads a derivative PDF
-built only from approved answers.
+Claros helps students who find typing difficult put their own answers into short-answer worksheets. Students can type or speak, check the detected questions against the source, review their exact wording, and approve each answer before it reaches a new PDF.
 
-## Local run
+**[Try Claros in your browser](https://useclaros.tech/app)** and select **Try the biology sample**. Use fictional worksheets only. Worksheet text and drafts may go to OpenAI, and starting voice sends audio to OpenAI Realtime. See [how the demo handles your data](docs/PUBLIC_DEMO_GUIDE.md).
 
-Install Node 22, Python 3.12 with the repository virtual environment, Java 21,
-and Maven 3.9.11. Copy `.env.example` to `.env`, set the server-only
-`CLAROS_OPENAI_API_KEY`, install dependencies with `npm ci`, then start the
-real application with one command:
+The demo shares three ten-minute processing windows across all visitors each day. The homepage can still load when worksheet processing is unavailable. If you reach the limit, [run Claros locally](#run-locally) or try again after midnight UTC.
 
-```powershell
+![Claros landing page on desktop](docs/images/claros-home.png)
+
+## Try the workflow
+
+1. Choose the [biology sample](public/fixtures/claros-biology-short-answer.pdf) or upload a supported worksheet.
+2. Check each question against the original PDF. Correct any selections, then choose **Looks right. Start**.
+3. Type an answer or use **Start speaking** if voice is available. You can finish the whole worksheet without a microphone.
+4. Choose **Review answer**. Check the wording and placement, then select **Use this exact answer**.
+5. Open **Review answers** and choose **Download completed PDF**. You can export after one approval. Unanswered questions stay blank, and the original PDF stays unchanged.
+
+![Detected questions beside the original worksheet](docs/images/claros-question-check.png)
+
+Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, and forty questions. Scans, password-protected PDFs, and unsupported layouts may be rejected. When a grounded answer cannot safely fit on the original page, Claros shows that it will use an attached answer page before asking for approval.
+
+## Run locally
+
+Use **Python 3.11**, **Node.js 22.12 or later in the 22.x series**, JDK 21 and Maven 3.9.11. Install qpdf on macOS or Linux. On Windows the launcher downloads and verifies qpdf if needed.
+
+From the repository root, create and activate a virtual environment.
+
+**Windows PowerShell**
+
+~~~powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+$env:CLAROS_TEST_QPDF_PATH = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-qpdf.ps1
+~~~
+
+**macOS or Linux**
+
+~~~sh
+python3.11 -m venv .venv
+. .venv/bin/activate
+qpdf --version
+~~~
+
+On macOS and Linux, both the launcher and the tests find qpdf on `PATH`. On Windows, keep the PowerShell session open so pytest can find the downloaded executable through `CLAROS_TEST_QPDF_PATH`. Otherwise it can skip PDF integration tests.
+
+**Install and start**
+
+~~~sh
+python -m pip install --require-hashes -r requirements-dev.txt
+npm ci
 npm start
-```
+~~~
 
-Open `http://127.0.0.1:8080/app`. This command builds the V2 frontend and
-OpenPDF worker, obtains the pinned qpdf binary on Windows when needed, and
-starts the FastAPI application on port 8080. It forces the real OpenAI semantic
-and Realtime adapters plus OpenPDF; a missing key, provider failure, Java/qpdf
-failure, or invalid PDF is surfaced as an error and never replaced by fixture
-behavior. The sample button submits the checked-in PDF through the same
-assignment endpoint used by file upload.
+Once the frontend and OpenPDF worker finish building, open [the local workspace](http://127.0.0.1:8080/app). Try approving one answer and downloading the sample. Typed answers and PDF export work without an API key.
 
-The visual-state and browser checks are available with `npm run build-storybook`
-and `npm run test:e2e`. The latter builds the app, serves the production bundle,
-and runs the Playwright/axe smoke test.
+### Optional live features
 
-Fixture scenarios remain available only to tests and Storybook through their
-explicit fixture URLs. They are not the normal `/app` runtime.
+Use [.env.example](.env.example) as a template for a local `.env` file. Preserve any existing settings. Set `CLAROS_OPENAI_API_KEY` on the server and enable the features you want, then restart the server with `npm start`.
 
-## Product contract
+| Feature | Setting |
+| --- | --- |
+| Question mapping and suggested wording via OpenAI | `CLAROS_SEMANTIC_ENGINE=openai` |
+| Live voice | `CLAROS_REALTIME_ENGINE=openai` |
 
-`CLAROS_V2_SOL_ULTRA_EXECUTION_PRD.md` is the implementation authority,
-`CLAROS_V2_PRODUCT_CONTRACT.md` controls product behavior, and
-`CLAROS_V2_DESIGN.md` controls visual and interaction behavior. The active
-OpenSpec change is `openspec/changes/claros-reconstruction/`.
+Keep keys out of Git and the frontend.
 
-V2 deliberately excludes scans/OCR, multiple choice, arbitrary tables and
-drawings, teacher workflows, and arbitrary geometry. Production uses private
-durable GCS storage; local development and tests use the matching filesystem
-adapter. Neither mode changes the supported worksheet contract.
+## Run the tests
 
-## Safety notes
+Stop the local server with Ctrl+C and use the same shell. The browser suite starts its own server on port 18080 and uses fictional worksheets and replayed voice events. No live provider key is required.
 
-- Session identifiers are HttpOnly cookies; no assignment secrets are stored in
-  browser storage.
-- Placement and commit are server-owned and bound to exact answer text.
-- The original PDF is never mutated; export returns a derivative PDF.
-- Voice is optional. If microphone capture is unavailable, typed input remains
-  complete in the same conversation.
+~~~sh
+npm test
+python -m pytest backend/tests -q
+npx playwright install chromium
+npm run test:e2e
+~~~
 
-## OpenPDF V2 export path
+## Architecture and user data
 
-The local command selects OpenPDF explicitly; there is no automatic fallback.
-OpenPDF verifies Java 21+, its shaded worker JAR, the allowlisted Noto Sans
-font, and qpdf at startup. Each derivative stays quarantined until qpdf and the
-independent PDFBox validator pass. PDF.js remains a CI/release compatibility
-check rather than part of the synchronous export request.
+React, XState and EmbedPDF drive the worksheet workspace. FastAPI owns signed sessions, document validation, question mapping, exact confirmation, placement and export. The OpenPDF path checks derivatives with qpdf and PDFBox before publication. The [Cloudflare deployment](deploy/cloudflare/README.md) serves static assets on the Worker and runs the existing Docker backend on demand with a private R2 bucket. Local development uses the filesystem store.
+
+For implementation decisions, start with the [V2 execution PRD](CLAROS_V2_SOL_ULTRA_EXECUTION_PRD.md), [product contract](CLAROS_V2_PRODUCT_CONTRACT.md), [design reference](CLAROS_V2_DESIGN.md) and [engineering guide](docs/agents/engineering.md).

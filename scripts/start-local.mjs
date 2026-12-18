@@ -29,7 +29,8 @@ function resolveQpdf() {
   if (process.env.CLAROS_OPENPDF_QPDF_PATH) {
     return process.env.CLAROS_OPENPDF_QPDF_PATH;
   }
-  if (!isWindows) return "qpdf";
+  // Leave the path unset so the backend resolves qpdf on PATH.
+  if (!isWindows) return undefined;
   const result = spawnSync(
     "powershell.exe",
     [
@@ -76,8 +77,6 @@ const child = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
-      CLAROS_SEMANTIC_ENGINE: "openai",
-      CLAROS_REALTIME_ENGINE: "openai",
       CLAROS_PDF_ENGINE: "openpdf",
       CLAROS_OPENPDF_QPDF_PATH: resolveQpdf(),
       CLAROS_PUBLIC_ORIGIN: "http://127.0.0.1:8080",

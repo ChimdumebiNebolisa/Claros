@@ -127,6 +127,9 @@ function UploadControl({
           <span className="mt-3 text-xs text-[var(--claros-muted)]">
             Up to 10 MiB and 8 pages
           </span>
+          <p className="mt-2 text-xs leading-5 text-[var(--claros-muted)]">
+            Use a sample or a worksheet without student records.
+          </p>
         </div>
       </div>
       {validationMessage ? (
@@ -251,14 +254,7 @@ export function AssignmentUploadPanel(props: AssignmentUploadPanelProps) {
   return (
     <section aria-label="Worksheet upload" className="grid gap-5">
       {state.kind === "error" ? (
-        <StatusNotice
-          tone="error"
-          title={
-            state.recoverable
-              ? "Choose a different worksheet"
-              : "This worksheet could not be opened"
-          }
-        >
+        <StatusNotice tone="error" title="This worksheet could not be opened">
           <p className="m-0">{state.message}</p>
         </StatusNotice>
       ) : null}

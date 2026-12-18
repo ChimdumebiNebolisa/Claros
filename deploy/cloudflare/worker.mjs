@@ -1,0 +1,173 @@
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { apiError, backendWindow, dailyCapacityError, route } from "./router.mjs";
+import { mutateObject, objectKey, readObject, STORAGE_HOST } from "./r2.mjs";
+
+const PORT = 8080;
+const IDLE_MS = 60_000;
+const IN_FLIGHT_LIMIT = 2;
+
+export class ObjectMutations extends DurableObject {
+  #pending = Promise.resolve();
+
+  async fetch(request) {
+    const key = objectKey(request);
+    if (!key || !["PUT", "DELETE"].includes(request.method)) {
+      return new Response(null, { status: 404 });
+    }
+    // Keep the lease in this request's I/O context. An input gate across the
+    // R2 I/O can also block delivery of an incoming request body.
+    const previous = this.#pending;
+    let release;
+    this.#pending = new Promise((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await mutateObject(this.env.WORKSHEETS, key, request);
+    } catch {
+      return new Response(null, { status: 503 });
+    } finally {
+      release();
+    }
+  }
+}
+
+export class PrivateStorage extends WorkerEntrypoint {
+  async fetch(request) {
+    const key = objectKey(request);
+    if (!key) return new Response(null, { status: 404 });
+    try {
+      if (request.method === "GET") return await readObject(this.env.WORKSHEETS, key, request);
+      if (["PUT", "DELETE"].includes(request.method)) {
+        return await this.env.OBJECT_MUTATIONS.getByName(key).fetch(request);
+      }
+      return new Response(null, { status: 405 });
+    } catch {
+      return new Response(null, { status: 503 });
+    }
+  }
+}
+
+export class ClarosContainer extends DurableObject {
+  starting;
+  inFlight = 0;
+  ready = false;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(this.idleMs));
+    }
+  }
+
+  get idleMs() {
+    return IDLE_MS;
+  }
+
+  async fetch(request) {
+    if (this.inFlight >= IN_FLIGHT_LIMIT) {
+      return apiError(429, "backend_busy", "Other worksheet requests are in progress. Try again shortly.", 5);
+    }
+    this.inFlight += 1;
+    try {
+      if (!(await this.admitMutation(request))) {
+        return dailyCapacityError("The demo has reached its daily capacity for this action.");
+      }
+      this.starting ??= this.ensureReady().finally(() => { this.starting = undefined; });
+      if (!(await this.starting)) {
+        return dailyCapacityError("The demo has reached its daily capacity.");
+      }
+      const publicHost = new URL(this.env.CLAROS_PUBLIC_ORIGIN).host;
+      const headers = new Headers(request.headers);
+      headers.set("Host", publicHost);
+      const backendUrl = new URL(request.url);
+      backendUrl.protocol = "http:";
+      const proxyRequest = new Request(backendUrl, new Request(request, { headers }));
+      return await this.ctx.container.getTcpPort(PORT).fetch(proxyRequest);
+    } catch {
+      return apiError(503, "backend_unavailable", "Claros could not start the workspace. Try again shortly.", 10);
+    } finally {
+      this.inFlight -= 1;
+    }
+  }
+
+  async admitMutation(request) {
+    if (request.method !== "POST") return true;
+    const path = new URL(request.url).pathname;
+    let budget;
+    if (path === "/api/v2/assignments") budget = ["upload-budget", 8];
+    else if (path === "/api/v2/realtime/client-secret") budget = ["voice-budget", 12];
+    else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/rephrase$/u.test(path)) {
+      budget = ["rephrase-budget", 16];
+    }
+    else if (/^\/api\/v2\/assignments\/[^/]+\/exports$/u.test(path)) budget = ["export-budget", 24];
+    else return true;
+    const [key, limit] = budget;
+    const day = Math.floor(Date.now() / 86_400_000);
+    return this.ctx.storage.transaction(async (transaction) => {
+      const previous = await transaction.get(key);
+      const count = previous?.day === day ? previous.count : 0;
+      if (count >= limit) return false;
+      await transaction.put(key, { day, count: count + 1 });
+      return true;
+    });
+  }
+
+  async ensureReady() {
+    const container = this.ctx.container;
+    const previous = await this.ctx.storage.get("backend-window");
+    const now = Date.now();
+    const window = backendWindow(previous, now);
+    if (!window) return false;
+    if (window !== previous) {
+      if (container.running) await container.destroy();
+      this.ready = false;
+      await this.ctx.storage.put("backend-window", window);
+    }
+    if (!container.running) {
+      this.ready = false;
+      const env = this.runtimeEnvironment(window.endsAt);
+      await container.interceptOutboundHttp(STORAGE_HOST, this.ctx.exports.PrivateStorage({ props: {} }));
+      container.start({ image: container.images.base, instance: "basic", enableInternet: true, env });
+      await container.setInactivityTimeout(this.idleMs);
+    }
+    if (this.ready) return true;
+
+    const port = container.getTcpPort(PORT);
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      try {
+        const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(1000) });
+        await response.body?.cancel();
+        if (response.ok) {
+          this.ready = true;
+          return true;
+        }
+      } catch {
+        // The container has started but Uvicorn may still be loading.
+      }
+      await scheduler.wait(500);
+    }
+    throw new Error("Container readiness timed out");
+  }
+
+  runtimeEnvironment(endsAt) {
+    const { CLAROS_OPENAI_API_KEY, CLAROS_COOKIE_SECRET, CLAROS_REVIEW_TOKEN_SECRET } = this.env;
+    if (!CLAROS_OPENAI_API_KEY || !CLAROS_COOKIE_SECRET || !CLAROS_REVIEW_TOKEN_SECRET) {
+      throw new Error("Required secrets are missing");
+    }
+
+    return {
+      CLAROS_ENVIRONMENT: "production",
+      CLAROS_PUBLIC_ORIGIN: this.env.CLAROS_PUBLIC_ORIGIN,
+      CLAROS_STORAGE_BACKEND: "r2",
+      CLAROS_PDF_ENGINE: "openpdf",
+      CLAROS_SEMANTIC_ENGINE: "openai",
+      CLAROS_REALTIME_ENGINE: "openai",
+      CLAROS_COOKIE_SECRET,
+      CLAROS_REVIEW_TOKEN_SECRET,
+      CLAROS_OPENAI_API_KEY,
+      CLAROS_CONTAINER_DEADLINE_MS: String(endsAt),
+      CLAROS_REQUEST_TIMEOUT_SECONDS: "120",
+    };
+  }
+}
+
+export default { fetch: route };

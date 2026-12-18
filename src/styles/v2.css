@@ -79,6 +79,131 @@ a {
   height: 28px;
 }
 
+.claros-hero-layer-near {
+  mask-image: linear-gradient(to right, #000 76%, transparent);
+}
+
+.claros-hero-layer-far {
+  mask-image: linear-gradient(to left, #000 76%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .claros-hero-layer-near {
+    --claros-layer-start: -10vw;
+    --claros-layer-end: 14vw;
+    --claros-layer-lift: 1.85;
+    transform-origin: left bottom;
+    animation: claros-paper-float 2.8s ease-in-out -0.65s infinite alternate;
+  }
+
+  .claros-hero-layer-far {
+    --claros-layer-start: 8vw;
+    --claros-layer-end: -13vw;
+    --claros-layer-lift: 1.65;
+    transform-origin: right bottom;
+    animation: claros-paper-float 3.6s ease-in-out -1.2s infinite alternate;
+  }
+
+  .claros-cta-fold {
+    transform-origin: right bottom;
+  }
+
+  @supports (animation-timeline: view()) {
+    .claros-workflow-art {
+      animation: claros-workflow-rise auto ease-out both;
+      animation-timeline: view();
+      animation-range: entry var(--claros-art-start, 0%) entry
+        var(--claros-art-end, 90%);
+    }
+
+    .claros-accessibility-fold {
+      transform-origin: center bottom;
+      animation: claros-ribbon-flex auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% exit 65%;
+    }
+
+    .claros-cta-fold {
+      animation: claros-corner-flex auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 65%;
+    }
+
+    @media (width >= 768px) {
+      #how-it-works li:nth-child(2) {
+        --claros-art-start: 10%;
+        --claros-art-end: 100%;
+      }
+
+      #how-it-works li:nth-child(3) {
+        --claros-art-start: 20%;
+        --claros-art-end: 115%;
+      }
+    }
+  }
+
+  .claros-workflow-art > img,
+  .claros-cta-fold {
+    transition: scale 420ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  @media (hover: hover) {
+    .claros-workflow-art:hover > img,
+    .claros-paper-cta:has(a:hover) .claros-cta-fold {
+      scale: 1.055;
+    }
+  }
+
+  .claros-paper-cta:focus-within .claros-cta-fold {
+    scale: 1.055;
+  }
+}
+
+@keyframes claros-paper-float {
+  from {
+    transform: translateX(var(--claros-layer-start)) scaleY(1);
+  }
+  to {
+    transform: translateX(var(--claros-layer-end))
+      scaleY(var(--claros-layer-lift));
+  }
+}
+
+@keyframes claros-workflow-rise {
+  from {
+    translate: 0 22px;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes claros-ribbon-flex {
+  0%,
+  100% {
+    transform: none;
+  }
+  42% {
+    transform: translateX(-5px) scaleY(1.12);
+  }
+  72% {
+    transform: translateX(4px) scaleY(1.04);
+  }
+}
+
+@keyframes claros-corner-flex {
+  0%,
+  100% {
+    transform: none;
+  }
+  48% {
+    transform: rotate(4deg);
+  }
+  75% {
+    transform: rotate(1deg);
+  }
+}
+
 .claros-loader {
   display: grid;
   grid-template-columns: repeat(4, 6px);
@@ -301,6 +426,7 @@ a {
 }
 
 .v2-task h1 {
+  scroll-margin-top: 84px;
   max-width: 720px;
   margin: 0;
   font-size: clamp(28px, 3.2vw, 32px);
@@ -308,8 +434,9 @@ a {
   line-height: 1.2;
 }
 
-.v2-task h1:focus {
-  outline: none;
+.v2-task h1:focus-visible {
+  outline: 2px solid var(--claros-blue);
+  outline-offset: 3px;
 }
 
 .v2-task-copy {
@@ -449,15 +576,22 @@ a {
 }
 
 @media (max-width: 767px) {
+  .claros-voice-dot[data-answer-voice] {
+    display: none;
+  }
+
   .v2-topbar {
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 12px;
     padding: 0 16px;
   }
 
-  .v2-topbar-title,
-  .v2-topbar-action {
+  .v2-topbar-title {
     display: none;
+  }
+
+  .v2-topbar-action {
+    padding: 0;
   }
 
   .v2-topbar-progress {

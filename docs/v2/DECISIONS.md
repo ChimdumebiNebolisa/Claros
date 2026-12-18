@@ -1,20 +1,18 @@
 # Claros V2 Architecture and Delivery Decisions
 
-- **Status:** Accepted for Gate 0
-- **Recorded:** 2026-09-04
+- **Status** — Gate 0 decisions with amendments through 2026-12-17
+- **First recorded** — 2026-09-04
 - **Change:** `claros-reconstruction`
 
-These decisions freeze the interfaces needed to begin Gate 1. Later changes
-require evidence, an entry here, and the applicable OpenSpec update before
-implementation.
+**D-029 governs the current Cloudflare target.** Gate 3 records below describe
+the earlier Google Cloud deployment. Its test results apply to that release.
 
 ## Product and migration
 
 ### D-001 - Authority and branch
 
-Use the V2 authority order in `BASELINE_AUDIT.md`. Work on
-`codex/claros-v2-nerdy` from `5fb2177`; do not implement V2 directly on
-`main` and do not restore a historical branch wholesale.
+Use the V2 authority order in `BASELINE_AUDIT.md`. The original V2 work
+started on `codex/claros-v2-nerdy` from `5fb2177`.
 
 The three authority files use the SHA-256 values recorded in
 `BASELINE_AUDIT.md`. They were intentionally rebaselined on 2026-09-11 for the
@@ -30,9 +28,9 @@ V1 disposition history and contributes zero V2 completion credit.
 
 ### D-003 - Cutover boundary
 
-During Gates 1–5, V1 remains available at `/legacy` with `/api/v1`. V2 owns
-`/app` and `/api/v2`. Remove the legacy route, server, styles, and dependencies
-only after Gate 6 proves replacement behavior and captures migration evidence.
+V1 was temporarily available at `/legacy` with `/api/v1`. The December
+consolidation retired those routes, the Node server and legacy styles. V2
+owns the entire application. Deployment acceptance remains separate.
 
 ### D-004 - P0 boundary
 
@@ -67,11 +65,11 @@ Final routes are:
 /app/:assignmentId                               active question
 /app/:assignmentId/review                        worksheet review
 /app/:assignmentId/export/:exportId               export result
-/legacy                                           migration-only V1
 ```
 
-FastAPI supplies an SPA fallback for these non-API routes and `/health` for
-Cloud Run. API and unknown asset paths never fall through to the landing page.
+The Worker serves the public routes and sends enabled `/api/v2` requests to
+FastAPI. Public `/health` checks only the Worker. The container has its own
+readiness probe. Local FastAPI can serve the same Vite bundle.
 
 ### D-006 - `/api/v2` contract
 
@@ -178,24 +176,22 @@ P1. Casual agreement is ignored in every state.
 
 ### D-013 - Service and request lifecycle
 
-Use one Python 3.11 FastAPI service on Cloud Run. It serves `/api/v2`, `/health`,
-and the Vite production assets. Upload analysis and export are bounded,
+Use one FastAPI application in the Cloudflare Container. Upload analysis and export are bounded,
 synchronous P0 requests with truthful indeterminate UI. Status endpoints remain
 reload-safe and permit later async evolution. Do not use FastAPI background
 tasks, a second service, or a queue as the sole owner of assignment truth.
 
 ### D-014 - Storage and anonymous ownership
 
-Production uses private GCS; development/tests use a filesystem adapter.
+The Cloudflare container uses private R2. Development and tests can use a filesystem adapter.
 Production startup fails on local or in-memory storage. Store immutable source,
 physical IR, previews, exports, and export manifests; update the assignment
-manifest with GCS generation-match CAS. Use a signed `HttpOnly`, `SameSite=Lax`
+manifest by generation-aware compare-and-swap. Use a signed `HttpOnly`, `SameSite=Lax`
 owner cookie, set `Secure` in production HTTPS, and enforce origin checks for
 mutations. No bearer secret is stored in browser storage.
 
 Anonymous assignments have a 24-hour absolute logical TTL. Authorization fails
-immediately after logical expiry; GCS lifecycle deletion is best-effort and is
-not presented as an exact deletion guarantee.
+immediately after logical expiry. Bucket lifecycle cleanup runs asynchronously.
 
 ### D-015 - Physical IR
 
@@ -265,15 +261,11 @@ automatic reconnect is permitted; failure preserves state and exposes
 Operational logs contain no raw PDF/question/answer text, audio, transcripts,
 provider payloads, API keys, review tokens, or session secrets. Persist only
 bounded conversation text required for the student’s active task; never store
-raw audio. Rate-limit analysis and Realtime secret issuance. Use `/health`
-rather than `/healthz`, which historical Cloud Run deployment evidence shows
-can be intercepted.
+raw audio. The Worker limits API traffic and tracks daily usage. FastAPI
+also limits expensive requests within each process.
 
-Initial Cloud Run settings are 2 CPU, 2 GiB memory, concurrency 4, 300-second
-timeout, minimum 1 and maximum 1 instance. The one-instance ceiling is required
-while rate limiting is process-local. Multiple instances require a shared or
-edge limiter plus recorded staging evidence; load and cost measurements alone
-cannot waive that security boundary.
+The original Cloud Run profile used 2 CPU, 2 GiB, concurrency 4, a 300-second
+timeout and one instance while rate limiting was process-local.
 
 ### D-021 - Gate 1 frontend runtime and toolchain result
 
@@ -364,13 +356,12 @@ writes against the observed generation. A lost generation precondition maps to
 `assignment_version_conflict`; the service does not retry over newer state.
 Failed request cleanup deletes only exact objects created by that request.
 
-### D-025 - Gate 3 execution and placement outcome
+### D-025 - Gate 3 execution and placement outcome (historical)
 
-The application request budget is 270 seconds beneath Cloud Run's 300-second
-request timeout. Each operation retains a 10-percent recovery reserve, storage
-and document phases receive shrinking deadlines, every GCS RPC has a five-second
-timeout, and transient GCS operations retry only within an eight-second bounded
-window. A handled analysis failure durably records `analysis_failed` and returns
+Gate 3 reserved 30 seconds of Cloud Run's 300-second request timeout for
+recovery. Storage and document phases shared the remaining budget. Each GCS
+RPC had a five-second timeout and transient retries stayed within eight
+seconds. A handled analysis failure durably records `analysis_failed` and returns
 the signed owner cookie needed to reload that state.
 
 Deterministic placement algorithm `v2.0.1` evaluates candidates in the frozen
@@ -385,7 +376,7 @@ or Realtime provider implementation. Its rephrase and Realtime routes remain
 the frozen, recoverable `provider_unavailable` boundary required before Gates 4
 and 5.
 
-### D-026 - Gate 3 remote-unblock decision
+### D-026 - Gate 3 remote-unblock decision (historical)
 
 Passing local API, storage-contract, document, browser, audit, Terraform, and
 manual PDF checks is necessary but does not substitute for production-container
@@ -397,37 +388,29 @@ the real FastAPI container, uploads a gold worksheet, exports and parser-reopens
 completed PDFs, scans privacy-safe logs, and retains the logs/PDFs as workflow
 artifacts.
 
-Cloud Run, Artifact Registry, and private GCS remain the sole production
-architecture. The demo is capped at one instance while rate limiting is
-process-local. The accepted deployment proved live GCS persistence, Cloud Run
+Cloud Run, Artifact Registry, and private GCS formed the Gate 3 architecture.
+The demo ran on one instance. The accepted deployment proved live GCS persistence, Cloud Run
 revision persistence, cross-owner denial, and that client-supplied
 `X-Forwarded-For` values cannot choose a fresh limiter key. Gates 4 and 5 may
 exist only as excluded draft trees until Gate 3 is recorded; they are not
 integrated, committed, or counted as Gate 3 progress. Gate 3 tasks 3.8 and 3.9
 are complete against the evidence in `artifacts/v2/gate3/verification.md`.
 
-### D-027 - Gate 3 adopted-cloud and remote-build disposition
+### D-027 - Gate 3 adopted-cloud and remote-build disposition (historical)
 
-The owner-authorized target is the billed project `claro-490122`, region
+The Gate 3 target was the billed project `claro-490122`, region
 `us-central1`, service `claros`, and private bucket
 `claros-assignments-490122`. Existing Cloud Run, GCS, Artifact Registry,
-runtime/deployment identities, and GitHub WIF resources are imported into the
-dedicated remote Terraform state rather than duplicated. Claros is not moved to
-Vercel; Cloud Run plus private GCS remains the production boundary.
+runtime/deployment identities, and GitHub WIF resources were imported into the
+dedicated remote Terraform state.
 
-GitHub's Ubuntu runner is the authoritative production-container acceptance
-environment. Google Cloud Build is the supported remote source-build path and
-uses a clean committed archive plus the digest-pinned BuildKit configuration in
-`deploy/cloudbuild.yaml`. The final image digest is promoted to Cloud Run
-without requiring Docker Desktop.
+GitHub's Ubuntu runner provided container acceptance. Google Cloud Build
+used a clean committed archive and the digest-pinned BuildKit configuration
+in `deploy/cloudbuild.yaml` to produce the Cloud Run image.
 
-Safe adoption does not silently change existing data-retention or deployment
-access. The one-day bucket lifecycle and soft-delete-disable proposal remains
-unapplied because it is data-affecting; the application still enforces 24-hour
-logical expiry immediately. Legacy project-level grants on the adopted deploy
-identity are removed only after the owner-gated Gate 6 WIF deployment proof.
-These two follow-ups are recorded risks, not missing Gate 3 durability
-evidence.
+At that checkpoint, the proposed one-day bucket lifecycle and soft-delete
+changes remained unapplied. The application enforced 24-hour logical expiry.
+Removal of legacy project grants was deferred pending Gate 6 identity proof.
 
 The Gate 0–3 feature history was re-baselined into one clean pull-request
 commit after three secret-like synthetic test values were replaced. The clean
@@ -448,9 +431,8 @@ the existing allowlisted Noto Sans Regular font.
 `CLAROS_PDF_ENGINE` accepts only `current` or `openpdf`. Selection is made once
 at application construction; selecting OpenPDF verifies Java 21+, the shaded
 worker JAR, the font checksum, and qpdf before serving requests. There is no
-automatic fallback. `current` remains the configuration and Cloud Run template
-default because this work does not authorize a deployment or production
-activation.
+automatic fallback. The earlier Cloud Run template defaulted to `current`.
+The Cloudflare configuration selects `openpdf`.
 
 OpenPDF output is quarantined and cannot reach storage until qpdf succeeds and
 the independent PDFBox process proves generated text, source preservation,
@@ -459,6 +441,25 @@ expiry, malformed status, output bounds, or either validator failure delete the
 job directory, preserve confirmed answers, and publish nothing. PDF.js remains
 a CI/release compatibility renderer and is intentionally absent from the
 synchronous application request.
+
+### D-029 - Cloudflare grant deployment target (2026-12-17)
+
+The grant branch at `daeccd5` supplies the Worker, container and private R2
+design. Its integration preserves the single V2 application and the December
+PDF, authorization, typed recovery and exact-review fixes. This decision
+supersedes the GCP release path. It records no deployment of these changes.
+
+- One named Durable Object starts the container for admitted API requests.
+  Static requests and public health checks leave it asleep. The demo allows
+  two concurrent requests and three ten-minute runtime windows per UTC day.
+  FastAPI has a 120-second request budget.
+- The container reaches R2 through a private outbound HTTP intercept. Each
+  object key has a Durable Object that serializes create-only writes,
+  conditional replacements and deletes. A fresh generation on every write
+  prevents stale deletes even when the bytes are identical.
+- Verify owner isolation, byte ranges and recovery after restart using the
+  [Cloudflare runbook](../../deploy/cloudflare/README.md). Roll back the
+  Worker and its matching image together while retaining R2 and signing keys.
 
 ## Dependency plan
 
@@ -469,7 +470,7 @@ versions and retain a single lockfile per ecosystem.
 
 | Purpose                | Packages                                                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Open-code UI           | `radix-ui`, `lucide-react`, `clsx`, `tailwind-merge`, locally bundled Instrument Serif; Claros-owned source under `src/v2/ui`                                                            |
+| Open-code UI           | `radix-ui`, `lucide-react`, `clsx`, `tailwind-merge`, locally bundled Instrument Serif; Claros-owned source under `src/v2/ui`                                                             |
 | PDF rendering          | `@embedpdf/react-pdf-viewer`, `@embedpdf/core`, `@embedpdf/engines`, `@embedpdf/pdfium`, `@embedpdf/models`, `@embedpdf/plugin-document-manager`, `@embedpdf/plugin-render`, all `2.15.0` |
 | Server/workflow state  | `@tanstack/react-query`, `openapi-fetch`                                                                                                                                                  |
 | Bounded animation      | `motion`                                                                                                                                                                                  |
@@ -500,13 +501,10 @@ pytest, pytest-asyncio, HTTPX, coverage, Ruff, and pip-audit. Use pinned
 `requirements-server.txt` and `requirements-dev.txt` plus `pyproject.toml`
 tool configuration, matching the repository’s historical packaging approach.
 
-### Retain temporarily, then remove
+### Legacy dependency retirement
 
-Keep `react-pdf`, `react-dropzone`, `react-resizable-panels`, and the Node server
-only while `/legacy` imports them. Radix and Lucide are current V2 dependencies,
-not scheduled legacy removals. Gate 6 removes each legacy dependency only after
-import and production-bundle evidence proves it is unused. Do not add PyMuPDF or
-any second visible component system.
+The V1 server and direct legacy viewer dependencies were retired with
+`/legacy`. V2 retains Radix and Lucide and uses EmbedPDF for source viewing.
 
 Before finalizing locks, verify the installed EmbedPDF tarball licenses, retain
 font licenses, run `npm audit --audit-level=high` and `pip-audit`, and record any
@@ -519,7 +517,7 @@ acceptance.
 | Owner                      | Exclusive write scope                                                                                                             |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Lead                       | Dependency manifests/locks; routing; providers; semantic tokens; XState/domain contracts; API/OpenAPI types; shared configuration |
-| Open-code UI integrator    | Claros-owned primitives selected in D-009, after lead freezes dependency/theme paths                                               |
+| Open-code UI integrator    | Claros-owned primitives selected in D-009, after lead freezes dependency/theme paths                                              |
 | Document-viewer integrator | EmbedPDF adapter and its isolated tests, after lead freezes source/context interfaces                                             |
 | Feature-screen integrator  | Feature presentation and stories against frozen fixtures; no shared contracts or tokens                                           |
 | Review agents              | Read-only evidence, contract, accessibility, security, and visual review                                                          |

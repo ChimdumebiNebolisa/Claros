@@ -224,6 +224,29 @@ def test_incomplete_outputs_fail_before_use(semantic_ir, valid_mapping, updates,
     assert_failure(code, validate_mapping, output, semantic_ir)
 
 
+def test_mapper_detects_missing_or_merged_questions_without_gold_labels(
+    semantic_ir, valid_mapping
+) -> None:
+    first, second = valid_mapping.questions
+    merged = first.model_copy(
+        update={"prompt_block_ids": first.prompt_block_ids + second.prompt_block_ids}
+    )
+    for question in (first, merged):
+        output = valid_mapping.model_copy(update={"questions": (question,)})
+        assert_failure("semantic_incomplete", validate_mapping, output, semantic_ir)
+
+
+def test_provider_cannot_describe_choice_as_short_answer(semantic_ir, valid_mapping) -> None:
+    page = semantic_ir.pages[0]
+    prompt_id = valid_mapping.questions[0].prompt_block_ids[-1]
+    blocks = tuple(
+        replace(block, text="Choose one: A) Blue B) Red") if block.id == prompt_id else block
+        for block in page.blocks
+    )
+    ir = replace(semantic_ir, pages=(replace(page, blocks=blocks),))
+    assert_failure("semantic_unsupported", validate_mapping, valid_mapping, ir)
+
+
 def test_expectation_detects_missing_tail_question(semantic_ir, valid_mapping) -> None:
     output = valid_mapping.model_copy(update={"questions": (valid_mapping.questions[0],)})
     assert_failure(

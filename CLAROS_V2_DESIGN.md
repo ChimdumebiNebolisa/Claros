@@ -101,6 +101,10 @@ language. Claros infers the conversational intent and clarifies ambiguity.
 - **Review answer →** only after a draft exists
 - **View worksheet** without leaving or resetting the conversation
 
+Place the question, editable answer, and microphone together at the top of the
+answering task. Put conversation history and the typed help composer below the
+answer controls, with no reserved space for an empty history.
+
 ---
 
 ## 4. Answer capture in the conversation
@@ -207,7 +211,7 @@ Immediately update both states and announce the result through an accessible sta
 ### Navigation
 
 ```text
-Claros   How it works   Accessibility   [Try Claros]
+Claros   How it works   Accessibility
 ```
 
 Do not show sign-in, pricing, integrations, educator portals, or compliance pages until they exist.
@@ -216,37 +220,26 @@ Do not show sign-in, pricing, integrations, educator portals, or compliance page
 
 **Headline**
 
-> The answer is yours.  
-> *Getting it onto the page* can be easier.
+> Finish worksheets in your own words.
 
 **Supporting copy**
 
-> Say what you know or talk through what you do not. Claros turns your words into a reviewable answer and puts only the version you approve onto the worksheet.
+> Speak or type your answers. Review the wording, then download a new PDF.
 
-**Trust line**
+Center the headline, supporting copy, and one action to open the app above the
+folded-paper illustration. Use neutral whites around the existing cobalt and
+lavender artwork. Introduce the workflow on the landing page, then present the
+sample and worksheet upload inside the app.
 
-> Nothing is written until you approve the exact text.
+### Workflow and accessibility
 
-The hero is typography-led and contains one primary action. Do not place an application screenshot, device mockup, abstract AI image, shader, or carousel in it. Product proof comes from precise copy and the continuous workflow below the fold.
-
-### One-agent section
-
-Explain that the same conversation accepts dictation, offers concise grounded
-help, handles revisions, and navigates questions without a mode selector.
-
-### Dark trust section
-
-Use one high-contrast section for four guarantees:
-
-- Talk naturally or type
-- See every wording change
-- Approve the exact text
-- Keep the source pages
+Explain opening a worksheet, speaking or typing an answer, and reviewing the
+exact text before downloading a new PDF. Describe supported files and make
+clear that typing can replace voice and that the original PDF stays intact.
 
 ### Final CTA
 
-> Put your next answer on the page.  
-> *Speaking, typing, or both.*
+> Have a worksheet to finish?
 
 ---
 
@@ -287,13 +280,8 @@ Use one high-contrast section for four guarantees:
 
 ### Marketing
 
-Use locally bundled Instrument Serif for hero and section headlines. Its license,
-loading, and production-build checks passed during the September 2026 frontend
-redesign; Georgia remains the fallback face.
-
-```css
-font-family: "Instrument Serif", Georgia, serif;
-```
+Use the locally bundled Inter typeface for headlines, body copy, and controls.
+Distinguish the hero through scale and weight.
 
 ### Application
 

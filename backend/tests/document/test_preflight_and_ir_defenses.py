@@ -227,8 +227,63 @@ def test_extractor_records_curves_and_image_dimensions() -> None:
     assert image.image_height == 1
 
 
-def test_extractor_skips_nontext_annotations_and_reads_text_field_flags() -> None:
+@pytest.mark.parametrize("invisible_mode", [True, False])
+def test_hidden_text_cannot_ground_a_question(invisible_mode: bool) -> None:
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=letter, invariant=1)
+    if not invisible_mode:
+        pdf.setFillAlpha(0)
+    pdf.drawString(54, 740, "1. What is photosynthesis?", mode=3 if invisible_mode else 0)
+    pdf.showPage()
+    pdf.save()
+    _assert_code("unsafe_question_evidence", lambda: extract_physical_ir(output.getvalue()))
+
+
+def _nested_form_source(*, hidden_by: str | None = None) -> bytes:
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=letter, invariant=1)
+    pdf.beginForm("prompt")
+    pdf.drawString(54, 740, "1. What is photosynthesis?", mode=3 if hidden_by == "mode" else 0)
+    pdf.endForm()
+    pdf.beginForm("section")
+    pdf.doForm("prompt")
+    pdf.endForm()
+    if hidden_by == "page":
+        pdf.setFillAlpha(0)
+    pdf.doForm("section")
+    pdf.showPage()
+    pdf.save()
+
+    def set_form_opacity(page: pikepdf.Page) -> None:
+        section = page.resources.XObject["/FormXob.section"]
+        prompt = section.Resources.XObject["/FormXob.prompt"]
+        target = section if hidden_by == "outer" else prompt
+        target.Resources.ExtGState = pikepdf.Dictionary(
+            Opacity=pikepdf.Dictionary(ca=0.5 if hidden_by is None else 0)
+        )
+        target.write(b"/Opacity gs\n" + target.read_bytes())
+
+    if hidden_by in {"page", "mode"}:
+        return output.getvalue()
+    return _rewrite_pdf(output.getvalue(), set_form_opacity)
+
+
+def test_visible_nested_form_question_is_preserved() -> None:
+    document = extract_physical_ir(_nested_form_source())
+    assert [block.text for block in document.pages[0].blocks if block.kind == "text"] == [
+        "1. What is photosynthesis?"
+    ]
+
+
+@pytest.mark.parametrize("hidden_by", ["mode", "inner", "outer", "page"])
+def test_invisible_nested_form_question_is_rejected(hidden_by: str) -> None:
+    source = _nested_form_source(hidden_by=hidden_by)
+    _assert_code("unsafe_question_evidence", lambda: extract_physical_ir(source))
+
+
+def test_extractor_accounts_for_nontext_annotations_and_reads_text_field_flags() -> None:
     document = extract_physical_ir(_mixed_annotation_source())
+    assert len([block for block in document.pages[0].blocks if block.kind == "shape"]) >= 2
     fields = [block for block in document.pages[0].blocks if block.kind == "form_field"]
 
     assert len(fields) == 1

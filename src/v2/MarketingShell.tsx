@@ -1,55 +1,41 @@
-import {
-  ArrowRight,
-  Check,
-  CircleCheck,
-  FileDown,
-  Lightbulb,
-  Menu,
-  Mic,
-  X,
-} from "lucide-react";
+import { ArrowRight, Menu, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Link } from "react-router-dom";
 import { Brand } from "./Brand";
-import HeroSymbolDecoration from "./HeroSymbolDecoration";
+import { cn } from "./ui/cn";
 
 const steps = [
   {
-    icon: Mic,
-    title: "Talk naturally",
-    copy: "Say the answer you know, or explain where you’re stuck.",
+    title: "Open a worksheet",
+    copy: "Upload a PDF with selectable text or start with the sample.",
+    artworkPosition: "left-0 origin-[16.667%_50%]",
   },
   {
-    icon: Lightbulb,
-    title: "Work it out",
-    copy: "Claros helps with the question while keeping your words in view.",
+    title: "Speak or type",
+    copy: "Answer in your own words. If you get stuck, ask Claros for help with the question.",
+    artworkPosition: "-left-full origin-center",
   },
   {
-    icon: CircleCheck,
-    title: "Approve your words",
-    copy: "Edit and review the exact answer before anything is added.",
-  },
-  {
-    icon: FileDown,
-    title: "Get the completed PDF",
-    copy: "Your approved answer is placed into a new copy of the worksheet.",
+    title: "Review and download",
+    copy: "Approve the exact wording, then download a new PDF with your answers.",
+    artworkPosition: "-left-[200%] origin-[83.333%_50%]",
   },
 ] as const;
 
-const guarantees = [
-  "Your words stay editable",
-  "Nothing is added without approval",
-  "Your original PDF stays intact",
-] as const;
-
-function PrimaryLink({ children = "Try Claros" }: { children?: string }) {
+function PrimaryLink({ className }: { className?: string }) {
   return (
     <Link
       to="/app"
-      className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-[var(--claros-blue)] px-5 text-[15px] font-semibold text-white shadow-[0_1px_2px_rgba(17,32,51,.14),0_8px_24px_rgba(21,94,239,.18)] outline-none transition hover:bg-[var(--claros-blue-dark)] focus-visible:ring-2 focus-visible:ring-[var(--claros-blue)] focus-visible:ring-offset-2 active:translate-y-px"
+      className={cn(
+        "group inline-flex min-h-12 items-center justify-center gap-2.5 rounded-[10px] bg-[var(--claros-blue)] px-5 text-[15px] font-semibold text-white outline-none transition-colors hover:bg-[var(--claros-blue-dark)] focus-visible:ring-2 focus-visible:ring-[var(--claros-blue)] focus-visible:ring-offset-2 motion-safe:active:translate-y-px",
+        className,
+      )}
     >
-      {children}
-      <ArrowRight className="size-4" aria-hidden="true" />
+      Try Claros
+      <ArrowRight
+        className="size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5 motion-safe:group-focus-visible:translate-x-0.5"
+        aria-hidden="true"
+      />
     </Link>
   );
 }
@@ -83,6 +69,9 @@ function MobileNavigation() {
               </button>
             </Dialog.Close>
           </div>
+          <Dialog.Description className="sr-only">
+            Find out how Claros works or open the app.
+          </Dialog.Description>
           <nav className="mt-10 grid gap-2" aria-label="Mobile navigation">
             <Dialog.Close asChild>
               <a
@@ -112,184 +101,191 @@ function MobileNavigation() {
 
 export default function MarketingShell() {
   return (
-    <div className="min-h-screen overflow-hidden bg-[var(--claros-paper)] text-[var(--claros-ink)]">
-      <header className="border-b border-[color-mix(in_srgb,var(--claros-line)_78%,transparent)]">
-        <div className="mx-auto flex h-[72px] max-w-[1240px] items-center justify-between px-5 sm:px-8">
+    <div className="min-h-screen bg-white text-[var(--claros-ink)]">
+      <header className="mx-auto w-[92%] max-w-[1400px] border-b border-[var(--claros-line)]">
+        <div className="flex h-[68px] items-center justify-between sm:px-4 lg:h-[clamp(4.5rem,6.05vw,5.625rem)] lg:px-7 [&_.claros-brand]:gap-3 [&_.claros-brand]:text-[22px] sm:[&_.claros-brand]:text-[clamp(1.375rem,2.15vw,2rem)] sm:[&_.claros-brand-mark]:size-[clamp(1.75rem,2.69vw,2.5rem)]">
           <Brand />
           <nav
-            className="hidden items-center gap-8 md:flex"
+            className="hidden items-center gap-8 md:flex lg:gap-12"
             aria-label="Primary navigation"
           >
             <a
-              className="text-sm font-medium text-[var(--claros-muted)] transition hover:text-[var(--claros-ink)]"
+              className="text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)] lg:text-lg"
               href="#how-it-works"
             >
               How it works
             </a>
             <a
-              className="text-sm font-medium text-[var(--claros-muted)] transition hover:text-[var(--claros-ink)]"
+              className="text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)] lg:text-lg"
               href="#accessibility"
             >
               Accessibility
             </a>
-            <PrimaryLink />
           </nav>
           <MobileNavigation />
         </div>
       </header>
 
       <main>
-        <section className="relative isolate px-5 pb-24 pt-20 text-center sm:px-8 sm:pb-32 sm:pt-28 lg:pb-36 lg:pt-36">
-          <div
-            className="pointer-events-none absolute inset-x-0 top-[-220px] -z-10 mx-auto h-[520px] max-w-[900px] rounded-full bg-[radial-gradient(circle,rgba(21,94,239,.09),transparent_68%)] blur-2xl"
-            aria-hidden="true"
-          />
-          <HeroSymbolDecoration />
-          <div className="relative z-10 mx-auto max-w-[940px]">
-            <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-[var(--claros-blue-dark)] sm:text-[13px]">
-              Built for students who find typing difficult
-            </p>
-            <h1
-              aria-label="Think it. Say it. Put it on the page."
-              className="mt-7 font-sans text-[clamp(2.65rem,7.1vw,6.75rem)] font-semibold leading-[0.98] tracking-[-0.055em] text-[var(--claros-ink)]"
-            >
-              Think it.{" "}
-              <span className="text-[var(--claros-blue)]">Say it.</span>
-              <span className="mt-2 block">Put it on the page.</span>
+        <section className="pt-9 text-center sm:pt-11 lg:pt-[clamp(2.5rem,3.36vw,3.125rem)]">
+          <div className="mx-auto w-[92%] max-w-[1400px]">
+            <h1 className="m-0 font-sans text-[clamp(2.25rem,5vw,4.625rem)] font-bold leading-[1.1] tracking-[-0.045em] text-balance lg:text-[clamp(3rem,5.22vw,4.85rem)] lg:leading-[1.05] lg:tracking-[-0.035em]">
+              Finish worksheets{" "}
+              <span className="sm:block">in your own words.</span>
             </h1>
-            <p className="mx-auto mt-8 max-w-[660px] text-[17px] leading-7 text-[var(--claros-muted)] sm:text-xl sm:leading-8">
-              Talk through a question or say the answer you already know. Review
-              the exact wording, approve it, and Claros places it into your PDF.
+            <p className="mx-auto mt-5 max-w-[64ch] px-2 text-base leading-[1.5] text-pretty text-[var(--claros-muted)] sm:mt-7 sm:text-lg lg:text-[clamp(1.25rem,1.62vw,1.5rem)]">
+              Speak or type your answers. Review the wording, then download a
+              new PDF.
             </p>
-            <div className="mt-9 flex justify-center">
-              <PrimaryLink />
-            </div>
-            <p className="mt-5 text-sm font-medium text-[var(--claros-muted)]">
-              Nothing reaches your worksheet until you approve it.
-            </p>
+            <PrimaryLink className="mt-6 min-w-40 sm:mt-8 sm:min-h-14 sm:gap-4 sm:rounded-[14px] sm:text-xl lg:mt-9 lg:min-h-[clamp(3.5rem,4.85vw,4.5rem)] lg:min-w-[clamp(14rem,18.83vw,17.5rem)] lg:rounded-[18px] lg:text-[clamp(1.375rem,1.75vw,1.625rem)] sm:[&_svg]:size-5 lg:[&_svg]:size-7" />
+          </div>
+          <div className="claros-paper-hero relative mt-9 aspect-[2.32/1] overflow-hidden sm:mt-11 sm:aspect-[1440/412] lg:mt-[clamp(2.75rem,3.5vw,3.25rem)]">
+            <img
+              className="block h-full w-full object-cover"
+              src="/images/claros-paper-hero.webp"
+              srcSet="/images/claros-paper-hero-small.webp 720w, /images/claros-paper-hero.webp 1440w"
+              sizes="(max-width: 639px) 150vw, 100vw"
+              width={1440}
+              height={412}
+              alt=""
+              fetchPriority="high"
+            />
+            <img
+              className="claros-hero-layer-far pointer-events-none absolute -bottom-[9%] -right-[16%] h-auto w-[85%] sm:w-[68%]"
+              src="/images/claros-paper-layer-far.webp"
+              width={1200}
+              height={400}
+              alt=""
+              decoding="async"
+              fetchPriority="low"
+            />
+            <img
+              className="claros-hero-layer-near pointer-events-none absolute -bottom-[9%] -left-[16%] h-auto w-[80%] sm:w-[64%]"
+              src="/images/claros-paper-layer-near.webp"
+              width={1200}
+              height={400}
+              alt=""
+              decoding="async"
+              fetchPriority="low"
+            />
           </div>
         </section>
 
         <section
           id="how-it-works"
-          className="border-y border-[var(--claros-line)] bg-[var(--claros-canvas)] px-5 py-20 sm:px-8 sm:py-24"
+          className="px-5 pb-12 pt-12 sm:px-8 sm:pb-16 sm:pt-16 lg:pt-[4.75rem]"
         >
           <div className="mx-auto max-w-[1180px]">
-            <div className="mx-auto max-w-[620px] text-center">
-              <p className="text-[12px] font-bold uppercase tracking-[0.17em] text-[var(--claros-blue-dark)]">
-                From thought to worksheet
-              </p>
-              <h2 className="mt-4 font-sans text-5xl font-semibold leading-[1.04] tracking-[-0.04em] sm:text-6xl">
-                Just talk to Claros.
-              </h2>
-              <p className="mt-5 text-base leading-7 text-[var(--claros-muted)] sm:text-lg">
-                One conversation meets you where you are, then keeps the final
-                wording separate until you approve it.
-              </p>
-            </div>
-            <ol className="relative mt-14 grid gap-0 border-t border-[var(--claros-line-strong)] md:grid-cols-4">
-              {steps.map(({ icon: Icon, title, copy }, index) => (
-                <li
-                  key={title}
-                  className="relative border-b border-[var(--claros-line)] py-7 md:border-b-0 md:border-r md:px-6 md:py-8 first:md:pl-0 last:md:border-r-0 last:md:pr-0"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-semibold tracking-[0.12em] text-[var(--claros-blue-dark)]">
-                      0{index + 1}
-                    </span>
-                    <Icon
-                      className="size-5 text-[var(--claros-blue)]"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
+            <h2 className="text-center font-sans text-3xl font-bold leading-[1.1] tracking-[-0.04em] sm:text-4xl lg:text-[clamp(2.5rem,3.5vw,3.25rem)]">
+              How Claros works
+            </h2>
+            <ol className="mt-8 grid gap-8 sm:mt-10 md:grid-cols-3 md:gap-0">
+              {steps.map(({ title, copy, artworkPosition }) => (
+                <li key={title} className="group min-w-0">
+                  <div className="claros-workflow-art relative aspect-[1.85/1] overflow-hidden rounded-2xl bg-[var(--claros-blue-soft)] md:rounded-none md:group-first:rounded-l-3xl md:group-last:rounded-r-3xl">
+                    <img
+                      className={cn(
+                        "absolute top-1/2 h-auto w-[300%] max-w-none -translate-y-1/2",
+                        artworkPosition,
+                      )}
+                      src="/images/claros-paper-workflow.webp"
+                      width={1800}
+                      height={600}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
-                  <h3 className="mt-8 text-[17px] font-semibold tracking-[-0.015em]">
-                    {title}
-                  </h3>
-                  <p className="mt-2 max-w-[240px] text-sm leading-6 text-[var(--claros-muted)]">
-                    {copy}
-                  </p>
+                  <div className="pt-4 md:border-l md:border-[var(--claros-line)] md:px-5 md:pt-6 md:group-first:border-l-0 md:group-first:pl-0 lg:px-7">
+                    <h3 className="text-xl font-semibold tracking-[-0.025em] lg:text-2xl">
+                      {title}
+                    </h3>
+                    <p className="mt-2 max-w-[36ch] text-base leading-7 text-[var(--claros-muted)]">
+                      {copy}
+                    </p>
+                  </div>
                 </li>
               ))}
             </ol>
           </div>
         </section>
 
-        <section className="bg-[var(--claros-night)] px-5 py-20 text-white sm:px-8 sm:py-24">
-          <div className="mx-auto grid max-w-[1180px] gap-12 lg:grid-cols-[1fr_.8fr] lg:items-end">
-            <div>
-              <p className="text-[12px] font-bold tracking-[0.17em] text-[#9fc1ff]">
-                You are always in control
-              </p>
-              <h2 className="mt-5 max-w-[680px] font-sans text-5xl font-semibold leading-[1.04] tracking-[-0.04em] sm:text-6xl">
-                Your answer stays yours.
+        <section id="accessibility" className="px-5 py-8 sm:px-8 sm:py-12">
+          <div className="mx-auto grid max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] md:grid-cols-[1.12fr_1fr]">
+            <div className="relative bg-[var(--claros-blue-dark)] px-6 pb-24 pt-6 text-white sm:px-9 sm:pt-9 md:pb-28 lg:px-12 lg:pt-12">
+              <h2 className="max-w-[17ch] font-sans text-3xl font-semibold leading-[1.08] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]">
+                Speak or type at your own pace.
               </h2>
-              <p className="mt-6 max-w-[620px] text-base leading-7 text-[#bdc8da] sm:text-lg">
-                Conversation helps you think. A separate editable draft holds
-                the words that can become your answer.
-              </p>
-            </div>
-            <ul className="grid gap-4 border-t border-white/15 pt-6">
-              {guarantees.map((guarantee) => (
-                <li
-                  key={guarantee}
-                  className="flex items-center gap-3 text-[15px] font-medium"
-                >
-                  <span className="grid size-6 place-items-center rounded-full bg-[#164ea5] text-[#dbe9ff]">
-                    <Check
-                      className="size-3.5"
-                      strokeWidth={2.5}
-                      aria-hidden="true"
-                    />
-                  </span>
-                  {guarantee}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        <section id="accessibility" className="px-5 py-20 sm:px-8 sm:py-24">
-          <div className="mx-auto grid max-w-[1180px] gap-12 lg:grid-cols-[1fr_.72fr] lg:gap-24">
-            <div>
-              <p className="text-[12px] font-bold tracking-[0.17em] text-[var(--claros-blue-dark)]">
-                Accessibility
-              </p>
-              <h2 className="mt-4 font-sans text-5xl font-semibold leading-[1.04] tracking-[-0.04em] sm:text-6xl">
-                Voice-first, never voice-only.
-              </h2>
-              <p className="mt-6 max-w-[680px] text-lg leading-8 text-[var(--claros-muted)]">
+              <p className="mt-4 max-w-[44ch] text-base leading-7 text-white/90">
                 Speak when typing is difficult. Type when that’s easier. Switch
                 between them without losing your place.
               </p>
+              <div className="mt-6 border-t border-white/30 pt-5">
+                <p className="max-w-[42ch] text-sm leading-6 text-white/90">
+                  You approve the exact words that go into the new PDF. Your
+                  original worksheet stays intact.
+                </p>
+              </div>
+              <img
+                className="claros-accessibility-fold pointer-events-none absolute -bottom-4 -left-6 h-24 w-[calc(100%+3rem)] max-w-none sm:h-28 md:-bottom-7 md:h-36"
+                src="/images/claros-paper-accessibility.webp"
+                width={768}
+                height={256}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
             </div>
-            <div className="border-l-2 border-[var(--claros-blue)] pl-6 lg:self-end">
-              <h3 className="text-base font-semibold">
+            <div className="relative flex flex-col justify-center bg-[var(--claros-blue-soft)] p-6 shadow-[0_-4px_16px_rgba(17,32,51,.12)] sm:p-9 md:shadow-[-6px_0_16px_rgba(17,32,51,.14)] lg:p-12">
+              <h3 className="text-xl font-semibold tracking-[-0.025em] lg:text-2xl">
                 Works with text-based short-answer PDFs
               </h3>
-              <p className="mt-3 text-sm leading-6 text-[var(--claros-muted)]">
-                Up to 8 pages and 40 questions. Scanned worksheets aren’t
-                supported yet. If wording cannot fit safely beside a question,
-                Claros uses an attached answer page.
+              <dl className="my-5 grid grid-cols-2 divide-x divide-[var(--claros-line-strong)] border-y border-[var(--claros-line-strong)]">
+                <div className="flex flex-col-reverse gap-1 py-4 pr-3">
+                  <dt className="text-sm font-medium">Pages per PDF</dt>
+                  <dd className="m-0 text-lg font-semibold text-[var(--claros-blue-dark)]">
+                    Up to 8
+                  </dd>
+                </div>
+                <div className="flex flex-col-reverse gap-1 py-4 pl-4 sm:pl-6">
+                  <dt className="text-sm font-medium">Questions per PDF</dt>
+                  <dd className="m-0 text-lg font-semibold text-[var(--claros-blue-dark)]">
+                    Up to 40
+                  </dd>
+                </div>
+              </dl>
+              <p className="max-w-[48ch] text-sm leading-6 text-[var(--claros-muted)]">
+                Scanned worksheets aren’t supported. If an answer can’t fit
+                safely beside a question, Claros uses an attached answer page.
               </p>
             </div>
           </div>
         </section>
 
-        <section className="px-5 pb-20 sm:px-8 sm:pb-24">
-          <div className="mx-auto flex max-w-[1180px] flex-col items-start justify-between gap-8 border-t border-[var(--claros-line-strong)] pt-12 sm:flex-row sm:items-end">
-            <h2 className="max-w-[650px] font-sans text-5xl font-semibold leading-[1.04] tracking-[-0.04em] sm:text-6xl">
-              Have a worksheet to finish?
-            </h2>
-            <PrimaryLink>Upload it and start talking</PrimaryLink>
+        <section className="px-5 pb-14 pt-6 sm:px-8 sm:pb-[4.5rem] sm:pt-8">
+          <div className="claros-paper-cta relative mx-auto max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] px-6 pb-[6.5rem] pt-6 sm:min-h-56 sm:p-9 sm:pr-[40%] lg:py-11 lg:pl-12">
+            <div className="relative z-10">
+              <h2 className="max-w-[24ch] font-sans text-3xl font-bold leading-[1.12] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]">
+                Have a worksheet to finish?
+              </h2>
+              <PrimaryLink className="mt-5 min-w-40 sm:mt-6" />
+            </div>
+            <img
+              className="claros-cta-fold pointer-events-none absolute -bottom-9 -right-8 h-auto w-[min(85%,270px)] sm:-bottom-11 sm:-right-12 sm:w-[min(46%,460px)] lg:-bottom-12"
+              src="/images/claros-paper-cta.webp"
+              width={800}
+              height={400}
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
           </div>
         </section>
       </main>
 
       <footer className="border-t border-[var(--claros-line)] px-5 py-7 sm:px-8">
-        <div className="mx-auto flex max-w-[1180px] items-center justify-between gap-6 text-sm text-[var(--claros-muted)]">
+        <div className="mx-auto max-w-[1180px]">
           <Brand />
-          <span>Speak, review, approve.</span>
         </div>
       </footer>
     </div>

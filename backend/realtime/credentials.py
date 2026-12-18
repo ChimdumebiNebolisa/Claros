@@ -296,7 +296,10 @@ def _validate_effective_session(
     expected_tools = tuple(tool.name for tool in request.session.tools)
     actual_tools = tuple(tool.name for tool in response.session.tools)
     if (
-        not hmac.compare_digest(response.session.instructions, request.session.instructions)
+        not hmac.compare_digest(
+            response.session.instructions.encode("utf-8"),
+            request.session.instructions.encode("utf-8"),
+        )
         or actual_tools != expected_tools
         or response.session.output_modalities != request.session.output_modalities
         or response.session.audio.model_dump(mode="python")

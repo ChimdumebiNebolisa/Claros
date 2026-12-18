@@ -14,11 +14,13 @@ from backend.document import (
     DocumentEngineError,
     QuestionEvidence,
     build_export,
+    extract_physical_ir,
     publish_validated_export,
     resolve_placement,
 )
 from backend.document.models import sha256_hex
 from backend.tests.document.conftest import ExtractedWorksheet
+from backend.tests.document.factories import widget_worksheet_pdf, worksheet_pdf
 
 SHORT_EXACT_ANSWER = "Chlorophyll captures sunlight\u2014keeping CO₂ and H₂O exact."
 LONG_EXACT_ANSWER = (
@@ -284,3 +286,38 @@ def test_export_manifest_binds_every_authoritative_hash(
     assert artifact.manifest.output_sha256 == sha256_hex(artifact.pdf_bytes)
     assert manifest_answer.exact_text_sha256 == sha256_hex(exact.encode("utf-8"))
     assert manifest_answer.placement_hash == artifact.placement_plans[0].placement_hash
+
+
+def test_opaque_field_stays_interactive_and_does_not_cover_approved_ink() -> None:
+    source = widget_worksheet_pdf()
+    document = extract_physical_ir(source)
+    question = QuestionEvidence("q1", "1", (document.pages[0].blocks[0].id,))
+    answer = "W" * 120
+    plan = resolve_placement(document, question, answer)
+    assert plan.outcome == "appendix"
+    artifact = build_export(
+        source, document, "Homework 🌱", (_confirmed(question, answer, plan.placement_hash),)
+    )
+    pdf = PdfReader(io.BytesIO(artifact.pdf_bytes))
+    assert "answer" in (pdf.get_fields() or {})
+    assert len(pdf.pages) == 2
+    assert answer in pdf.pages[1].extract_text().replace("\n", "")
+
+
+def test_blank_page_without_contents_survives_export() -> None:
+    stream = io.BytesIO()
+    with pikepdf.Pdf.open(io.BytesIO(worksheet_pdf())) as pdf:
+        blank = pdf.add_blank_page()
+        del blank.obj["/Contents"]
+        pdf.save(stream)
+    source = stream.getvalue()
+    document = extract_physical_ir(source)
+    question = QuestionEvidence("q1", "1", (document.pages[0].blocks[0].id,))
+    plan = resolve_placement(document, question, "Light")
+    artifact = build_export(
+        source, document, "Science", (_confirmed(question, "Light", plan.placement_hash),)
+    )
+    reader = PdfReader(io.BytesIO(artifact.pdf_bytes))
+    assert len(reader.pages) == 2
+    assert "Light" in reader.pages[0].extract_text()
+    assert not reader.pages[1].extract_text()

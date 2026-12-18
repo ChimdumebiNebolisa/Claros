@@ -21,6 +21,7 @@ import anyio
 from fastapi import Response, UploadFile
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import DeadlineExceeded as GoogleDeadlineExceeded
+from pydantic import ValidationError
 
 from backend.api.errors import ClarosError
 from backend.api.models import (
@@ -88,6 +89,7 @@ from backend.document import (
     resolve_placement,
 )
 from backend.document.errors import SAFE_MESSAGES as DOCUMENT_SAFE_MESSAGES
+from backend.document.errors import document_error
 from backend.document.models import CanonicalBox, PhysicalDocumentIR
 from backend.document.preflight import validate_question_count
 from backend.document_execution import (
@@ -161,6 +163,8 @@ from backend.domain import (
     StudentEditInteraction as DomainStudentEditInteraction,
 )
 from backend.domain.identifiers import new_identifier
+from backend.domain.question_types import unsupported_question_type
+from backend.domain.workflow import question_setup_is_locked
 from backend.openpdf import OpenPdfRuntime, select_pdf_engine
 from backend.rate_limit import RateLimitExceeded, SlidingWindowRateLimiter
 from backend.realtime import (
@@ -187,6 +191,9 @@ from backend.semantic import (
     SemanticMapper,
     ValidatedMapping,
 )
+from backend.semantic.errors import SemanticProviderOutage
+from backend.semantic.models import SemanticMappingOutput, SemanticQuestionOutput
+from backend.semantic.validation import validate_mapping
 from backend.storage import (
     GCSObjectStore,
     GenerationConflict,
@@ -197,6 +204,7 @@ from backend.storage import (
     ObjectMetadata,
     ObjectNotFound,
     ObjectStore,
+    R2ObjectStore,
     RangeNotSatisfiable,
     StorageError,
     VersionedManifest,
@@ -367,7 +375,7 @@ class AssignmentApplicationService:
         self._check_rate_limit(
             scope="upload-client",
             subject=rate_subject,
-            limit=settings.upload_rate_limit,
+            limit=settings.upload_peer_rate_limit or settings.upload_rate_limit,
             window_seconds=settings.upload_rate_window_seconds,
         )
         session, returned_cookie = self._owner_for_creation(owner_cookie)
@@ -453,20 +461,36 @@ class AssignmentApplicationService:
                     timeout_seconds=analysis_timeout,
                     derive_questions=False,
                 )
+                try:
+                    async with asyncio.timeout(budget.remaining(self._request_timeout_seconds)):
+                        mapping = await self.semantic_mapper.map_document(analysis.physical_ir)
+                except SemanticProviderOutage:
+                    # Only a missing response permits independent detection. A refusal
+                    # or rejected mapping remains a failed analysis.
+                    analysis = await self.document_executor.analyze(
+                        source_bytes,
+                        limits=limits,
+                        timeout_seconds=budget.remaining(self._document_timeout_seconds),
+                    )
+                    mapping = _offline_mapping(analysis.physical_ir, analysis.questions)
+                questions = _questions_from_semantic_mapping(
+                    analysis.physical_ir, mapping, limits=limits
+                )
             else:
                 analysis = await self.document_executor.analyze(
                     source_bytes,
                     limits=limits,
                     timeout_seconds=analysis_timeout,
                 )
-        except (DocumentExecutionTimeout, _RequestBudgetExpired):
+                questions = analysis.questions
+        except TimeoutError:
             failed = await self._record_analysis_failure(
                 analyzing,
                 "analysis_timeout",
                 budget=budget,
             )
             return self._assignment_response(failed.manifest, None), returned_cookie
-        except DocumentEngineError as error:
+        except (DocumentEngineError, SemanticFailure) as error:
             failed = await self._record_analysis_failure(analyzing, error.code, budget=budget)
             return self._assignment_response(failed.manifest, None), returned_cookie
         except DocumentExecutionFailure:
@@ -476,30 +500,6 @@ class AssignmentApplicationService:
                 budget=budget,
             )
             return self._assignment_response(failed.manifest, None), returned_cookie
-
-        questions = analysis.questions
-        if self.semantic_mapper is not None:
-            try:
-                mapping = await self.semantic_mapper.map_document(analysis.physical_ir)
-                questions = _questions_from_semantic_mapping(
-                    analysis.physical_ir,
-                    mapping,
-                    limits=limits,
-                )
-            except SemanticFailure as error:
-                failed = await self._record_analysis_failure(
-                    analyzing,
-                    error.code,
-                    budget=budget,
-                )
-                return self._assignment_response(failed.manifest, None), returned_cookie
-            except DocumentEngineError as error:
-                failed = await self._record_analysis_failure(
-                    analyzing,
-                    error.code,
-                    budget=budget,
-                )
-                return self._assignment_response(failed.manifest, None), returned_cookie
 
         try:
             ready = await self._run_storage(
@@ -703,18 +703,20 @@ class AssignmentApplicationService:
         physical_ir = await self._run_storage(
             partial(self._load_ir, manifest), version=manifest.version
         )
-        if body.question_id is not None:
-            _find_question(manifest, body.question_id)
+        current = _find_question(manifest, body.question_id) if body.question_id else None
         try:
-            exact_prompt, block_ids, regions, capability = _validated_question_selection(
+            exact_prompt, block_ids, regions, capability, _context = _validated_question_selection(
                 physical_ir,
                 manifest,
+                max_questions=self.settings.max_questions,
                 page_number=body.page_number,
                 block_ids=tuple(body.block_ids),
-                exclude_question_id=body.question_id,
+                current=current,
             )
         except DomainError as error:
             raise _domain_api_error(error) from error
+        except DocumentEngineError as error:
+            raise _question_selection_api_error(error, version=manifest.version) from error
         return QuestionSelectionPreviewResponse(
             version=manifest.version,
             page_number=body.page_number,
@@ -761,12 +763,14 @@ class AssignmentApplicationService:
             else:
                 questions = list(manifest.questions)
                 if isinstance(operation, AddQuestionOperation):
-                    exact_prompt, block_ids, _regions, capability = _validated_question_selection(
+                    selection = _validated_question_selection(
                         physical_ir,
                         manifest,
+                        max_questions=self.settings.max_questions,
                         page_number=operation.page_number,
                         block_ids=tuple(operation.block_ids),
                     )
+                    exact_prompt, block_ids, _regions, capability, context_ids = selection
                     question_id = new_identifier("q")
                     questions.append(
                         QuestionState(
@@ -775,7 +779,7 @@ class AssignmentApplicationService:
                             display_identifier=str(len(questions) + 1),
                             exact_prompt=exact_prompt,
                             prompt_block_ids=block_ids,
-                            context_block_ids=(),
+                            context_block_ids=context_ids,
                             instruction=None,
                             page_number=operation.page_number,
                             placement_capability=capability,
@@ -783,26 +787,21 @@ class AssignmentApplicationService:
                     )
                 elif isinstance(operation, ReplaceQuestionOperation):
                     question_index, current = _find_question_index(manifest, operation.question_id)
-                    exact_prompt, block_ids, _regions, _capability = _validated_question_selection(
+                    selection = _validated_question_selection(
                         physical_ir,
                         manifest,
+                        max_questions=self.settings.max_questions,
                         page_number=operation.page_number,
                         block_ids=tuple(operation.block_ids),
-                        exclude_question_id=current.question_id,
+                        current=current,
                     )
-                    context_ids = tuple(
+                    exact_prompt, block_ids, _regions, capability, context_ids = selection
+                    text_ids = tuple(
                         block_id
-                        for block_id in current.context_block_ids
-                        if block_id not in block_ids
+                        for block_id in context_ids
+                        if physical_ir.block_by_id(block_id).kind == "text"
                     )
-                    instruction = physical_ir.reconstruct_text(context_ids) if context_ids else None
-                    capability = _placement_capability(
-                        physical_ir,
-                        question_id=current.question_id,
-                        display_identifier=current.display_identifier,
-                        prompt_block_ids=block_ids,
-                        context_block_ids=context_ids,
-                    )
+                    instruction = physical_ir.reconstruct_text(text_ids) if text_ids else None
                     questions[question_index] = current.model_copy(
                         update={
                             "exact_prompt": exact_prompt,
@@ -922,6 +921,12 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=manifest.version,
             )
+        self._check_rate_limit(
+            scope="rephrase-service",
+            subject="all",
+            limit=30,
+            window_seconds=3_600,
+        )
         physical_ir = await self._run_storage(
             partial(self._load_ir, manifest), version=manifest.version
         )
@@ -1430,33 +1435,48 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=versioned.manifest.version,
             )
-        candidate = question.current_candidate
-        context = RealtimeSessionContext(
-            assignment_id=versioned.manifest.assignment_id,
-            assignment_version=versioned.manifest.version,
-            question_id=question.question_id,
-            mode=body.mode.value,
-            phase="candidate_ready" if candidate is not None else "answering",
-            exact_question=question.exact_prompt,
-            relevant_context=((question.instruction,) if question.instruction else ()),
-            available_questions=tuple(
-                {
-                    "question_id": item.question_id,
-                    "question_index": item.index,
-                    "exact_question": item.exact_prompt,
-                }
-                for item in versioned.manifest.questions
-            ),
-            current_candidate=(
-                RealtimeCandidateBinding(
-                    candidate_id=candidate.candidate_id,
-                    candidate_version=candidate.candidate_version,
-                    exact_text=candidate.exact_text,
-                )
-                if candidate is not None
-                else None
-            ),
+        self._check_rate_limit(
+            scope="realtime-service",
+            subject="all",
+            limit=12,
+            window_seconds=3_600,
         )
+        candidate = question.current_candidate
+        try:
+            context = RealtimeSessionContext(
+                assignment_id=versioned.manifest.assignment_id,
+                assignment_version=versioned.manifest.version,
+                question_id=question.question_id,
+                mode=body.mode.value,
+                phase="candidate_ready" if candidate is not None else "answering",
+                exact_question=question.exact_prompt,
+                relevant_context=((question.instruction,) if question.instruction else ()),
+                available_questions=tuple(
+                    {
+                        "question_id": item.question_id,
+                        "question_index": item.index,
+                        "exact_question": item.exact_prompt,
+                    }
+                    for item in versioned.manifest.questions
+                ),
+                current_candidate=(
+                    RealtimeCandidateBinding(
+                        candidate_id=candidate.candidate_id,
+                        candidate_version=candidate.candidate_version,
+                        exact_text=candidate.exact_text,
+                    )
+                    if candidate is not None
+                    else None
+                ),
+            )
+        except ValidationError:
+            raise ClarosError(
+                code="realtime_configuration_invalid",
+                message="Voice could not start for this question. Continue by typing.",
+                recoverable=True,
+                status_code=503,
+                version=versioned.manifest.version,
+            ) from None
         try:
             credential = await self.realtime_credential_issuer.issue(
                 context=context,
@@ -1777,6 +1797,8 @@ class AssignmentApplicationService:
             )
             if code == "analysis_timeout":
                 message = "Worksheet checking took too long. Try again."
+            elif code in {"semantic_provider_unavailable", "semantic_timeout"}:
+                message = "Worksheet checking is temporarily unavailable. Try the same PDF later."
             return [SafeWarning(code=code, message=message)]
         if inline < len(manifest.questions):
             return [
@@ -2098,6 +2120,8 @@ def build_assignment_service(settings: Settings) -> AssignmentApplicationService
     store: ObjectStore
     if settings.storage_backend == "gcs":
         store = GCSObjectStore(cast(str, settings.gcs_bucket))
+    elif settings.storage_backend == "r2":
+        store = R2ObjectStore()
     else:
         store = LocalObjectStore(settings.local_storage_path)
     current_engine = DocumentProcessExecutor()
@@ -2203,13 +2227,19 @@ def _validated_question_selection(
     *,
     page_number: int,
     block_ids: tuple[str, ...],
-    exclude_question_id: str | None = None,
+    max_questions: int,
+    current: QuestionState | None = None,
 ) -> tuple[
     str,
     tuple[str, ...],
     tuple[PageRect, ...],
     DomainPlacementCapability,
+    tuple[str, ...],
 ]:
+    if question_setup_is_locked(manifest):
+        raise QuestionSetupLocked("Question setup can't be changed after answers are added.")
+    if current is None and len(manifest.questions) >= max_questions:
+        raise InvalidQuestionSetup(f"This worksheet can have up to {max_questions} questions.")
     if page_number < 1 or page_number > len(physical_ir.pages):
         raise InvalidQuestionSetup("Choose text from a worksheet page.")
     if not block_ids or len(block_ids) != len(set(block_ids)):
@@ -2228,7 +2258,7 @@ def _validated_question_selection(
     occupied = {
         block_id
         for question in manifest.questions
-        if question.question_id != exclude_question_id
+        if current is None or question.question_id != current.question_id
         for block_id in (*question.prompt_block_ids, *question.context_block_ids)
     }
     if occupied.intersection(block_ids):
@@ -2240,23 +2270,28 @@ def _validated_question_selection(
     meaningful_words = re.findall(r"[\w']+", exact_prompt, flags=re.UNICODE)
     if len(meaningful_words) < 2:
         raise InvalidQuestionSetup("Choose enough text to form a question.")
-    temporary = QuestionEvidence(
-        question_id=exclude_question_id or "q_selection_preview",
-        display_identifier="1",
-        prompt_block_ids=block_ids,
-        context_block_ids=(),
+    if unsupported_question_type(exact_prompt):
+        raise InvalidQuestionSetup("Choose a short-answer question.")
+    context_ids = tuple(
+        block_id
+        for block_id in (current.context_block_ids if current else ())
+        if block_id not in block_ids
     )
-    plan = resolve_placement(physical_ir, temporary, "Sample answer")
-    capability = (
-        DomainPlacementCapability.INLINE_POSSIBLE
-        if plan.outcome == "inline"
-        else DomainPlacementCapability.APPENDIX_ONLY
+    capability = _placement_capability(
+        physical_ir,
+        question_id=current.question_id if current else "q_selection_preview",
+        display_identifier=(
+            current.display_identifier if current else str(len(manifest.questions) + 1)
+        ),
+        prompt_block_ids=block_ids,
+        context_block_ids=context_ids,
     )
     return (
         exact_prompt,
         block_ids,
         tuple(_page_rect(block.bbox) for block in blocks),
         capability,
+        context_ids,
     )
 
 
@@ -2278,6 +2313,8 @@ def _placement_capability(
         ),
         "Sample answer",
     )
+    if plan.outcome == "reject":
+        raise document_error(plan.rejection_code or "unsafe_question_evidence")
     return (
         DomainPlacementCapability.INLINE_POSSIBLE
         if plan.outcome == "inline"
@@ -2292,6 +2329,38 @@ def _renumber_questions(questions: tuple[QuestionState, ...]) -> tuple[QuestionS
     )
 
 
+def _offline_mapping(
+    physical_ir: PhysicalDocumentIR, questions: tuple[QuestionState, ...]
+) -> ValidatedMapping:
+    """Require unambiguous, sequential text evidence even without a provider."""
+    if any(block.kind == "image" for page in physical_ir.pages for block in page.blocks):
+        raise SemanticFailure("semantic_ambiguous")
+    detected = []
+    for index, question in enumerate(questions, start=1):
+        if question.display_identifier != str(index) or re.search(
+            r"\b(?:diagram|figure|graph|illustration|image|chart|table|passage)\b",
+            question.exact_prompt,
+            re.IGNORECASE,
+        ):
+            raise SemanticFailure("semantic_ambiguous")
+        detected.append(
+            SemanticQuestionOutput(
+                question_key=f"q_{index:03d}",
+                prompt_block_ids=question.prompt_block_ids,
+                context_block_ids=question.context_block_ids,
+                question_type="short_answer",
+                grounding="grounded",
+                visual_context_dependency=False,
+            )
+        )
+    return validate_mapping(
+        SemanticMappingOutput(
+            complete=True, document_id=physical_ir.document_id, questions=tuple(detected)
+        ),
+        physical_ir,
+    )
+
+
 def _questions_from_semantic_mapping(
     physical_ir: PhysicalDocumentIR,
     mapping: ValidatedMapping,
@@ -2301,13 +2370,13 @@ def _questions_from_semantic_mapping(
     validate_question_count(len(mapping.questions), limits)
     questions: list[QuestionState] = []
     for index, mapped in enumerate(mapping.questions, start=1):
-        evidence = QuestionEvidence(
+        capability = _placement_capability(
+            physical_ir,
             question_id=mapped.question_key,
             display_identifier=str(index),
             prompt_block_ids=mapped.prompt_block_ids,
             context_block_ids=mapped.context_block_ids,
         )
-        plan = resolve_placement(physical_ir, evidence, "Sample answer")
         questions.append(
             QuestionState(
                 question_id=mapped.question_key,
@@ -2318,11 +2387,7 @@ def _questions_from_semantic_mapping(
                 context_block_ids=mapped.context_block_ids,
                 instruction=mapped.exact_context,
                 page_number=mapped.page_number,
-                placement_capability=(
-                    DomainPlacementCapability.INLINE_POSSIBLE
-                    if plan.outcome == "inline"
-                    else DomainPlacementCapability.APPENDIX_ONLY
-                ),
+                placement_capability=capability,
             )
         )
     return tuple(questions)

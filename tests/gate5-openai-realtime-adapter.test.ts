@@ -237,6 +237,29 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     );
   });
 
+  it("keeps navigation and the active question when worksheet and conversation history exceed the prompt limit", async () => {
+    const { adapter, factoryOptions } = setup();
+    const availableQuestions = Array.from({ length: 40 }, (_, index) => ({
+      index: index + 1,
+      id: "q_" + (index + 1),
+      prompt: "P".repeat(250),
+    }));
+    const conversationHistory = Array.from({ length: 12 }, (_, index) => ({
+      speaker: "student" as const,
+      text: "History".repeat(180) + index,
+    }));
+    await adapter.connect({
+      ...connectOptions,
+      availableQuestions,
+      conversationHistory,
+    });
+    const { instructions } = factoryOptions[0];
+    expect(instructions.length).toBeLessThanOrEqual(16_000);
+    expect(instructions).toContain(connectOptions.exactQuestion);
+    expect(instructions).toContain(conversationHistory[11].text);
+    expect(instructions).toContain('"index":40');
+  });
+
   it("gives the effective agent enough history and policy to change help strategy", async () => {
     const { adapter, factoryOptions } = setup();
     const conversationHistory = [
@@ -346,6 +369,13 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     sessions[0].emit("transport_event", {
       type: "input_audio_buffer.speech_started",
       event_id: "evt_speech_started",
+      item_id: "turn_voice_1",
+    });
+    sessions[0].emit("transport_event", {
+      type: "conversation.item.input_audio_transcription.delta",
+      event_id: "evt_student_delta",
+      item_id: "turn_voice_1",
+      delta: "Sunlight",
     });
     sessions[0].emit("transport_event", {
       type: "response.created",
@@ -391,6 +421,17 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     ).toHaveLength(1);
     expect(events).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({
+          type: "voice_state",
+          state: "listening",
+          sourceTurnId: "turn_voice_1",
+        }),
+        expect.objectContaining({
+          type: "transcript",
+          speaker: "student",
+          text: "Sunlight",
+          final: false,
+        }),
         expect.objectContaining({
           type: "transcript",
           speaker: "student",
@@ -492,6 +533,11 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
   it("does not erase numeric or operator punctuation while matching a source turn", async () => {
     const unsafePairs = [
       ["-5", "5"],
+      ["My answer is -5", "5"],
+      ["My answer is ,5", "5"],
+      [".5", "5"],
+      ["x²", "x2"],
+      ["1 2", "12"],
       ["1.5", "15"],
       ["1/2", "12"],
       ["x+y", "xy"],
@@ -507,6 +553,25 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       );
     }
   });
+
+  it.each(["-5", ",5"])(
+    "preserves %s immediately after the answer lead-in",
+    async (value) => {
+      const { adapter, factoryOptions, events } = setup();
+      await adapter.connect(connectOptions);
+      adapter.sendTypedTurn(`My answer is ${value}`);
+      const result = factoryOptions[0].onCandidate({ exact_text: value });
+      const event = events.find((item) => item.type === "candidate");
+      expect(event).toMatchObject({ text: value, normalization: "none" });
+      adapter.completeApplicationAction({
+        actionId: event!.id,
+        origin: event!.actionContext!,
+        status: "accepted",
+        message: "Draft created.",
+      });
+      await expect(result).resolves.toContain("Accepted");
+    },
+  );
 
   it("routes typed turns and binds current-draft intents without an opaque model ID", async () => {
     const { adapter, events, factoryOptions } = setup();

@@ -152,16 +152,17 @@ class BrowserReplayRealtimeAdapter implements RealtimeAdapter {
     this.later(60, () => {
       this.emit({ type: "playback_complete", exactText });
       if (phrase) {
+        const sourceTurnId = this.nextId("confirmation-caption");
+        this.emit({ type: "voice_state", state: "listening", sourceTurnId });
         this.emit({
           type: "transcript",
           speaker: "student",
           text: phrase,
           final: true,
-          sourceTurnId: this.nextId("confirmation-caption"),
+          sourceTurnId,
           sessionId: this.sessionId(),
           input: "voice",
         });
-        this.emit({ type: "confirmation_phrase", phrase });
       }
       if (this.captureActive) {
         this.emit({ type: "voice_state", state: "listening" });

@@ -37,10 +37,15 @@ def main() -> int:
         )
         return 0
     job = json.loads((root / "job.json").read_text(encoding="utf-8"))
-    if mode in {"wrong-coordinate", "wrong-text", "mutate-contract"}:
+    if mode in {"wrong-coordinate", "wrong-text", "wrong-appendix", "mutate-contract"}:
         original = (root / "job.json").read_bytes()
         if mode == "wrong-coordinate":
             job["answers"][0]["lines"][0]["x_mpt"] += 50_000
+        elif mode == "wrong-appendix":
+            wrong = "A different answer."
+            job["answers"][0]["committed_text"] = wrong
+            job["answers"][0]["committed_text_sha256"] = hashlib.sha256(wrong.encode()).hexdigest()
+            job["answers"][0]["continuation"]["paragraphs"] = [wrong]
         elif mode == "wrong-text":
             wrong = "ofce"
             job["answers"][0]["committed_text"] = wrong

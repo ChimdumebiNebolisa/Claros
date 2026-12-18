@@ -7,6 +7,7 @@ import io
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from reportlab.lib.colors import white
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
@@ -54,6 +55,18 @@ def worksheet_pdf(
         else:
             pdf.drawString(54, 740, f"Worksheet continuation page {page_index + 1}")
         pdf.showPage()
+    pdf.save()
+    return output.getvalue()
+
+
+def widget_worksheet_pdf() -> bytes:
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=letter, invariant=1)
+    pdf.drawString(54, 740, "1. What is photosynthesis?")
+    pdf.acroForm.textfield(
+        name="answer", x=54, y=620, width=502, height=70, fillColor=white, forceBorder=False
+    )
+    pdf.showPage()
     pdf.save()
     return output.getvalue()
 
