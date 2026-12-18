@@ -403,7 +403,6 @@ class OpenPdfWorkerExportEngine:
             while process.poll() is None:
                 peak_rss = _max_optional(peak_rss, _process_rss(process.pid))
                 if time.monotonic() >= deadline:
-                    _kill_process(process)
                     raise DocumentExecutionTimeout("OpenPDF process exceeded its deadline")
                 time.sleep(0.01)
             peak_rss = _max_optional(peak_rss, _process_rss(process.pid))

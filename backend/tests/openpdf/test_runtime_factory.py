@@ -17,7 +17,7 @@ from backend.document import (
     extract_physical_ir,
     resolve_placement,
 )
-from backend.document_execution import DocumentProcessExecutor
+from backend.document_execution import DocumentExecutionTimeout, DocumentProcessExecutor
 from backend.openpdf import (
     OpenPdfConfigurationError,
     OpenPdfRuntime,
@@ -25,6 +25,23 @@ from backend.openpdf import (
 )
 from backend.service import build_assignment_service
 from backend.tests.document.factories import widget_worksheet_pdf, worksheet_pdf
+
+
+def test_timeout_signals_worker_once_even_if_exit_is_delayed(tmp_path: Path) -> None:
+    engine = OpenPdfWorkerExportEngine()
+    with (
+        patch("backend.openpdf.adapter.subprocess.Popen") as popen,
+        patch("backend.openpdf.adapter._process_rss", return_value=None),
+        patch("backend.openpdf.adapter._kill_process") as kill,
+    ):
+        process = popen.return_value
+        process.poll.return_value = None
+        with pytest.raises(DocumentExecutionTimeout):
+            engine._run_blocking("openpdf", ("java",), tmp_path, timeout_seconds=0)
+
+        kill.assert_called_once_with(process)
+        process.wait.assert_called_once()
+        assert engine.active_process_count == 0
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
