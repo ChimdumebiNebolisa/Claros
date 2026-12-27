@@ -2406,7 +2406,9 @@ export default function WorkspaceShell({
           <ConversationWorkspace
             question={question}
             totalQuestions={assignment.questions.length}
-            turns={context.guidedTurns}
+            turns={context.guidedTurns.filter(
+              (turn) => !turn.questionId || turn.questionId === question.id,
+            )}
             message={guidedDraft}
             candidateText={context.candidate?.text ?? ""}
             voiceState={context.voiceState}
@@ -2427,8 +2429,13 @@ export default function WorkspaceShell({
             onToggleMute={toggleMute}
             onMakeClearer={() => void requestRephrase()}
             onReview={() => void requestReview()}
+            liveCaptions={
+              context.captureState === "active" ||
+              context.voiceState === "speaking"
+                ? liveCaptions
+                : undefined
+            }
           />
-          {liveCaptions}
         </>
       );
     }

@@ -29,6 +29,7 @@ export type ConversationWorkspaceProps = {
   onMakeClearer: () => void;
   onReview: () => void;
   reviewContent?: ReactNode;
+  liveCaptions?: ReactNode;
 } & Pick<
   VoiceStateControlProps,
   | "onStart"
@@ -42,14 +43,12 @@ export type ConversationWorkspaceProps = {
 function ConversationTurn({ turn }: { turn: ConversationTurnType }) {
   const isStudent = turn.speaker === "student";
   return (
-    <li
-      className={`grid max-w-[88%] gap-1 ${isStudent ? "self-end justify-items-end" : "self-start"}`}
-    >
-      <p className="m-0 px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--claros-muted)]">
+    <li className="grid items-baseline gap-1 border-l border-[var(--claros-line)] pl-3 sm:grid-cols-[4rem_minmax(0,1fr)] sm:gap-4 sm:pl-4">
+      <p className="m-0 text-sm font-semibold text-[var(--claros-muted)]">
         {isStudent ? "You" : "Claros"}
       </p>
       <p
-        className={`m-0 rounded-[14px] px-4 py-3 text-[15px] leading-6 ${isStudent ? "rounded-br-[4px] bg-[var(--claros-ink)] text-white" : "rounded-bl-[4px] bg-[var(--claros-blue-soft)] text-[var(--claros-ink)]"}`}
+        className={`m-0 break-words text-base leading-relaxed ${isStudent ? "text-[var(--claros-muted)]" : "font-medium text-[var(--claros-ink)]"}`}
       >
         {turn.text}
       </p>
@@ -62,11 +61,11 @@ function ConversationHistory({
 }: {
   turns: readonly ConversationTurnType[];
 }) {
-  const collapsedTurns = turns.length > 6 ? turns.slice(0, -5) : [];
-  const visibleTurns = turns.length > 6 ? turns.slice(-5) : turns;
+  const collapsedTurns = turns.slice(0, Math.max(0, turns.length - 2));
+  const visibleTurns = turns.slice(-2);
   return (
     <div
-      className={turns.length ? "px-4 py-4 sm:px-5" : "sr-only"}
+      className={turns.length ? "py-3 sm:py-4" : "sr-only"}
       role="region"
       aria-label="Conversation with Claros"
     >
@@ -110,6 +109,7 @@ export function ConversationWorkspace({
   onMakeClearer,
   onReview,
   reviewContent,
+  liveCaptions,
   onStart,
   onStop,
   onRetry,
@@ -131,7 +131,8 @@ export function ConversationWorkspace({
         aria-label="Conversation workspace"
       >
         <QuestionHeader question={question} totalQuestions={totalQuestions} />
-        <div className="overflow-hidden rounded-[10px] border border-[var(--claros-line)] bg-white">
+        {reviewContent}
+        <div className="rounded-xl bg-[var(--claros-blue-soft)]">
           <VoiceStateControl
             state={voiceState}
             captureState={captureState}
@@ -147,7 +148,6 @@ export function ConversationWorkspace({
             onToggleMute={onToggleMute}
           />
         </div>
-        {reviewContent}
         {turns.length ? (
           <details className="rounded-[10px] border border-[var(--claros-line)] bg-white">
             <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-[var(--claros-muted)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--claros-blue)]">
@@ -164,37 +164,14 @@ export function ConversationWorkspace({
 
   return (
     <section
-      className="grid w-full max-w-[820px] gap-5 sm:gap-6"
+      className="grid w-full max-w-[780px] gap-6 sm:gap-8"
       aria-label="Conversation workspace"
     >
       <QuestionHeader question={question} totalQuestions={totalQuestions} />
-      <div className="rounded-2xl border border-[var(--claros-line-strong)] bg-white shadow-[0_4px_16px_rgba(17,32,51,.05)]">
-        <div className="p-3 sm:p-5">
-          <label
-            htmlFor={candidateId}
-            className="text-base font-semibold text-[var(--claros-ink)]"
-          >
-            Proposed answer
-          </label>
-          <p
-            id={candidateHelpId}
-            className="mt-1 text-sm leading-5 text-[var(--claros-muted)]"
-          >
-            Type or speak an answer. Review the wording before it’s added.
-          </p>
-          <Textarea
-            id={candidateId}
-            aria-describedby={candidateHelpId}
-            value={candidateText}
-            onChange={onCandidateChange}
-            rows={3}
-            placeholder="Write your answer here…"
-            className="mt-3 min-h-[96px] bg-[var(--claros-paper)] placeholder:text-[var(--claros-muted)]"
-          />
-        </div>
-        <div className="border-t border-[var(--claros-line)] bg-[var(--claros-blue-soft)]">
+      <section aria-label="Ask Claros" className="min-w-0">
+        <div className="rounded-xl bg-[var(--claros-blue-mist)]">
           <VoiceStateControl
-            inAnswer
+            prominent
             state={voiceState}
             captureState={captureState}
             muted={muted}
@@ -209,34 +186,9 @@ export function ConversationWorkspace({
             onToggleMute={onToggleMute}
           />
         </div>
-        <div className="flex flex-wrap justify-end gap-2 px-3 py-2.5 sm:px-5">
-          {hasCandidate ? (
-            <Button
-              color="secondary"
-              iconLeading={WandSparkles}
-              onPress={onMakeClearer}
-            >
-              Make it clearer
-            </Button>
-          ) : null}
-          <Button
-            color="primary"
-            iconTrailing={ArrowRight}
-            onPress={onReview}
-            isDisabled={!hasCandidate}
-          >
-            Review answer
-          </Button>
-        </div>
-      </div>
-
-      <section
-        aria-label="Ask Claros"
-        className="min-w-0 rounded-xl border border-[var(--claros-line)] bg-white"
-      >
-        <h2 className="px-3 pt-3 text-sm font-semibold sm:px-4">Ask Claros</h2>
+        {liveCaptions}
         <ConversationHistory turns={turns} />
-        <div className="flex items-end gap-2 p-3 sm:px-4">
+        <div className="mt-3 flex items-end gap-2">
           <p id={messageHelpId} className="sr-only">
             Dictate an answer, ask for help, request a revision, or type what
             you want to say.
@@ -248,8 +200,8 @@ export function ConversationWorkspace({
             onChange={onMessageChange}
             textAreaRef={messageRef}
             rows={1}
-            placeholder="Ask for help…"
-            className="min-h-11 bg-[var(--claros-paper)] py-2.5 text-sm placeholder:text-[var(--claros-muted)]"
+            placeholder="Type to Claros"
+            className="min-h-11 bg-transparent py-2.5 text-base placeholder:text-[var(--claros-muted)]"
             onKeyDown={(event) => {
               if (
                 (event.metaKey || event.ctrlKey) &&
@@ -260,7 +212,7 @@ export function ConversationWorkspace({
             }}
           />
           <Button
-            color="primary"
+            color="tertiary"
             size="sm"
             iconLeading={Send}
             onPress={onSendMessage}
@@ -270,6 +222,49 @@ export function ConversationWorkspace({
             aria-keyshortcuts="Control+Enter Meta+Enter"
           />
         </div>
+      </section>
+
+      <section
+        className="border-t border-[var(--claros-line)] pt-5"
+        aria-label="Your answer"
+      >
+        <label
+          htmlFor={candidateId}
+          className="text-base font-semibold text-[var(--claros-ink)]"
+        >
+          Proposed answer
+        </label>
+        <p id={candidateHelpId} className="sr-only">
+          Edit your answer here. Review its exact wording before adding it to
+          the worksheet.
+        </p>
+        <Textarea
+          id={candidateId}
+          aria-describedby={candidateHelpId}
+          value={candidateText}
+          onChange={onCandidateChange}
+          rows={hasCandidate ? 3 : 1}
+          placeholder="Type an answer"
+          className="mt-2 min-h-11 bg-white text-base placeholder:text-[var(--claros-muted)]"
+        />
+        {hasCandidate ? (
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <Button
+              color="secondary"
+              iconLeading={WandSparkles}
+              onPress={onMakeClearer}
+            >
+              Make it clearer
+            </Button>
+            <Button
+              color="primary"
+              iconTrailing={ArrowRight}
+              onPress={onReview}
+            >
+              Review answer
+            </Button>
+          </div>
+        ) : null}
       </section>
     </section>
   );

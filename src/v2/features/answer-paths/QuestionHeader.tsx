@@ -10,12 +10,12 @@ export function QuestionHeader({
   totalQuestions,
 }: QuestionHeaderProps) {
   return (
-    <header className="border-l-2 border-[var(--claros-blue)] pl-5">
-      <p className="m-0 text-xs font-bold uppercase tracking-[0.15em] text-[var(--claros-blue-dark)]">
+    <header className="border-b border-[var(--claros-line)] pb-5">
+      <p className="m-0 text-sm font-semibold text-[var(--claros-blue-dark)]">
         Question {question.index} of {totalQuestions}
       </p>
       <h1
-        className="mt-3 max-w-[780px] text-[clamp(1.55rem,3vw,2rem)] font-semibold leading-[1.25] tracking-[-0.035em] text-[var(--claros-ink)] outline-none"
+        className="mt-3 max-w-[32ch] break-words font-display text-[clamp(2.1rem,4.2vw,3.65rem)] font-normal leading-[1.03] text-[var(--claros-ink)] outline-none"
         tabIndex={-1}
       >
         {question.prompt}

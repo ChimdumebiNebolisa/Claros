@@ -101,9 +101,11 @@ language. Claros infers the conversational intent and clarifies ambiguity.
 - **Review answer →** only after a draft exists
 - **View worksheet** without leaving or resetting the conversation
 
-Place the question, editable answer, and microphone together at the top of the
-answering task. Put conversation history and the typed help composer below the
-answer controls, with no reserved space for an empty history.
+Place the exact question first, using the landing page's Instrument Serif display
+face. Follow it with a blue voice strip, the current exchange, and the typed
+conversation entry. Show the student's answer in an editable line until it has
+content, then expand it and reveal its review controls. Collapse the earlier
+exchange, and reserve no space for an empty history.
 
 ---
 
@@ -147,8 +149,8 @@ The selected card has a clear border and background change. The final-answer pre
 
 ### Conversation styling
 
-- Student: dark ink surface, white text
-- Claros: pale-blue surface, dark text
+- Align both speakers on the same reading rail with visible speaker names.
+- Set Claros's newest guidance in ink and use muted text for student turns.
 - Do not use avatars, animated mascots, or decorative chat wallpaper
 - Do not let the transcript extend indefinitely; collapse prior turns when the active task requires more space
 
@@ -160,8 +162,8 @@ This is the most important control state in the product.
 
 ### Required hierarchy
 
-1. Eyebrow: **Exact answer review**
-2. Instruction: **Read every word before it reaches the worksheet.**
+1. Heading: **Review your exact answer**
+2. Approval instruction.
 3. Provenance label:
    - **Your words**
    - **Suggested wording**

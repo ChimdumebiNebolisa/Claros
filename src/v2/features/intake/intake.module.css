@@ -18,10 +18,10 @@
 .title {
   margin: 0;
   color: var(--claros-ink);
-  font-size: clamp(28px, 3.2vw, 32px);
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.2;
+  font-family: var(--font-display);
+  font-size: clamp(2.55rem, 5vw, 4.25rem);
+  font-weight: 400;
+  line-height: 1.02;
   outline: none;
 }
 

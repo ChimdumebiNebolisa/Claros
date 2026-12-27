@@ -14,6 +14,7 @@ export type VoiceStateControlProps = {
   captureState?: CaptureState;
   muted?: boolean;
   inAnswer?: boolean;
+  prominent?: boolean;
   onStart?: () => void;
   onStop?: () => void;
   onRetry?: () => void;
@@ -49,6 +50,7 @@ export function VoiceStateControl({
   captureState = state === "listening" ? "active" : "inactive",
   muted = false,
   inAnswer = false,
+  prominent = false,
   onStart,
   onStop,
   onRetry,
@@ -63,9 +65,11 @@ export function VoiceStateControl({
   return (
     <div
       className={
-        inAnswer
-          ? "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--claros-line)] px-3 py-2 sm:px-5"
-          : "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
+        prominent
+          ? "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-5 sm:py-4"
+          : inAnswer
+            ? "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--claros-line)] px-3 py-2 sm:px-5"
+            : "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
       }
       aria-label="Voice controls"
     >
@@ -79,13 +83,21 @@ export function VoiceStateControl({
           data-answer-voice={inAnswer || undefined}
           aria-hidden="true"
         >
-          <span />
-          <span />
-          <span />
+          {prominent ? (
+            <Mic size={16} />
+          ) : (
+            <>
+              <span />
+              <span />
+              <span />
+            </>
+          )}
         </span>
         <span className="min-w-0">
           <strong className="block truncate text-sm font-semibold text-[var(--claros-ink)]">
-            {voiceLabels[state]}
+            {state === "ready" && captureState === "active"
+              ? voiceLabels.listening
+              : voiceLabels[state]}
           </strong>
           {(!inAnswer || state !== "ready") && (
             <small className="block truncate text-xs text-[var(--claros-muted)]">
@@ -98,8 +110,8 @@ export function VoiceStateControl({
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {!isFailure && captureState !== "active" ? (
           <Button
-            color={inAnswer ? "secondary" : "tertiary"}
-            size="sm"
+            color={prominent ? "primary" : inAnswer ? "secondary" : "tertiary"}
+            size={prominent ? "md" : "sm"}
             iconLeading={Mic}
             onPress={onStart}
             isDisabled={!onStart}
@@ -118,7 +130,7 @@ export function VoiceStateControl({
             Stop listening
           </Button>
         ) : null}
-        {state === "speaking" ? (
+        {state === "speaking" || (prominent && state === "thinking") ? (
           <Button
             color="secondary"
             size="sm"
