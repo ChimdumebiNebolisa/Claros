@@ -1,7 +1,7 @@
 """Tests for the release boundary. Assessment decisions are scripted."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -55,6 +55,51 @@ async def test_releases_a_useful_component_without_altering_the_checked_text():
     assert await release_guidance(
         assessor, question=QUESTION, source=SOURCE, history=HISTORY, proposed=proposed
     ) == (proposed, "released")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_disclosure", ["none", "cumulative", None])
+async def test_checks_a_tailored_replacement_before_release(second_disclosure):
+    proposed = "Sunlight is the plant's battery charger for making sugar."
+    replacement = (
+        "Put the two rooms in a two-column chart. Compare what stayed the same, "
+        "what changed, and what the plants made."
+    )
+    assessor = AsyncMock()
+    assessor.assess.side_effect = [
+        GuidanceAssessment(
+            disclosure="complete",
+            sound=True,
+            useful=True,
+            preserves_student_work=False,
+            replacement=replacement,
+        ),
+        None
+        if second_disclosure is None
+        else GuidanceAssessment(
+            disclosure=second_disclosure,
+            sound=True,
+            useful=True,
+            preserves_student_work=second_disclosure == "none",
+            replacement="An unchecked second replacement",
+        ),
+    ]
+    text, outcome = await release_guidance(
+        assessor,
+        question=QUESTION,
+        source=SOURCE,
+        history=HISTORY,
+        proposed=proposed,
+    )
+    assert outcome == "redirected"
+    assert text == (replacement if second_disclosure == "none" else SOURCE_MOVES[0])
+    context = dict(
+        question=QUESTION, source=SOURCE, history=HISTORY, released_guidance=(HISTORY[1]["text"],)
+    )
+    assert assessor.assess.await_args_list == [
+        call(**context, proposed=proposed),
+        call(**context, proposed=replacement, allow_replacement=False),
+    ]
 
 
 @pytest.mark.asyncio
