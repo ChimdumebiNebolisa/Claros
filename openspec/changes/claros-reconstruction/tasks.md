@@ -172,3 +172,13 @@ do not use checkboxes and therefore do not count toward V2 progress.
 - [ ] 7.5 [Lead] Record the two-to-three-minute demo and final technical summary; verify claims show both answer intents, both placement outcomes, exact approval, immutable source, recovery, real PDF download, and no unsupported adoption/compliance/integration statement.
 - [ ] 7.6 [Reviewer] Perform an independent clean-browser release replay and submission-copy review; verify the deployed URL, final PDF, keyboard-only path, evidence links, supported-scope claims, and all P0 definition-of-done items pass.
 - [ ] 7.7 [Lead] Commit the final release evidence, update `docs/v2/STATUS.md` and `artifacts/v2/final-summary.md` with exact commands/results/limitations/risks, and verify the submission uses the already-tested image digest with no foundational change after freeze.
+
+## V2.1 recovery
+
+- [x] Reproduce the sunlight failure and capture production session settings.
+- [x] Implement question-grounded guidance checks before display and playback.
+- [x] Prepare the development corpus and freeze the holdout and release criteria.
+- [x] Implement the voice-first responsive workspace and compact answer editor.
+- [ ] Complete model-backed development and holdout comparisons and browser voice latency checks.
+- [ ] Promote the verified release and replay the workflow at the public URL.
+- [ ] Produce and verify the launch film after the release gates pass.

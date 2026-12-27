@@ -1,5 +1,18 @@
 # Claros V2 Delivery Status
 
+## 2026-12-27 — V2.1 tutoring and workspace recovery
+
+The public Worker still serves `f50da6e`. A fresh production replay reproduced
+the answer-bearing sunlight hint and captured the effective Realtime session
+instructions. The local candidate checks provisional guidance before display
+or speech and reorders the workspace around voice and the current question.
+The live evaluation preflight returned OpenAI 401 `invalid_api_key`.
+The Wrangler login lacks `containers:write`. Release and film gates remain
+open in the active OpenSpec change.
+
+See the [V2.1 recovery report](V21_RECOVERY.md) and
+[evaluation protocol](../../experiments/tutoring/README.md).
+
 ## 2026-12-17 — Cloudflare integration
 
 V2 is the only application. The integration combines the grant release

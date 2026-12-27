@@ -83,7 +83,9 @@ def test_realtime_configuration_requires_a_server_key_and_wires_the_issuer(
     assert isinstance(service.realtime_credential_issuer, RealtimeCredentialIssuer)
 
 
-def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(tmp_path: Path) -> None:
+def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(
+    tmp_path: Path,
+) -> None:
     settings = _settings(tmp_path / "objects")
     assessor = AsyncMock()
     assessor.assess.return_value = GuidanceAssessment(

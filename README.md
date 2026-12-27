@@ -22,6 +22,10 @@ Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, an
 
 ## Run locally
 
+The V2.1 tutoring evaluation has a separate synthetic corpus and live-run
+commands. See the [evaluation protocol](experiments/tutoring/README.md) for
+model configuration, the rubric and the release thresholds.
+
 Use **Python 3.11**, **Node.js 22.12 or later in the 22.x series**, JDK 21 and Maven 3.9.11. Install qpdf on macOS or Linux. On Windows the launcher downloads and verifies qpdf if needed.
 
 From the repository root, create and activate a virtual environment.
