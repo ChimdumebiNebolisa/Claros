@@ -173,6 +173,7 @@ export default function WorkspaceShell({
     ) => ApplicationActionResult;
   } | null>(null);
   const realtimeConnectionKeyRef = useRef<string | null>(null);
+  const realtimeConnectRef = useRef<Promise<unknown> | null>(null);
   const realtimeConnectionGenerationRef = useRef(0);
   const realtimeUnsubscribeRef = useRef<(() => void) | null>(null);
   const realtimeAdvanceTimerRef = useRef<number | null>(null);
@@ -180,6 +181,7 @@ export default function WorkspaceShell({
   const exactReviewFixtureRef = useRef<string | null>(null);
   const routeLoadSequenceRef = useRef(0);
   const mutationPendingRef = useRef(false);
+  const typedTurnPendingRef = useRef(false);
   const exportPollRetryRef = useRef(false);
   const analysisPollControllerRef = useRef<AbortController | null>(null);
   const exportIdempotencyRef = useRef<{
@@ -915,6 +917,7 @@ export default function WorkspaceShell({
     realtimeMicrophoneRef.current = false;
     realtimeCandidateEvidenceRef.current = null;
     realtimeConnectionKeyRef.current = null;
+    realtimeConnectRef.current = null;
   }, [clearRealtimeAdvanceTimer]);
 
   const ensureRealtimeAdapter = useCallback(
@@ -934,7 +937,15 @@ export default function WorkspaceShell({
         realtimeConnectionKeyRef.current === connectionKey
       ) {
         if (realtimeAdapterKindRef.current === "real") {
-          return { kind: "real" as const, adapter: realtimeAdapterRef.current };
+          const adapter = realtimeAdapterRef.current;
+          try {
+            await realtimeConnectRef.current;
+          } catch {
+            return null;
+          }
+          return realtimeAdapterRef.current === adapter
+            ? { kind: "real" as const, adapter }
+            : null;
         }
         if (!import.meta.env.DEV) return null;
         const existingAdapter = realtimeAdapterRef.current;
@@ -1001,7 +1012,7 @@ export default function WorkspaceShell({
           claros: "",
         });
         try {
-          await adapter.connect({
+          const connection = adapter.connect({
             assignmentId: currentAssignment.id,
             questionId: currentQuestion.id,
             assignmentVersion: currentAssignment.version,
@@ -1025,6 +1036,8 @@ export default function WorkspaceShell({
             microphone,
             captureActive: connectContext.captureState === "active",
           });
+          realtimeConnectRef.current = connection;
+          await connection;
           const latestAfterConnect = latestBoundContext();
           if (!latestAfterConnect) {
             if (realtimeAdapterRef.current === adapter) {
@@ -1034,6 +1047,7 @@ export default function WorkspaceShell({
             }
             return null;
           }
+          realtimeConnectRef.current = null;
           if (latestAfterConnect.muted) adapter.setMuted(true);
           return { kind: "real" as const, adapter };
         } catch {
@@ -2050,30 +2064,51 @@ export default function WorkspaceShell({
   };
 
   const sendGuidedTurn = async () => {
-    if (!/\S/u.test(guidedDraft)) return;
+    if (!/\S/u.test(guidedDraft) || typedTurnPendingRef.current) return;
     const text = guidedDraft;
-    actor.send({ type: "GUIDED_STUDENT_TURN", text });
-    setGuidedDraft("");
+    const origin = actor.getSnapshot().context;
     const preserveAudioSession = Boolean(
       realtimeAdapterRef.current && realtimeMicrophoneRef.current,
     );
-    const session = await ensureRealtimeAdapter(
-      "conversation",
-      preserveAudioSession || !usesRealApi,
-    );
-    if (!session) return;
-    session.adapter.sendTypedTurn(text);
-    if (session.kind === "fake") {
-      session.adapter.enqueue(
-        ...session.realtime.createFakeRealtimeScript({
-          interaction: "guided-typed-turn",
-          runId: nextRealtimeRunId(),
-          scenario: realtimeFixtureScenario ?? "normal",
-          clarosText:
-            "What does sunlight provide that helps the plant make food?",
-        }),
+    typedTurnPendingRef.current = true;
+    try {
+      const session = await ensureRealtimeAdapter(
+        "conversation",
+        preserveAudioSession || !usesRealApi,
       );
-      advanceRealtimeSequence(session.adapter);
+      const latest = actor.getSnapshot().context;
+      if (
+        !session ||
+        session.adapter !== realtimeAdapterRef.current ||
+        latest.contextEpoch !== origin.contextEpoch ||
+        latest.assignment?.id !== origin.assignment?.id ||
+        latest.assignment?.version !== origin.assignment?.version ||
+        latest.activeQuestionIndex !== origin.activeQuestionIndex
+      ) {
+        return;
+      }
+      try {
+        session.adapter.sendTypedTurn(text);
+      } catch {
+        actor.send({ type: "VOICE_DISCONNECTED" });
+        return;
+      }
+      actor.send({ type: "GUIDED_STUDENT_TURN", text });
+      setGuidedDraft((draft) => (draft === text ? "" : draft));
+      if (session.kind === "fake") {
+        session.adapter.enqueue(
+          ...session.realtime.createFakeRealtimeScript({
+            interaction: "guided-typed-turn",
+            runId: nextRealtimeRunId(),
+            scenario: realtimeFixtureScenario ?? "normal",
+            clarosText:
+              "What does sunlight provide that helps the plant make food?",
+          }),
+        );
+        advanceRealtimeSequence(session.adapter);
+      }
+    } finally {
+      typedTurnPendingRef.current = false;
     }
   };
 

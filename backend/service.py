@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import re
 import time
 from collections.abc import Callable
@@ -178,7 +179,14 @@ from backend.realtime import (
     RealtimeError,
     RealtimeSessionContext,
 )
-from backend.realtime.guidance import GuidanceAssessor, OpenAIGuidanceAssessor, release_guidance
+from backend.realtime.guidance import (
+    GUIDANCE_UNAVAILABLE,
+    MAX_RELEASED_GUIDANCE,
+    GuidanceAssessor,
+    GuidanceJournal,
+    OpenAIGuidanceAssessor,
+    release_guidance,
+)
 from backend.security import (
     AssignmentAccessDenied,
     OwnerSession,
@@ -1433,13 +1441,37 @@ class AssignmentApplicationService:
             scope="guidance", subject=session.owner_id, limit=30, window_seconds=60
         )
         source = await self._tutoring_source(manifest, question)
+        source = "\n".join(dict.fromkeys(filter(None, (question.instruction, source))))
+        scope = hashlib.sha256(
+            json.dumps([question.exact_prompt, source], ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        key = f"assignments/{manifest.assignment_id}/guidance/{question.question_id}/{scope}.json"
+        journal = await self._run_storage(
+            partial(GuidanceJournal.load, self.store, key), version=manifest.version
+        )
+        if len(journal.replies) >= MAX_RELEASED_GUIDANCE:
+            return GuidanceResponse(text=GUIDANCE_UNAVAILABLE, outcome="unavailable")
         text, outcome = await release_guidance(
             self.guidance_assessor,
             question=question.exact_prompt,
-            source="\n".join(filter(None, (question.instruction, source))),
-            history=[turn.model_dump() for turn in body.history],
+            source=source,
+            history=[
+                turn.model_dump()
+                for turn in body.history
+                if turn.speaker == "student" or turn.text in journal.replies
+            ],
             proposed=body.proposed,
+            released_guidance=journal.replies,
         )
+        if outcome != "unavailable":
+            try:
+                await self._run_storage(
+                    partial(journal.append, self.store, text),
+                    version=manifest.version,
+                    mutation=True,
+                )
+            except (GenerationConflict, ObjectAlreadyExists):
+                return GuidanceResponse(text=GUIDANCE_UNAVAILABLE, outcome="unavailable")
         return GuidanceResponse(text=text, outcome=outcome)
 
     async def issue_realtime_credential(

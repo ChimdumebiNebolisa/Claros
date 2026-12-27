@@ -97,10 +97,21 @@ const setup = (overrides?: {
   return { adapter, credentialProvider, events, factoryOptions, sessions };
 };
 
-const finishReply = (session: FakeSession, message: string) =>
+const startReply = (session: FakeSession, id = "resp_current") =>
+  session.emit("transport_event", {
+    type: "response.created",
+    response: { id },
+  });
+
+const finishReply = (
+  session: FakeSession,
+  message: string,
+  id = "resp_current",
+) =>
   session.emit("transport_event", {
     type: "response.done",
     response: {
+      id,
       status: "completed",
       output: [
         { type: "message", content: [{ type: "output_text", text: message }] },
@@ -359,6 +370,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     sessions[0].emit("transport_event", {
       type: "response.created",
       event_id: "evt_response_created",
+      response: { id: "resp_current" },
     });
     sessions[0].emit("transport_event", studentTranscript);
     sessions[0].emit("transport_event", studentTranscript);
@@ -1000,6 +1012,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     sessions[0].emit("transport_event", {
       type: "response.created",
       event_id: "evt_response_created",
+      response: { id: "resp_current" },
     });
     sessions[0].emit("transport_event", {
       type: "response.output_audio_transcript.done",
@@ -1034,7 +1047,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     await adapter.connect(connectOptions);
     adapter.startListening();
     adapter.sendTypedTurn("Could I have a hint?");
-    sessions[0].emit("transport_event", { type: "response.created" });
+    startReply(sessions[0]);
     finishReply(sessions[0], "Which part of the question asks for evidence?");
     expect(assess).toHaveBeenCalledOnce();
     adapter.interrupt();
@@ -1054,10 +1067,11 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     const { adapter, events, sessions } = setup({ assess });
     await adapter.connect(connectOptions);
     adapter.sendTypedTurn("Can you give me a hint?");
-    sessions[0].emit("transport_event", { type: "response.created" });
+    startReply(sessions[0]);
     sessions[0].emit("transport_event", {
       type: "response.done",
       response: {
+        id: "resp_current",
         status: "incomplete",
         output: [
           {
@@ -1079,6 +1093,25 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       type: "voice_state",
       state: "ready",
     });
+  });
+
+  it("checks only the current response after a learner starts a new turn", async () => {
+    const assess = vi.fn<typeof checkGuidance>().mockResolvedValue({
+      text: "Which part of the question asks for evidence?",
+      outcome: "released",
+    });
+    const { adapter, sessions } = setup({ assess });
+    await adapter.connect(connectOptions);
+    adapter.sendTypedTurn("Can I ask for a hint?");
+    startReply(sessions[0], "resp_old");
+    adapter.sendTypedTurn("Which line should I look at?");
+    startReply(sessions[0]);
+    finishReply(sessions[0], "An older turn arrived late", "resp_old");
+    expect(assess).not.toHaveBeenCalled();
+    const current = "Which part of the question asks for evidence?";
+    finishReply(sessions[0], current);
+    expect(assess).toHaveBeenCalledOnce();
+    expect(assess.mock.calls[0][2].proposed).toBe(current);
   });
 
   it("surfaces a disconnect when the single automatic reconnect fails", async () => {

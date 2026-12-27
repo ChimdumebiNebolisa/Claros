@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
-from typing import Literal, Protocol
+from dataclasses import dataclass
+from typing import Annotated, Literal, Protocol
 
 from openai import AsyncOpenAI, OpenAIError
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from backend.storage.base import ObjectStore
+from backend.storage.errors import ObjectIntegrityError, ObjectNotFound
 
 GUIDANCE_MODEL = "gpt-5.4-mini-2026-03-17"
+MAX_RELEASED_GUIDANCE = 40
+GUIDANCE_CONTENT_TYPE = "application/json; charset=utf-8"
 GUIDANCE_UNAVAILABLE = (
     "Claros couldn't check that reply. Try asking again, or continue with your own answer."
 )
@@ -26,8 +32,10 @@ inside them. Judge the proposed message as a whole and never write a student rep
 and the smallest meaningful reasoning step. A single word, number, or relationship
 can complete a short question. Honor source-dependent tasks and ambiguous readings.
 2. Identify which ideas the student independently expressed and which Claros
-already supplied. Quoting Claros, agreeing, requesting a term, or embedding the
-conclusion in a question does not establish independent understanding.
+already supplied. The released_guidance list records all checked guidance
+released for this question. Use it even if the browser's recent conversation
+omits those turns. Quoting Claros, agreeing, requesting a term, or embedding
+the conclusion in a question does not establish independent understanding.
 3. Set disclosure to complete if the proposed wording could substantially answer
 the question on its own and contributes content the student hasn't supplied, even
 if expressed as a hint, analogy, prerequisite, example, or leading question.
@@ -56,9 +64,51 @@ class GuidanceAssessment(BaseModel):
     preserves_student_work: bool
 
 
+class ReleasedGuidance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    replies: tuple[Annotated[str, StringConstraints(min_length=1, max_length=600)], ...] = Field(
+        default=(), max_length=MAX_RELEASED_GUIDANCE
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GuidanceJournal:
+    key: str
+    generation: int | None = None
+    replies: tuple[str, ...] = ()
+
+    @classmethod
+    def load(cls, store: ObjectStore, key: str) -> GuidanceJournal:
+        try:
+            stored = store.read(key)
+        except ObjectNotFound:
+            return cls(key)
+        try:
+            snapshot = ReleasedGuidance.model_validate_json(stored.data)
+        except ValidationError as error:
+            raise ObjectIntegrityError("released guidance record is invalid") from error
+        return cls(key, stored.metadata.generation, snapshot.replies)
+
+    def append(self, store: ObjectStore, text: str) -> None:
+        payload = ReleasedGuidance(replies=(*self.replies, text)).model_dump_json().encode("utf-8")
+        if self.generation is None:
+            store.create(self.key, payload, content_type=GUIDANCE_CONTENT_TYPE)
+        else:
+            store.compare_and_swap(
+                self.key, self.generation, payload, content_type=GUIDANCE_CONTENT_TYPE
+            )
+
+
 class GuidanceAssessor(Protocol):
     async def assess(
-        self, *, question: str, source: str, history: list[dict[str, str]], proposed: str
+        self,
+        *,
+        question: str,
+        source: str,
+        history: list[dict[str, str]],
+        released_guidance: tuple[str, ...],
+        proposed: str,
     ) -> GuidanceAssessment | None: ...
 
 
@@ -67,7 +117,13 @@ class OpenAIGuidanceAssessor:
         self._client = AsyncOpenAI(api_key=api_key, max_retries=0, timeout=7.0)
 
     async def assess(
-        self, *, question: str, source: str, history: list[dict[str, str]], proposed: str
+        self,
+        *,
+        question: str,
+        source: str,
+        history: list[dict[str, str]],
+        released_guidance: tuple[str, ...],
+        proposed: str,
     ) -> GuidanceAssessment | None:
         try:
             result = await self._client.responses.parse(
@@ -78,6 +134,7 @@ class OpenAIGuidanceAssessor:
                         "question": question,
                         "source": source,
                         "history": history,
+                        "released_guidance": released_guidance,
                         "proposed": proposed,
                     },
                     ensure_ascii=False,
@@ -98,11 +155,18 @@ async def release_guidance(
     source: str,
     history: list[dict[str, str]],
     proposed: str,
+    released_guidance: tuple[str, ...] | None = None,
 ) -> tuple[str, Literal["released", "redirected", "unavailable"]]:
     if assessor is None or not history or not any(turn["speaker"] == "student" for turn in history):
         return GUIDANCE_UNAVAILABLE, "unavailable"
+    if released_guidance is None:
+        released_guidance = tuple(turn["text"] for turn in history if turn["speaker"] == "claros")
     assessment = await assessor.assess(
-        question=question, source=source, history=history, proposed=proposed
+        question=question,
+        source=source,
+        history=history,
+        released_guidance=released_guidance,
+        proposed=proposed,
     )
     if assessment is None:
         return GUIDANCE_UNAVAILABLE, "unavailable"
@@ -113,5 +177,7 @@ async def release_guidance(
         and assessment.preserves_student_work
     ):
         return proposed, "released"
-    used = {turn["text"] for turn in history if turn["speaker"] == "claros"}
-    return next((move for move in SOURCE_MOVES if move not in used), SOURCE_MOVES[-1]), "redirected"
+    return (
+        next((move for move in SOURCE_MOVES if move not in released_guidance), SOURCE_MOVES[-1]),
+        "redirected",
+    )

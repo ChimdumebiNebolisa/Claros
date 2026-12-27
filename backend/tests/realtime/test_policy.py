@@ -119,7 +119,9 @@ def test_all_compatibility_modes_use_one_adaptive_conversation_policy(
     assert len(set(prompts)) == 1
     assert "One adaptive conversation:" in prompts[0]
     assert "capture exactly those words with the draft tool immediately" in prompts[0]
-    assert "information which completes the answer together with earlier Claros guidance" in prompts[0]
+    assert (
+        "information which completes the answer together with earlier Claros guidance" in prompts[0]
+    )
     assert "When an intervention fails, change strategy." in prompts[0]
     assert "The application checks finished responses before release." in prompts[0]
     assert "Direct-answer mode:" not in prompts[0]

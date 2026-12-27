@@ -47,6 +47,7 @@ jobs:
           npm run check:dependencies
           npm run check:api
           npm test
+          python -m ruff check backend/realtime backend/semantic backend/tests/realtime backend/tests/semantic
           python -m pytest backend/tests/realtime backend/tests/semantic -q
 
   openpdf-release-compatibility:
@@ -237,3 +238,37 @@ jobs:
           path: output/cloudflare/smoke
           if-no-files-found: error
           retention-days: 7
+
+  python-required:
+    # Keep the status names required by main's branch protection.
+    name: Python tests & lint
+    if: ${{ always() }}
+    needs: [conversation-regressions, openpdf-release-compatibility]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CONVERSATION: ${{ needs.conversation-regressions.result }}
+          OPENPDF: ${{ needs.openpdf-release-compatibility.result }}
+        run: test "$CONVERSATION" = success && test "$OPENPDF" = success
+
+  frontend-required:
+    name: Frontend contract & bundle
+    if: ${{ always() }}
+    needs: [conversation-regressions, openpdf-release-compatibility]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CONVERSATION: ${{ needs.conversation-regressions.result }}
+          OPENPDF: ${{ needs.openpdf-release-compatibility.result }}
+        run: test "$CONVERSATION" = success && test "$OPENPDF" = success
+
+  docker-required:
+    name: Docker image build
+    if: ${{ always() }}
+    needs: [container-smoke, cloudflare-local]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CONTAINER: ${{ needs.container-smoke.result }}
+          CLOUDFLARE: ${{ needs.cloudflare-local.result }}
+        run: test "$CONTAINER" = success && test "$CLOUDFLARE" = success

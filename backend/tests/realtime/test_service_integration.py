@@ -117,6 +117,17 @@ def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(
         assert body["proposed"] not in response.text
         assessor.assess.assert_awaited_once()
         assert assessor.assess.call_args.kwargs["question"] == question["prompt"]
+        assert assessor.assess.call_args.kwargs["released_guidance"] == ()
+
+        # A freshly loaded worksheet has no copy of the earlier reply.
+        next_body = {
+            **body,
+            "history": [{"speaker": "student", "text": "Where should I start?"}],
+        }
+        next_response = owner.post(path, json=next_body, headers=MUTATION_HEADERS)
+        assert next_response.status_code == 200, next_response.text
+        assert next_response.json()["text"] != response.json()["text"]
+        assert assessor.assess.call_args.kwargs["released_guidance"] == (response.json()["text"],)
 
 
 def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> None:

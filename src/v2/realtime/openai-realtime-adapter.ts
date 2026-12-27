@@ -279,7 +279,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   private reconnectUsed = false;
   private reconnecting = false;
   private spokenReplyId: string | null = null;
-  private assistantResponseInterrupted = false;
+  private activeResponseId: string | null = null;
   private guidanceCheck: AbortController | null = null;
   private inputMuted = true;
   private outputMuted = false;
@@ -386,10 +386,13 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     const trimmed = text.trim();
     const turnId = this.nextEventId("typed-turn");
     if (trimmed) {
+      if (!this.session || this.reconnecting) {
+        throw new Error("Realtime is disconnected");
+      }
       this.cancelAssistantReply();
+      this.session.sendMessage(trimmed, { event_id: turnId });
       this.trustedTurns.set(turnId, { modality: "typed", text: trimmed });
       this.rememberTurn("student", trimmed);
-      this.session?.sendMessage(trimmed, { event_id: turnId });
     }
     return this.record("typed_turn", text);
   }
@@ -504,7 +507,6 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   private async openSession(): Promise<void> {
     if (!this.options || this.destroyed) return;
     this.cancelAssistantReply();
-    this.assistantResponseInterrupted = false;
     this.finishPendingActions(
       "Superseded by application: the Realtime session was replaced before the action completed.",
     );
@@ -637,13 +639,19 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
       return;
     }
     if (event.type === "response.created") {
+      const response = z
+        .object({ id: z.string().min(1) })
+        .safeParse(event.response);
+      if (!response.success || this.activeResponseId === response.data.id)
+        return;
       this.cancelAssistantReply();
-      this.assistantResponseInterrupted = false;
+      this.activeResponseId = response.data.id;
       this.emit({ id: eventId, type: "voice_state", state: "thinking" });
     }
     if (event.type === "response.done") {
       const response = z
         .object({
+          id: z.string().min(1),
           status: z.string(),
           output: z.array(
             z.object({
@@ -658,9 +666,14 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
         })
         .safeParse(event.response);
       const session = this.session;
-      if (!session || this.deliveredEventIds.has(eventId)) return;
-      this.deliveredEventIds.add(eventId);
-      if (!response.success || response.data.status !== "completed") {
+      if (
+        !session ||
+        !response.success ||
+        response.data.id !== this.activeResponseId
+      )
+        return;
+      this.activeResponseId = null;
+      if (response.data.status !== "completed") {
         void this.finishAssistantTranscript("", session);
         return;
       }
@@ -679,7 +692,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   private cancelAssistantReply(): void {
     this.guidanceCheck?.abort();
     this.guidanceCheck = null;
-    this.assistantResponseInterrupted = true;
+    this.activeResponseId = null;
     if (!this.spokenReplyId) return;
     this.spokenReplyId = null;
     this.playback.cancel();
@@ -689,24 +702,16 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     output: string,
     session: RealtimeSessionLike,
   ): Promise<void> {
-    if (this.assistantResponseInterrupted) return;
     const proposed = output.trim();
     if (this.guidanceCheck) return;
     const origin = this.currentActionContext();
     const check = new AbortController();
     this.guidanceCheck = check;
-    const history = this.conversationHistory.map(({ speaker, text }) => ({
-      speaker,
-      text,
-    }));
+    const history = this.conversationHistory
+      .slice(-20)
+      .map(({ speaker, text }) => ({ speaker, text: text.slice(0, 1200) }));
     let transcript = guidanceUnavailable;
-    if (
-      proposed.length > 0 &&
-      proposed.length <= 600 &&
-      history.length > 0 &&
-      history.length <= 80 &&
-      history.every(({ text }) => text.length <= 1200)
-    ) {
+    if (proposed.length > 0 && proposed.length <= 600 && history.length > 0) {
       try {
         const response = await this.assessGuidance(
           origin.assignmentId,
