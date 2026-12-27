@@ -220,7 +220,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       "One adaptive conversation:",
     );
     expect(factoryOptions[0].instructions).toContain(
-      "Treat requests for feedback, partial thinking and hesitation as discussion",
+      "Treat it as discussion even when it includes a complete-looking answer",
     );
   });
 
