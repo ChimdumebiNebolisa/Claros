@@ -56,7 +56,12 @@ def _error_code(callable_: object, *args: object, **kwargs: object) -> str:
                     "field",
                     "form_field",
                     (50_000, 100_000, 550_000, 180_000),
-                    values={"field_name": "answer", "writable": True, "multiline": True},
+                    values={
+                        "field_name": "answer",
+                        "writable": True,
+                        "multiline": True,
+                        "filled": False,
+                    },
                 ),
             ),
             "form_field",
@@ -109,6 +114,14 @@ def test_selects_supported_region_kinds_in_priority_order(
     )
 
 
+@pytest.mark.parametrize("x, y", [(410_000, 110_000), (50_000, 300_000)])
+def test_unrelated_single_rule_cannot_authorize_inline_placement(x: int, y: int) -> None:
+    rule = BlockSpec("rule", "line", (x, y, x + 150_000, y))
+    document, blocks = make_document((PROMPT, rule))
+    plan = resolve_placement(document, _question(blocks["prompt"].id), "Short answer.")
+    assert plan.outcome == "appendix"
+
+
 def test_form_field_precedes_other_noncolliding_region_types() -> None:
     document, blocks = make_document(
         (
@@ -117,7 +130,12 @@ def test_form_field_precedes_other_noncolliding_region_types() -> None:
                 "field",
                 "form_field",
                 (50_000, 90_000, 550_000, 155_000),
-                values={"field_name": "answer", "writable": True, "multiline": True},
+                values={
+                    "field_name": "answer",
+                    "writable": True,
+                    "multiline": True,
+                    "filled": False,
+                },
             ),
             BlockSpec(
                 "rect",
@@ -136,6 +154,34 @@ def test_form_field_precedes_other_noncolliding_region_types() -> None:
     assert plan.region.source_block_ids == (blocks["field"].id,)
 
 
+@pytest.mark.parametrize(
+    "obstacle",
+    [
+        BlockSpec("too-close", "line", (50_000, 71_000, 550_000, 71_000)),
+        BlockSpec(
+            "thick-rect",
+            "rect",
+            (50_000, 100_000, 550_000, 170_000),
+            values={"filled": False, "stroke_width_mpt": 40_000},
+        ),
+    ],
+)
+def test_unsafe_ink_or_too_close_rule_falls_back_to_attached_page(obstacle: BlockSpec) -> None:
+    document, blocks = make_document((PROMPT, obstacle))
+    plan = resolve_placement(document, _question(blocks["prompt"].id), "Leaf")
+    assert plan.outcome == "appendix"
+
+
+def test_grounded_image_context_binds_placement_without_becoming_question_text() -> None:
+    diagram = BlockSpec("image", "image", (50_000, 95_000, 550_000, 300_000))
+    document, blocks = make_document((PROMPT, diagram))
+    without = _question(blocks["prompt"].id)
+    with_image = replace(without, context_block_ids=(blocks["image"].id,))
+    plan = resolve_placement(document, with_image, "Leaf")
+    assert plan.outcome == "appendix"
+    assert plan.placement_hash != resolve_placement(document, without, "Leaf").placement_hash
+
+
 def test_unsafe_higher_priority_region_does_not_hide_safe_lower_priority_region() -> None:
     document, blocks = make_document(
         (
@@ -144,7 +190,12 @@ def test_unsafe_higher_priority_region_does_not_hide_safe_lower_priority_region(
                 "small-field",
                 "form_field",
                 (50_000, 90_000, 160_000, 120_000),
-                values={"field_name": "answer", "writable": True, "multiline": True},
+                values={
+                    "field_name": "answer",
+                    "writable": True,
+                    "multiline": True,
+                    "filled": False,
+                },
             ),
             BlockSpec(
                 "safe-rect",
@@ -176,7 +227,12 @@ def test_colliding_or_occupied_field_falls_through_to_safe_box() -> None:
                 "field",
                 "form_field",
                 (50_000, 90_000, 550_000, 155_000),
-                values={"field_name": "answer", "writable": True, "multiline": True},
+                values={
+                    "field_name": "answer",
+                    "writable": True,
+                    "multiline": True,
+                    "filled": False,
+                },
             ),
             BlockSpec(
                 "field-collider",
@@ -209,7 +265,12 @@ def test_colliding_or_occupied_field_falls_through_to_safe_box() -> None:
                 "field",
                 "form_field",
                 (50_000, 90_000, 550_000, 155_000),
-                values={"field_name": "answer", "writable": True, "multiline": True},
+                values={
+                    "field_name": "answer",
+                    "writable": True,
+                    "multiline": True,
+                    "filled": False,
+                },
             ),
             BlockSpec(
                 "safe-rect",
@@ -343,7 +404,12 @@ def test_source_line_or_rectangle_collision_blocks_inline_placement(
                 "field",
                 "form_field",
                 (50_000, 100_000, 550_000, 180_000),
-                values={"field_name": "answer", "writable": True, "multiline": True},
+                values={
+                    "field_name": "answer",
+                    "writable": True,
+                    "multiline": True,
+                    "filled": False,
+                },
             ),
             collider,
             NEXT_PROMPT,

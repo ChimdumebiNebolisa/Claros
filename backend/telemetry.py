@@ -69,6 +69,13 @@ _ROUTES: tuple[tuple[str, re.Pattern[str], str, str, str], ...] = (
     ),
     (
         "POST",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/guidance$"),
+        "/api/v2/assignments/{assignment_id}/questions/{question_id}/guidance",
+        "check_guidance",
+        "api",
+    ),
+    (
+        "POST",
         re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/rephrase$"),
         "/api/v2/assignments/{assignment_id}/questions/{question_id}/rephrase",
         "request_rephrase",

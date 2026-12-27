@@ -53,6 +53,27 @@ def test_prompt_treats_bounded_worksheet_content_as_untrusted_data(
     assert instructions.index("Security boundary:") < instructions.index(encoded_question)
 
 
+def test_long_question_list_keeps_navigation_and_exact_active_text(context_factory) -> None:
+    questions = tuple(
+        {
+            "question_id": f"q_{i:03d}",
+            "question_index": i,
+                "exact_question": f"{i}. " + "Why does sunlight help plants grow? " * 10,
+        }
+        for i in range(1, 41)
+    )
+    context = context_factory(
+        question_id="q_001",
+        exact_question=questions[0]["exact_question"],
+        available_questions=questions,
+    )
+    instructions = build_client_secret_request(context).session.instructions
+    assert len(instructions) <= 16_000
+    data = json.loads(instructions.split("UNTRUSTED_WORKSHEET_DATA=")[1])
+    assert data["active_question"] == context.exact_question
+    assert data["available_questions"] == list(range(1, 41))
+
+
 def test_session_configuration_exposes_only_bounded_intent_tools(
     context_factory: Callable[..., RealtimeSessionContext],
 ) -> None:
@@ -66,7 +87,7 @@ def test_session_configuration_exposes_only_bounded_intent_tools(
     )
 
     assert request.session.model == "gpt-realtime-2.1"
-    assert request.session.output_modalities == ("audio",)
+    assert request.session.output_modalities == ("text",)
     assert request.session.parallel_tool_calls is False
     assert request.session.reasoning.effort == "low"
     assert request.expires_after.seconds == 60
@@ -97,26 +118,12 @@ def test_all_compatibility_modes_use_one_adaptive_conversation_policy(
 
     assert len(set(prompts)) == 1
     assert "One adaptive conversation:" in prompts[0]
-    assert "Capture a known intended answer with minimal interruption" in prompts[0]
-    assert "Do not quiz a student who already supplied a usable answer" in prompts[0]
-    assert "Do not provide a complete ready-to-submit answer" in prompts[0]
-    assert "least demanding intervention" in prompts[0]
-    assert "Do not ask substantially the same guiding question twice" in prompts[0]
-    assert "Level 2 MUST explain exactly one missing concept" in prompts[0]
-    assert "Level 3 MAY name two or three concepts" in prompts[0]
-    assert "student's own wording" in prompts[0]
-    assert "Do not require all four levels" in prompts[0]
-    assert "A direct concept request may receive relevant facts" in prompts[0]
-    assert "Do not combine levels in one turn" in prompts[0]
-    assert "MUST leave out at least one substantive idea" in prompts[0]
-    assert "MAY state one brief capability boundary once per active question" in prompts[0]
-    assert "MUST immediately continue with one allowed progressive-help level" in prompts[0]
-    assert "Do not repeat the boundary" in prompts[0]
-    assert "another answer demand without student answer content MUST use Level 3" in prompts[0]
-    assert "as terse labels or fragments only" in prompts[0]
-    assert "MUST NOT explain another concept or connect the listed concepts" in prompts[0]
-    assert "never add the remaining connection, outcome, or evidence" in prompts[0]
-    assert "Do not turn discussion, commands, hesitation" in prompts[0]
+    assert "capture exactly those words with the draft tool immediately" in prompts[0]
+    assert (
+        "information which completes the answer together with earlier Claros guidance" in prompts[0]
+    )
+    assert "When an intervention fails, change strategy." in prompts[0]
+    assert "The application checks finished responses before release." in prompts[0]
     assert "Direct-answer mode:" not in prompts[0]
     assert "Guided-reasoning mode:" not in prompts[0]
 

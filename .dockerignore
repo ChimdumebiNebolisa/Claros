@@ -52,3 +52,8 @@ workers/openpdf/target
 scripts/*
 !scripts/gate3-container-entrypoint.py
 *.md
+
+# Cloudflare local state and secrets
+.wrangler/
+.dev.vars
+.dev.vars.*

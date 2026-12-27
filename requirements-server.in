@@ -1,12 +1,14 @@
 fastapi==0.141.1
 google-cloud-storage==3.13.1
+httpx==0.28.1
 itsdangerous==2.2.0
 openai==3.8.0
 pdfplumber==0.11.10
 pikepdf==10.12.0
 pydantic==2.13.5
 pydantic-settings==2.15.0
-pypdf==6.19.0
+# This upstream revision fixes CVE-2026-156183 after the 7.4.2 release.
+pypdf @ https://github.com/py-pdf/pypdf/archive/2550097432a05e044155ddc3be1266c6b3e181a3.tar.gz
 python-multipart==0.0.32
 reportlab==5.0.1
 urllib3==2.8.0

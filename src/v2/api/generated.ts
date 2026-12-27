@@ -210,6 +210,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/assignments/{assignment_id}/questions/{question_id}/guidance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check Guidance */
+    post: operations["check_guidance"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/assignments/{assignment_id}/questions/{question_id}/rephrase": {
     parameters: {
       query?: never;
@@ -548,6 +565,35 @@ export interface components {
      * @enum {string}
      */
     ExportStatus: "creating" | "complete" | "failed";
+    /** GuidanceRequest */
+    GuidanceRequest: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** History */
+      history: components["schemas"]["GuidanceTurn"][];
+      /** Proposed */
+      proposed: string;
+    };
+    /** GuidanceResponse */
+    GuidanceResponse: {
+      /**
+       * Outcome
+       * @enum {string}
+       */
+      outcome: "released" | "redirected" | "unavailable";
+      /** Text */
+      text: string;
+    };
+    /** GuidanceTurn */
+    GuidanceTurn: {
+      /**
+       * Speaker
+       * @enum {string}
+       */
+      speaker: "student" | "claros";
+      /** Text */
+      text: string;
+    };
     /** GuidedFinalInteraction */
     GuidedFinalInteraction: {
       /**
@@ -758,6 +804,8 @@ export interface components {
       expires_at: string;
       /** Model */
       model: string;
+      /** Question Context */
+      question_context?: string[];
       /** Session Id */
       session_id: string;
       /** Version */
@@ -2878,6 +2926,152 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ConfirmResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  check_guidance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+        question_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["GuidanceRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GuidanceResponse"];
         };
       };
       /** @description Bad Request */

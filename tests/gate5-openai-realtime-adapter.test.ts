@@ -13,6 +13,7 @@ import realtimePolicy from "../backend/realtime/realtime-policy.json";
 import type { RealtimeEvent } from "../src/v2/realtime/realtime-adapter";
 import { fixtureAssignment } from "../src/v2/domain/fixtures";
 import { workspaceMachine } from "../src/v2/domain/workspaceMachine";
+import type { checkGuidance } from "../src/v2/api/client";
 
 type FactoryOptions = Parameters<SessionFactory>[0];
 type EventName =
@@ -35,7 +36,7 @@ class FakeSession {
   readonly connect = vi.fn(async () => undefined);
   readonly sendMessage = vi.fn();
   readonly mute = vi.fn();
-  readonly setOutputMuted = vi.fn();
+  readonly respondToVoice = vi.fn();
   readonly interrupt = vi.fn();
   readonly close = vi.fn();
   readonly updateInstructions = vi.fn(async (instructions: string) => {
@@ -72,7 +73,10 @@ class FakeSession {
   }
 }
 
-const setup = (overrides?: { playback?: SpeechPlayback }) => {
+const setup = (overrides?: {
+  playback?: SpeechPlayback;
+  assess?: typeof checkGuidance;
+}) => {
   const sessions: FakeSession[] = [];
   const factoryOptions: FactoryOptions[] = [];
   const factory: SessionFactory = (options) => {
@@ -86,11 +90,34 @@ const setup = (overrides?: { playback?: SpeechPlayback }) => {
     credentialProvider,
     factory,
     overrides?.playback,
+    overrides?.assess,
   );
   const events: RealtimeEvent[] = [];
   adapter.subscribe((event) => events.push(event));
   return { adapter, credentialProvider, events, factoryOptions, sessions };
 };
+
+const startReply = (session: FakeSession, id = "resp_current") =>
+  session.emit("transport_event", {
+    type: "response.created",
+    response: { id },
+  });
+
+const finishReply = (
+  session: FakeSession,
+  message: string,
+  id = "resp_current",
+) =>
+  session.emit("transport_event", {
+    type: "response.done",
+    response: {
+      id,
+      status: "completed",
+      output: [
+        { type: "message", content: [{ type: "output_text", text: message }] },
+      ],
+    },
+  });
 
 const connectOptions = {
   assignmentId: "asn_1",
@@ -193,7 +220,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       "One adaptive conversation:",
     );
     expect(factoryOptions[0].instructions).toContain(
-      "Do not turn discussion, commands, hesitation, or ambiguous fragments into an answer",
+      "Treat requests for feedback, partial thinking and hesitation as discussion",
     );
   });
 
@@ -214,27 +241,37 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     expect(factoryOptions[0].instructions).not.toContain(
       "Never select another question",
     );
+    expect(factoryOptions[0].instructions).toContain("has the same boundary");
     expect(factoryOptions[0].instructions).toContain(
-      "Do not provide a complete ready-to-submit answer",
-    );
-    expect(factoryOptions[0].instructions).toContain(
-      "never compose a response that satisfies the full worksheet prompt",
-    );
-    expect(factoryOptions[0].instructions).toMatch(
-      /model answers disguised as examples.*fill-in-the-blank frames.*quoted templates/i,
-    );
-    expect(factoryOptions[0].instructions).toContain(
-      "rich sentence starters, partial answer clauses",
-    );
-    expect(factoryOptions[0].instructions).toContain(
-      "A direct concept request may receive relevant facts, definitions, and relationships",
-    );
-    expect(factoryOptions[0].instructions).toContain(
-      "ask the focused question without also supplying its conclusion",
+      "Never give the decisive missing fact",
     );
     expect(factoryOptions[0].instructions).toContain(
       "make the tool call as your first output with no spoken or written preamble",
     );
+  });
+
+  it("keeps navigation and the active question when worksheet and conversation history exceed the prompt limit", async () => {
+    const { adapter, factoryOptions } = setup();
+    const availableQuestions = Array.from({ length: 40 }, (_, index) => ({
+      index: index + 1,
+      id: "q_" + (index + 1),
+      prompt: "P".repeat(250),
+    }));
+    const conversationHistory = Array.from({ length: 12 }, (_, index) => ({
+      speaker: "student" as const,
+      questionId: "q_1",
+      text: "History".repeat(180) + index,
+    }));
+    await adapter.connect({
+      ...connectOptions,
+      availableQuestions,
+      conversationHistory,
+    });
+    const { instructions } = factoryOptions[0];
+    expect(instructions.length).toBeLessThanOrEqual(16_000);
+    expect(instructions).toContain(connectOptions.exactQuestion);
+    expect(instructions).toContain(conversationHistory[11].text);
+    expect(instructions).toContain('"index":40');
   });
 
   it("gives the effective agent enough history and policy to change help strategy", async () => {
@@ -267,47 +304,11 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       instructions.split("UNTRUSTED_WORKSHEET_DATA=")[1],
     ) as { recent_conversation: typeof conversationHistory };
     expect(payload.recent_conversation).toEqual(conversationHistory);
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /least demanding intervention/i,
+    expect(realtimePolicy.conversation_policy).toContain(
+      "When an intervention fails, change strategy.",
     );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /do not ask substantially the same guiding question twice/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /explain (?:exactly )?(?:one|the) missing concept/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /(?:identify (?:the )?small set|name two or three) (?:of )?concepts/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /student(?:'s)? (?:own )?wording/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /do not (?:require|force) (?:all|every) (?:four )?levels/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /do not combine levels in one turn/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /leave out at least one substantive idea, evidence item, or reasoning link/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /one brief capability boundary once per active question/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /immediately continue with one allowed progressive-help level/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /do not repeat the boundary/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /another answer demand without student answer content must use level 3 as terse labels or fragments only/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /must not explain another concept or connect the listed concepts/i,
-    );
-    expect(realtimePolicy.conversation_policy).toMatch(
-      /never add the remaining connection, outcome, or evidence/i,
+    expect(realtimePolicy.conversation_policy).toContain(
+      "Preserve a real inference or decision",
     );
   });
 
@@ -334,9 +335,21 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     );
   });
 
-  it("maps captions and audio lifecycle while deduplicating provider event IDs", async () => {
-    const { adapter, events, sessions } = setup();
+  it("never shows provider deltas and plays only the checked replacement", async () => {
+    const checked = "Which observation could you use as evidence?";
+    const speak = vi.fn<SpeechPlayback["speak"]>((_text, _complete, start) =>
+      start?.(),
+    );
+    const assess = vi.fn<typeof checkGuidance>().mockResolvedValue({
+      text: checked,
+      outcome: "redirected",
+    });
+    const { adapter, events, sessions } = setup({
+      assess,
+      playback: { speak, cancel: vi.fn() },
+    });
     await adapter.connect(connectOptions);
+    adapter.startListening();
 
     const studentTranscript = {
       type: "conversation.item.input_audio_transcription.completed",
@@ -346,10 +359,18 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     sessions[0].emit("transport_event", {
       type: "input_audio_buffer.speech_started",
       event_id: "evt_speech_started",
+      item_id: "turn_voice_1",
+    });
+    sessions[0].emit("transport_event", {
+      type: "conversation.item.input_audio_transcription.delta",
+      event_id: "evt_student_delta",
+      item_id: "turn_voice_1",
+      delta: "Sunlight",
     });
     sessions[0].emit("transport_event", {
       type: "response.created",
       event_id: "evt_response_created",
+      response: { id: "resp_current" },
     });
     sessions[0].emit("transport_event", studentTranscript);
     sessions[0].emit("transport_event", studentTranscript);
@@ -378,9 +399,23 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       event_id: "evt_claros_part_two",
       transcript: "State your final answer.",
     });
-    sessions[0].emit("agent_end", {}, {}, "Good. State your final answer.");
-    sessions[0].emit("audio_stopped");
-    sessions[0].emit("audio_interrupted");
+    finishReply(sessions[0], "Sunlight supplies energy for photosynthesis.");
+    expect(
+      events.some(
+        (event) => event.type === "transcript" && event.speaker === "claros",
+      ),
+    ).toBe(false);
+    expect(speak).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(speak).toHaveBeenCalledWith(
+        checked,
+        expect.any(Function),
+        expect.any(Function),
+      ),
+    );
+    expect(sessions[0].respondToVoice).toHaveBeenCalledTimes(1);
+    expect(assess).toHaveBeenCalledTimes(1);
+    adapter.interrupt();
 
     expect(
       events.filter(
@@ -392,6 +427,17 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          type: "voice_state",
+          state: "listening",
+          sourceTurnId: "turn_voice_1",
+        }),
+        expect.objectContaining({
+          type: "transcript",
+          speaker: "student",
+          text: "Sunlight",
+          final: false,
+        }),
+        expect.objectContaining({
           type: "transcript",
           speaker: "student",
           final: true,
@@ -399,12 +445,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
         expect.objectContaining({
           type: "transcript",
           speaker: "claros",
-          final: false,
-        }),
-        expect.objectContaining({
-          type: "transcript",
-          speaker: "claros",
-          text: "Good. State your final answer.",
+          text: checked,
           final: true,
         }),
         expect.objectContaining({ type: "voice_state", state: "listening" }),
@@ -492,6 +533,11 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
   it("does not erase numeric or operator punctuation while matching a source turn", async () => {
     const unsafePairs = [
       ["-5", "5"],
+      ["My answer is -5", "5"],
+      ["My answer is ,5", "5"],
+      [".5", "5"],
+      ["x²", "x2"],
+      ["1 2", "12"],
       ["1.5", "15"],
       ["1/2", "12"],
       ["x+y", "xy"],
@@ -507,6 +553,25 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       );
     }
   });
+
+  it.each(["-5", ",5"])(
+    "preserves %s immediately after the answer lead-in",
+    async (value) => {
+      const { adapter, factoryOptions, events } = setup();
+      await adapter.connect(connectOptions);
+      adapter.sendTypedTurn(`My answer is ${value}`);
+      const result = factoryOptions[0].onCandidate({ exact_text: value });
+      const event = events.find((item) => item.type === "candidate");
+      expect(event).toMatchObject({ text: value, normalization: "none" });
+      adapter.completeApplicationAction({
+        actionId: event!.id,
+        origin: event!.actionContext!,
+        status: "accepted",
+        message: "Draft created.",
+      });
+      await expect(result).resolves.toContain("Accepted");
+    },
+  );
 
   it("routes typed turns and binds current-draft intents without an opaque model ID", async () => {
     const { adapter, events, factoryOptions } = setup();
@@ -773,7 +838,6 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     adapter.destroy();
 
     expect(sessions[0].mute.mock.calls).toEqual([[true], [false], [true]]);
-    expect(sessions[0].setOutputMuted).toHaveBeenCalledWith(true);
     expect(sessions[0].interrupt).toHaveBeenCalledOnce();
     expect(sessions[0].close).toHaveBeenCalledOnce();
     expect(playback.cancel).toHaveBeenCalledOnce();
@@ -948,6 +1012,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     sessions[0].emit("transport_event", {
       type: "response.created",
       event_id: "evt_response_created",
+      response: { id: "resp_current" },
     });
     sessions[0].emit("transport_event", {
       type: "response.output_audio_transcript.done",
@@ -955,13 +1020,98 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       transcript: "This reply was interrupted",
     });
     adapter.interrupt();
-    sessions[0].emit("agent_end", {}, {}, "This reply was interrupted");
+    finishReply(sessions[0], "This reply was interrupted");
 
     expect(
       events.filter(
         (event) => event.type === "transcript" && event.speaker === "claros",
       ),
     ).toEqual([]);
+  });
+
+  it("discards an in-flight guidance check when the learner interrupts", async () => {
+    const speak = vi.fn();
+    let release: (
+      value: Awaited<ReturnType<typeof checkGuidance>>,
+    ) => void = () => undefined;
+    const assess = vi.fn<typeof checkGuidance>(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const { adapter, events, sessions } = setup({
+      assess,
+      playback: { speak, cancel: vi.fn() },
+    });
+    await adapter.connect(connectOptions);
+    adapter.startListening();
+    adapter.sendTypedTurn("Could I have a hint?");
+    startReply(sessions[0]);
+    finishReply(sessions[0], "Which part of the question asks for evidence?");
+    expect(assess).toHaveBeenCalledOnce();
+    adapter.interrupt();
+    expect(assess.mock.calls[0][3].aborted).toBe(true);
+    release({ text: "A checked but stale reply.", outcome: "released" });
+    await Promise.resolve();
+    expect(speak).not.toHaveBeenCalled();
+    expect(
+      events.some(
+        (event) => event.type === "transcript" && event.speaker === "claros",
+      ),
+    ).toBe(false);
+  });
+
+  it("recovers from an incomplete response without assessing or showing its partial output", async () => {
+    const assess = vi.fn<typeof checkGuidance>();
+    const { adapter, events, sessions } = setup({ assess });
+    await adapter.connect(connectOptions);
+    adapter.sendTypedTurn("Can you give me a hint?");
+    startReply(sessions[0]);
+    sessions[0].emit("transport_event", {
+      type: "response.done",
+      response: {
+        id: "resp_current",
+        status: "incomplete",
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "The answer is…" }],
+          },
+        ],
+      },
+    });
+    expect(assess).not.toHaveBeenCalled();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "transcript",
+        speaker: "claros",
+        text: expect.stringContaining("Try asking again"),
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "voice_state",
+      state: "ready",
+    });
+  });
+
+  it("checks only the current response after a learner starts a new turn", async () => {
+    const assess = vi.fn<typeof checkGuidance>().mockResolvedValue({
+      text: "Which part of the question asks for evidence?",
+      outcome: "released",
+    });
+    const { adapter, sessions } = setup({ assess });
+    await adapter.connect(connectOptions);
+    adapter.sendTypedTurn("Can I ask for a hint?");
+    startReply(sessions[0], "resp_old");
+    adapter.sendTypedTurn("Which line should I look at?");
+    startReply(sessions[0]);
+    finishReply(sessions[0], "An older turn arrived late", "resp_old");
+    expect(assess).not.toHaveBeenCalled();
+    const current = "Which part of the question asks for evidence?";
+    finishReply(sessions[0], current);
+    expect(assess).toHaveBeenCalledOnce();
+    expect(assess.mock.calls[0][2].proposed).toBe(current);
   });
 
   it("surfaces a disconnect when the single automatic reconnect fails", async () => {

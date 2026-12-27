@@ -439,6 +439,22 @@ class ExportResponse(TransportModel):
     failure: ExportFailure | None = None
 
 
+class GuidanceTurn(TransportModel):
+    speaker: Literal["student", "claros"]
+    text: str = Field(min_length=1, max_length=1200)
+
+
+class GuidanceRequest(TransportModel):
+    assignment_version: int = Field(ge=1)
+    proposed: str = Field(min_length=1, max_length=600)
+    history: list[GuidanceTurn] = Field(min_length=1, max_length=80)
+
+
+class GuidanceResponse(TransportModel):
+    text: str
+    outcome: Literal["released", "redirected", "unavailable"]
+
+
 class RealtimeCredentialRequest(TransportModel):
     assignment_id: str = Field(min_length=1, max_length=96)
     assignment_version: int = Field(ge=1)
@@ -459,6 +475,7 @@ class RealtimeCredentialResponse(TransportModel):
     client_secret: str = Field(min_length=1)
     expires_at: datetime
     model: str = Field(min_length=1, max_length=128)
+    question_context: list[str] = Field(default_factory=list)
 
 
 class HealthResponse(TransportModel):

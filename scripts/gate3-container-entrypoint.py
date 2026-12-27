@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import time
+from threading import Timer
 
 import uvicorn
 
@@ -36,6 +38,15 @@ def uvicorn_options(port: int) -> dict[str, object]:
 
 def main() -> None:
     port = parse_port(os.environ.get("PORT", "8080"))
+    deadline = os.environ.get("CLAROS_CONTAINER_DEADLINE_MS")
+    if deadline is not None:
+        remaining = int(deadline) / 1000 - time.time()
+        if remaining <= 0 or remaining > 600:
+            raise ValueError("container runtime window is invalid or has ended")
+        # Exiting PID 1 stops the container even if an active request stalls.
+        timer = Timer(remaining, os._exit, args=(0,))
+        timer.daemon = True
+        timer.start()
     uvicorn.run(**uvicorn_options(port))
 
 

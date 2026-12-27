@@ -53,8 +53,8 @@ class PageGeometry(StrictModel):
 
 
 class GeneratedLine(StrictModel):
-    text: Annotated[str, StringConstraints(min_length=1, max_length=16_384)]
-    separator_after: Literal["", " ", "\n"]
+    text: Annotated[str, StringConstraints(max_length=16_384)]
+    separator_after: Annotated[str, StringConstraints(pattern=r"^\s*$", max_length=16_384)]
     x_mpt: int = Field(ge=0)
     baseline_y_mpt: int = Field(ge=0)
     font_size_mpt: int = Field(ge=1_000, le=72_000)
@@ -64,7 +64,7 @@ class ContinuationInstruction(StrictModel):
     worksheet_title: SafeLabel
     source_question: Annotated[str, StringConstraints(min_length=1, max_length=32_768)]
     source_page_number: int = Field(ge=1)
-    paragraphs: tuple[Annotated[str, StringConstraints(min_length=1, max_length=262_144)], ...]
+    paragraphs: tuple[Annotated[str, StringConstraints(max_length=262_144)], ...]
 
     @model_validator(mode="after")
     def has_paragraphs(self) -> ContinuationInstruction:

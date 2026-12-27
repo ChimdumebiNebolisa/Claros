@@ -49,7 +49,7 @@ const copyForState = (state: IntakeViewState) => {
 
   if (state.kind === "unsupported") {
     return {
-      eyebrow: "This PDF needs a different format",
+      eyebrow: "Worksheet check",
       title: "Bring in a worksheet.",
       description:
         "Claros supports native-text short-answer PDFs with selectable text, up to 8 pages and 40 questions.",

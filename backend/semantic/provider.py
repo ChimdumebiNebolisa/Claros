@@ -7,6 +7,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
+from backend.semantic.errors import SemanticProviderOutage
 from backend.semantic.models import (
     RephraseInput,
     RephraseOutput,
@@ -108,16 +109,26 @@ class OpenAIResponsesSemanticProvider:
         messages: list[dict[str, str]],
         output_type: type[OutputT],
     ) -> ProviderResult:
-        responses = self._client.responses
-        response = await responses.parse(
-            model=model,
-            input=messages,
-            text_format=output_type,
-            store=False,
-            tools=[],
-            max_output_tokens=self._max_output_tokens,
-            truncation="disabled",
+        from openai import (
+            APIConnectionError,
+            AuthenticationError,
+            InternalServerError,
+            RateLimitError,
         )
+
+        responses = self._client.responses
+        try:
+            response = await responses.parse(
+                model=model,
+                input=messages,
+                text_format=output_type,
+                store=False,
+                tools=[],
+                max_output_tokens=self._max_output_tokens,
+                truncation="disabled",
+            )
+        except (APIConnectionError, AuthenticationError, RateLimitError, InternalServerError):
+            raise SemanticProviderOutage("semantic_provider_unavailable") from None
         parsed = getattr(response, "output_parsed", None)
         return ProviderResult(
             parsed=parsed,

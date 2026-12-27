@@ -153,12 +153,12 @@ do not use checkboxes and therefore do not count toward V2 progress.
 **Dependency:** Gates 0–5 pass on the same integration line.
 
 - [ ] 6.1 [Lead] Connect all real V2 adapters, exclude mocks from production, and verify no sample-hash-only, in-memory assignment, client geometry, or provider bypass remains in `/app` production bundles and runtime.
-- [ ] 6.2 [Lead] Complete `/app` cutover and remove `/legacy`, `/api/v1`, React-PDF, dropzone, resizable-panel, and only now-unused legacy server/style dependencies. Retain current V2 Radix accessibility primitives and Lucide icons unless later evidence proves a replacement is materially better; verify dependency graph, route tests, build, and full regression suite contain one product generation and one visible component system.
-- [ ] 6.3 [Lead] Complete security/privacy hardening and run npm/pip audits, secret scan, container/image scan, CSP/cookie/origin/rate-limit tests, dependency-license review, and log inspection; verify no unresolved HIGH/CRITICAL runtime issue, credential exposure, public GCS object, or sensitive content log remains.
+- [x] 6.2 [Lead] Complete `/app` cutover and remove `/legacy`, `/api/v1`, React-PDF, dropzone, resizable-panel, and only now-unused legacy server/style dependencies. Retain current V2 Radix accessibility primitives and Lucide icons unless later evidence proves a replacement is materially better; verify dependency graph, route tests, build, and full regression suite contain one product generation and one visible component system.
+- [ ] 6.3 [Lead] Complete security/privacy hardening and run npm/pip audits, secret scan, container/image scan, CSP/cookie/origin/rate-limit tests, dependency-license review, and log inspection; verify no unresolved HIGH/CRITICAL runtime issue, credential exposure, public assignment object, or sensitive content log remains.
 - [ ] 6.4 [Lead] Run full unit, contract, integration, PDF corpus, recorded-provider, fake-Realtime, Storybook, Playwright, axe, keyboard, 200-percent zoom, reduced-motion, performance, and production build suites for one commit; verify every check and budget passes.
 - [ ] 6.5 [Lead] Capture and independently review the final screenshot matrix and browser flow; verify at least 90/100 overall, every category at least 80 percent, zero critical accessibility defects, zero anti-reference violations, and authentic PDF rendering.
-- [ ] 6.6 [Lead] Build one FastAPI/Vite image and configure Cloud Run, private GCS, Artifact Registry, Workload Identity Federation, least-privilege identities, Secret Manager, `/health`, 2 CPU, 2 GiB, concurrency 4, 300-second timeout, and min 1/max 1 while the limiter is process-local; verify infrastructure/deploy configuration contains no manual secret or public-object step and do not raise the maximum until a shared or edge limiter passes.
-- [ ] 6.7 [Lead] Deploy the tested image digest to staging and exercise clean-session upload, source Range, both typed paths, rephrase, exact confirmation, revision, partial inline/appendix export, download, expiry, and a Cloud Run revision replacement; verify state and immutable artifacts survive and outputs open in Chrome and Acrobat.
+- [ ] 6.6 [Lead] Build one FastAPI/Vite image for Cloudflare. Verify the Worker origin, private R2 binding, signing secrets, object lifecycle, rate limits, daily runtime budget, container readiness and separate edge health response. Retain the image digest and matching Worker version.
+- [ ] 6.7 [Lead] Deploy the tested image digest to staging and exercise clean-session upload, source Range, both typed paths, rephrase, exact confirmation, revision, partial inline/appendix export, download, expiry, and a Cloudflare container replacement; verify state and immutable artifacts survive and outputs open in Chrome and Acrobat.
 - [ ] 6.8 [Reviewer] Perform independent read-only production contract, accessibility, security, visual, PDF, and deployment replay; verify every critical finding is fixed before production promotion and record the Gate 6 SHA/image digest in `docs/v2/STATUS.md`.
 
 ## 7. Gate 7 - Demonstration and release evidence
@@ -172,3 +172,13 @@ do not use checkboxes and therefore do not count toward V2 progress.
 - [ ] 7.5 [Lead] Record the two-to-three-minute demo and final technical summary; verify claims show both answer intents, both placement outcomes, exact approval, immutable source, recovery, real PDF download, and no unsupported adoption/compliance/integration statement.
 - [ ] 7.6 [Reviewer] Perform an independent clean-browser release replay and submission-copy review; verify the deployed URL, final PDF, keyboard-only path, evidence links, supported-scope claims, and all P0 definition-of-done items pass.
 - [ ] 7.7 [Lead] Commit the final release evidence, update `docs/v2/STATUS.md` and `artifacts/v2/final-summary.md` with exact commands/results/limitations/risks, and verify the submission uses the already-tested image digest with no foundational change after freeze.
+
+## V2.1 recovery
+
+- [x] Reproduce the sunlight failure and capture production session settings.
+- [x] Implement question-grounded guidance checks before display and playback.
+- [x] Prepare the development corpus and freeze the holdout and release criteria.
+- [x] Implement the voice-first responsive workspace and compact answer editor.
+- [ ] Complete model-backed development and holdout comparisons and browser voice latency checks.
+- [ ] Promote the verified release and replay the workflow at the public URL.
+- [ ] Produce and verify the launch film after the release gates pass.

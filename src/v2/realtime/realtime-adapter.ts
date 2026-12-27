@@ -63,7 +63,12 @@ export type RealtimeNavigationDestination =
   | { kind: "relative"; direction: "next" | "back" };
 
 export type RealtimeEvent =
-  | { id: string; type: "voice_state"; state: VoiceState }
+  | {
+      id: string;
+      type: "voice_state";
+      state: VoiceState;
+      sourceTurnId?: string;
+    }
   | {
       id: string;
       type: "transcript";

@@ -9,6 +9,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 
+import pikepdf
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -176,6 +177,18 @@ def test_normal_application_factory_endpoint_exports_with_openpdf(
         assert exported.status_code == 201, exported.text
         download = client.get(exported.json()["download_url"])
         assert download.status_code == 200
+        with pikepdf.open(BytesIO(download.content)) as document:
+            in_answer = False
+            answer_matrices = []
+            for operands, operator in pikepdf.parse_content_stream(document.pages[0], "BMC EMC Tm"):
+                if operator == pikepdf.Operator("BMC"):
+                    in_answer = operands[0] == pikepdf.Name("/ClarosAnswer")
+                elif operator == pikepdf.Operator("EMC"):
+                    in_answer = False
+                elif in_answer:
+                    answer_matrices.append(tuple(operands[:4]))
+            assert answer_matrices
+            assert all(matrix == (1, 0, 0, 1) for matrix in answer_matrices)
         extracted = "\n".join(
             page.extract_text() or "" for page in PdfReader(BytesIO(download.content)).pages
         )
@@ -247,6 +260,7 @@ def test_normal_application_factory_endpoint_exports_with_openpdf(
         ("oversize", 422, "invalid_export", 5.0),
         ("wrong-coordinate", 422, "invalid_export", 15.0),
         ("wrong-text", 422, "invalid_export", 15.0),
+        ("wrong-appendix", 422, "invalid_export", 15.0),
         ("validator-fail", 422, "invalid_export", 15.0),
     ),
 )
@@ -287,6 +301,10 @@ def test_worker_or_validator_failure_blocks_publication_and_preserves_confirmati
     with TestClient(app) as client:
         assignment = _create(client)
         exact = "The confirmed office answer survives export failure."
+        if mode == "wrong-appendix":
+            # The second entry must not satisfy a missing first entry's text check.
+            exact = " ".join([exact] * 14)
+            _confirm(client, assignment, 1, exact)
         _confirm(client, assignment, 0, exact)
         service._document_timeout_seconds = timeout
         failed = client.post(

@@ -4,11 +4,22 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
-from backend.document import QuestionEvidence, resolve_placement
+from backend.document import (
+    DocumentEngineError,
+    PreflightLimits,
+    QuestionEvidence,
+    resolve_placement,
+)
+from backend.document_execution import AnalysisResult, DocumentProcessExecutor, ground_questions
 from backend.main import create_app
+from backend.semantic.errors import SemanticFailure
+from backend.service import _offline_mapping
+from backend.tests.document.factories import BlockSpec, make_document
 from backend.tests.integration.test_assignment_flow import (
     MUTATION_HEADERS,
     SAMPLE_PDF,
@@ -16,6 +27,112 @@ from backend.tests.integration.test_assignment_flow import (
 )
 
 COMPLETED_SAMPLE_PDF = SAMPLE_PDF.with_name("claros-biology-short-answer-completed.pdf")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "1. Select one: Which is a mammal? A) Dog B) Goldfish",
+        "1. Draw a diagram of the water cycle.",
+        "1. Write a three-paragraph essay about plant cells.",
+        "1. True or false: the earth is flat.",
+    ],
+)
+def test_current_engine_refuses_unsupported_question_kinds(prompt: str) -> None:
+    ir, _ = make_document((BlockSpec("q", "text", (20_000, 20_000, 500_000, 40_000), prompt),))
+    with pytest.raises(DocumentEngineError) as raised:
+        ground_questions(ir, limits=PreflightLimits())
+    assert raised.value.code == "unsupported_question_type"
+
+
+def test_current_engine_keeps_unlabelled_questions_and_separate_labels_distinct() -> None:
+    ir, _ = make_document(
+        (
+            BlockSpec("label", "text", (20_000, 20_000, 35_000, 40_000), "1."),
+            BlockSpec("first", "text", (40_000, 20_000, 350_000, 40_000), "Choose one organ."),
+            BlockSpec("second", "text", (40_000, 50_000, 350_000, 70_000), "What does it do?"),
+        )
+    )
+    questions = ground_questions(ir, limits=PreflightLimits())
+    assert [q.exact_prompt for q in questions] == ["Choose one organ.", "What does it do?"]
+    assert questions[0].context_block_ids == ()
+
+
+@pytest.mark.parametrize("prompt", ["1. What does the graph show?", "2. Why do plants grow?"])
+def test_offline_mapping_refuses_uncertain_context_or_missing_questions(prompt: str) -> None:
+    ir, _ = make_document((BlockSpec("q", "text", (20_000, 20_000, 500_000, 40_000), prompt),))
+    questions = ground_questions(ir, limits=PreflightLimits())
+    with pytest.raises(SemanticFailure, match="semantic_ambiguous"):
+        _offline_mapping(ir, questions)
+
+
+def test_pdf_worker_receives_no_application_secrets(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CLAROS_OPENAI_API_KEY", "test-value")
+    monkeypatch.setenv("CLAROS_COOKIE_SECRET", "test-value")
+    monkeypatch.setenv("CLAROS_REVIEW_TOKEN_SECRET", "test-value")
+    with patch("backend.document_execution.subprocess.Popen") as start:
+        DocumentProcessExecutor()._start_process(tmp_path)
+    environment = start.call_args.kwargs["env"]
+    assert not any(name.startswith("CLAROS_") for name in environment)
+
+
+def test_preview_and_save_agree_at_question_limit_and_with_image_context(tmp_path: Path) -> None:
+    specs = tuple(
+        BlockSpec(str(i), "text", (10_000, y, 300_000, y + 10_000), f"{i}. What is shown?")
+        for i, y in enumerate(range(15_000, 615_000, 15_000), start=1)
+    )
+    ir, blocks = make_document(
+        (
+            *specs,
+            BlockSpec("image", "image", (20_000, 630_000, 320_000, 680_000)),
+            BlockSpec(
+                "extra",
+                "text",
+                (20_000, 700_000, 340_000, 720_000),
+                "Describe what you notice about the diagram.",
+            ),
+        ),
+        source_bytes=SAMPLE_PDF.read_bytes(),
+    )
+    questions = list(ground_questions(ir, limits=PreflightLimits()))
+    questions[0] = questions[0].model_copy(update={"context_block_ids": (blocks["image"].id,)})
+    app = create_app(settings=_settings(tmp_path / "objects"))
+    service = app.state.assignment_service
+    service.document_executor.analyze = AsyncMock(return_value=AnalysisResult(ir, tuple(questions)))
+    with TestClient(app) as client:
+        created = _create_unverified_sample(client)
+        path = f"/api/v2/assignments/{created['assignment_id']}/question-setup"
+        setup = _setup(client, created["assignment_id"])
+        assert len(setup["questions"]) == 40
+        version = {"assignment_version": setup["version"]}
+        selection = {"page_number": 1, "block_ids": [blocks["extra"].id]}
+        preview = client.post(
+            path + "/selection-preview", json={**version, **selection}, headers=MUTATION_HEADERS
+        )
+        added = client.patch(
+            path,
+            json={**version, "operation": {"kind": "add", **selection}},
+            headers=MUTATION_HEADERS,
+        )
+        for response in (preview, added):
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "invalid_question_setup"
+
+        selection["question_id"] = questions[0].question_id
+        preview = client.post(
+            path + "/selection-preview", json={**version, **selection}, headers=MUTATION_HEADERS
+        )
+        assert preview.status_code == 200
+        result = _mutate(
+            client, created["assignment_id"], setup["version"], {"kind": "replace", **selection}
+        )
+        assert result["questions"][0]["prompt"] == preview.json()["exact_prompt"]
+        assert (
+            result["questions"][0]["placement_capability"] == preview.json()["placement_capability"]
+        )
+        manifest = service.manifests.load(created["assignment_id"]).manifest
+        assert manifest.questions[0].context_block_ids == (blocks["image"].id,)
+        assert manifest.questions[0].instruction is None
 
 
 def _create_unverified_sample(client: TestClient) -> dict[str, Any]:
@@ -367,6 +484,18 @@ def test_question_setup_locks_before_answer_can_move_or_export(tmp_path: Path) -
             headers=MUTATION_HEADERS,
         )
         assert candidate.status_code == 200, candidate.text
+        preview = client.post(
+            f"/api/v2/assignments/{assignment_id}/question-setup/selection-preview",
+            json={
+                "assignment_version": candidate.json()["version"],
+                "question_id": first["question_id"],
+                "page_number": 1,
+                "block_ids": [_blocks(client, assignment_id)["blocks"][0]["block_id"]],
+            },
+            headers=MUTATION_HEADERS,
+        )
+        assert preview.status_code == 409
+        assert preview.json()["error"]["code"] == "question_setup_locked"
 
         for operation in (
             {"kind": "remove", "question_id": first["question_id"]},

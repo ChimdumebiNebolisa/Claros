@@ -275,9 +275,19 @@ def _form_field_blocks(pdf_page: pikepdf.Page, metadata: PreflightPage) -> list[
     for sequence, annotation_ref in enumerate(annotations):
         try:
             annotation = cast(pikepdf.Object, annotation_ref)
-            if str(annotation.get("/Subtype", "")) != "/Widget":
-                continue
-            if str(_inherited(annotation, "/FT") or "") != "/Tx":
+            if (
+                str(annotation.get("/Subtype", "")) != "/Widget"
+                or str(_inherited(annotation, "/FT") or "") != "/Tx"
+            ):
+                # An annotation may be drawn after page ink, including a non-text widget.
+                if "/Rect" in annotation:
+                    result.append(
+                        _DraftBlock(
+                            kind="shape",
+                            bbox=_canonical_box_from_pdf_rect(list(annotation["/Rect"]), metadata),
+                            source_sequence=sequence,
+                        )
+                    )
                 continue
             raw_rect = list(annotation.get("/Rect", []))
             flags = int(_inherited(annotation, "/Ff") or 0)
@@ -383,6 +393,53 @@ def _materialize_blocks(
     )
 
 
+def _check_text_visibility(
+    stream: pikepdf.Page | pikepdf.Object,
+    *,
+    resources: pikepdf.Object,
+    inherited: tuple[float, float, int] = (1.0, 1.0, 0),
+    active_forms: frozenset[tuple[int, int]] = frozenset(),
+) -> None:
+    # pdfplumber also extracts text painted with zero opacity or invisible Tr.
+    states = resources.get("/ExtGState", {})
+    xobjects = resources.get("/XObject", {})
+    fill, stroke, mode = inherited
+    stack = []
+    for operands, operator in pikepdf.parse_content_stream(
+        stream, operators="q Q gs Tr Do Tj TJ ' \""
+    ):
+        op = str(operator)
+        if op == "q":
+            stack.append((fill, stroke, mode))
+        elif op == "Q":
+            fill, stroke, mode = stack.pop()
+        elif op == "gs":
+            state = states.get(str(operands[0]))
+            if state is None:
+                raise document_error("unsafe_question_evidence")
+            fill = float(state.get("/ca", fill))
+            stroke = float(state.get("/CA", stroke))
+        elif op == "Tr":
+            mode = int(operands[0])
+        elif op == "Do":
+            form = xobjects.get(str(operands[0]))
+            if form is None:
+                raise document_error("unsafe_question_evidence")
+            if form.get("/Subtype") != "/Form":
+                continue
+            if form.objgen in active_forms or len(active_forms) >= 32:
+                raise document_error("unsafe_question_evidence")
+            # A form inherits the caller's graphics state, then restores it on return.
+            _check_text_visibility(
+                form,
+                resources=form.get("/Resources", resources),
+                inherited=(fill, stroke, mode),
+                active_forms=active_forms | {form.objgen},
+            )
+        elif not ((mode in {0, 2, 4, 6} and fill > 0) or (mode in {1, 2, 5, 6} and stroke > 0)):
+            raise document_error("unsafe_question_evidence")
+
+
 def _extract_pages(preflight: PreflightResult) -> tuple[PhysicalPage, ...]:
     result: list[PhysicalPage] = []
     try:
@@ -400,6 +457,8 @@ def _extract_pages(preflight: PreflightResult) -> tuple[PhysicalPage, ...]:
                 pike_document.pages,
                 strict=True,
             ):
+                if plumber_page.chars:
+                    _check_text_visibility(pike_page, resources=pike_page.resources)
                 drafts = [
                     *_text_lines(plumber_page, metadata),
                     *_form_field_blocks(pike_page, metadata),

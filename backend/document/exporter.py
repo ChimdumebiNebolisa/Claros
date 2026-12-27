@@ -157,8 +157,10 @@ def _source_page_objects_preserved(source_page: object, output_page: object) -> 
     """Verify source content and interactive objects survive additive assembly."""
 
     try:
-        source_content = source_page.get_contents().get_data().strip()  # type: ignore[attr-defined]
-        output_content = output_page.get_contents().get_data()  # type: ignore[attr-defined]
+        source_stream = source_page.get_contents()  # type: ignore[attr-defined]
+        output_stream = output_page.get_contents()  # type: ignore[attr-defined]
+        source_content = source_stream.get_data().strip() if source_stream is not None else b""
+        output_content = output_stream.get_data() if output_stream is not None else b""
         if source_content and source_content not in output_content:
             return False
         for key in ("/Annots",):
@@ -196,6 +198,18 @@ def _validate_output(
     appendix_entries: Sequence[AppendixEntry],
 ) -> None:
     expected_pages = len(document.pages) + appendix.page_count
+    expected_ink: dict[int, list[str]] = {}
+    for plan in plans:
+        if plan.outcome == "reject":
+            raise document_error("invalid_export")
+        if plan.outcome == "inline":
+            if not plan.region or not plan.fit or plan.fit.font_size_mpt < MIN_FONT_SIZE_MPT:
+                raise document_error("invalid_export")
+            if plan.region.page_index >= len(document.pages):
+                raise document_error("invalid_export")
+            expected_ink.setdefault(plan.region.page_index, []).extend(
+                line.text for line in plan.fit.lines
+            )
     try:
         with pikepdf.Pdf.open(io.BytesIO(output_pdf), attempt_recovery=False) as checked:
             if checked.is_encrypted or len(checked.pages) != expected_pages:
@@ -203,6 +217,8 @@ def _validate_output(
         source_reader = PdfReader(io.BytesIO(source_pdf), strict=True)
         output_reader = PdfReader(io.BytesIO(output_pdf), strict=True)
         if len(output_reader.pages) != expected_pages:
+            raise document_error("invalid_export")
+        if (source_reader.get_fields() or {}).keys() != (output_reader.get_fields() or {}).keys():
             raise document_error("invalid_export")
         for page_index, source_page in enumerate(source_reader.pages):
             output_page = output_reader.pages[page_index]
@@ -214,27 +230,23 @@ def _validate_output(
             output_text = output_page.extract_text() or ""
             if not _text_runs_present_in_order(source_text, output_text):
                 raise document_error("invalid_export")
-        output_text_by_page = [(page.extract_text() or "") for page in output_reader.pages]
+            # Review binds each generated line. Matching it anywhere on the page
+            # could incorrectly count an answer already printed in a question.
+            expected = source_text + "".join(expected_ink.get(page_index, ()))
+            if output_text.replace("\n", "") != expected.replace("\n", ""):
+                raise document_error("invalid_export")
+        appendix_text = [
+            page.extract_text() or "" for page in output_reader.pages[len(document.pages) :]
+        ]
     except DocumentEngineError:
         raise
     except Exception as error:
         raise document_error("invalid_export") from error
 
-    for plan in plans:
-        if plan.outcome == "reject":
-            raise document_error("invalid_export")
-        if plan.outcome == "inline":
-            if plan.region is None or plan.fit is None:
-                raise document_error("invalid_export")
-            if plan.fit.font_size_mpt < MIN_FONT_SIZE_MPT:
-                raise document_error("invalid_export")
-            page_text = output_text_by_page[plan.region.page_index]
-            if any(line.text and line.text not in page_text for line in plan.fit.lines):
-                raise document_error("invalid_export")
     appendix_plans = [plan for plan in plans if plan.outcome == "appendix"]
     if not (len(appendix_plans) == len(appendix_entries) == len(appendix.entries)):
         raise document_error("invalid_export")
-    appendix_page_start = len(document.pages)
+    next_page = 0
     for plan, entry, rendered in zip(
         appendix_plans, appendix_entries, appendix.entries, strict=True
     ):
@@ -250,13 +262,24 @@ def _validate_output(
             or not rendered.rendered_answer_lines
         ):
             raise document_error("invalid_export")
-        first_page = appendix_page_start + rendered.first_page_offset
-        final_page = first_page + rendered.page_count
-        if first_page < appendix_page_start or final_page > len(output_text_by_page):
+        final_page = next_page + rendered.page_count
+        if rendered.first_page_offset != next_page or final_page > len(appendix_text):
             raise document_error("invalid_export")
-        actual_text = "\n".join(output_text_by_page[first_page:final_page])
-        if not _text_runs_present_in_order("\n".join(rendered.rendered_answer_lines), actual_text):
+        answer_lines: list[str] = []
+        started = False
+        for page_index in range(next_page, final_page):
+            lines = appendix_text[page_index].splitlines()
+            if not lines or lines.pop() != f"Attached page {page_index + 1}":
+                raise document_error("invalid_export")
+            label = "Exact approved answer" + (" (continued)" if started else "")
+            if label in lines:
+                answer_lines.extend(lines[lines.index(label) + 1 :])
+                started = True
+        if not started or answer_lines != [line for line in rendered.rendered_answer_lines if line]:
             raise document_error("invalid_export")
+        next_page = final_page
+    if next_page != len(appendix_text):
+        raise document_error("invalid_export")
     source_digest_after = sha256_hex(source_pdf)
     if not hmac.compare_digest(source_digest_after, document.source_sha256):
         raise document_error("stale_source")

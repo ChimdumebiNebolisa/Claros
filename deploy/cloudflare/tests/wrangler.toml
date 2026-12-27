@@ -1,0 +1,48 @@
+name = "claros-local-smoke"
+main = "local-worker.mjs"
+compatibility_date = "2026-12-16"
+workers_dev = false
+preview_urls = false
+
+[vars]
+CLAROS_PUBLIC_ORIGIN = "http://127.0.0.1:18787"
+CLAROS_API_ENABLED = "true"
+
+[assets]
+directory = "../../../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[containers]]
+class_name = "LocalClarosContainer"
+scheduling_policy = "durable_object"
+[containers.images.base]
+dockerfile = "../../../Dockerfile"
+
+[[durable_objects.bindings]]
+name = "CLAROS_CONTAINER"
+class_name = "LocalClarosContainer"
+[[durable_objects.bindings]]
+name = "OBJECT_MUTATIONS"
+class_name = "ObjectMutations"
+
+[exports.LocalClarosContainer]
+type = "durable-object"
+storage = "sqlite"
+[exports.ObjectMutations]
+type = "durable-object"
+storage = "sqlite"
+
+[[r2_buckets]]
+binding = "WORKSHEETS"
+bucket_name = "claros-local-smoke"
+
+[[ratelimits]]
+name = "API_RATE"
+namespace_id = "714136"
+simple = { limit = 100, period = 60 }
+
+[dev]
+ip = "127.0.0.1"
+port = 18787

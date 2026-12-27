@@ -38,6 +38,7 @@ from backend.domain import (
     PlacementCapability as DomainPlacementCapability,
 )
 from backend.domain import QuestionState
+from backend.domain.question_types import unsupported_question_type
 
 _ROOT = Path(__file__).resolve().parents[1]
 _MAX_STATUS_BYTES = 16 * 1024
@@ -232,6 +233,12 @@ class DocumentProcessExecutor:
     def _start_process(self, job_root: Path) -> subprocess.Popen[bytes]:
         kwargs: dict[str, object] = {
             "cwd": str(_ROOT),
+            "env": {
+                key: value
+                for key, value in os.environ.items()
+                if key.upper()
+                in {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR"}
+            },
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,
@@ -466,26 +473,23 @@ def ground_questions(
         text_blocks = tuple(
             block for block in page.blocks if block.kind == "text" and block.text is not None
         )
+        if unsupported_question_type("\n".join(block.text for block in text_blocks)):
+            raise document_error("unsupported_question_type")
         for block in text_blocks:
-            if block.text is None:
+            if block.text is None or _QUESTION_LABEL.fullmatch(block.text):
                 continue
             exact_prompt = physical_ir.reconstruct_text((block.id,))
             prefix = _QUESTION_PREFIX.match(exact_prompt)
-            if prefix is None and "?" not in exact_prompt:
-                continue
             label_block = _nearest_question_label(block, text_blocks)
-            if prefix is None and label_block is None:
+            if prefix is None and label_block is None and "?" not in exact_prompt:
                 continue
             label_match = (
                 _QUESTION_LABEL.fullmatch(label_block.text)
                 if label_block is not None and label_block.text is not None
                 else None
             )
-            display_identifier = (
-                prefix.group("label")
-                if prefix is not None
-                else cast(re.Match[str], label_match).group("label")
-            )
+            label = prefix or label_match
+            display_identifier = label.group("label") if label else str(len(candidates) + 1)
             candidates.append(
                 (
                     page,
@@ -494,12 +498,6 @@ def ground_questions(
                     _following_instruction(block, text_blocks),
                 )
             )
-
-    if not candidates:
-        for page in physical_ir.pages:
-            for block in page.blocks:
-                if block.kind == "text" and block.text is not None and "?" in block.text:
-                    candidates.append((page, block, str(len(candidates) + 1), None))
 
     if not candidates:
         raise document_error("ambiguous_question_boundaries")
@@ -515,6 +513,8 @@ def ground_questions(
             context_block_ids=context_block_ids,
         )
         plan = resolve_placement(physical_ir, evidence, "Sample answer")
+        if plan.outcome == "reject":
+            raise document_error(plan.rejection_code or "unsafe_question_evidence")
         questions.append(
             QuestionState(
                 question_id=question_id,
@@ -557,6 +557,12 @@ def _following_instruction(block: Any, text_blocks: tuple[Any, ...]) -> Any | No
     matches = []
     for candidate in text_blocks:
         if candidate.reading_order <= block.reading_order or candidate.text is None:
+            continue
+        if (
+            "?" in candidate.text
+            or _QUESTION_PREFIX.match(candidate.text)
+            or _QUESTION_LABEL.fullmatch(candidate.text)
+        ):
             continue
         if _nearest_question_label(candidate, text_blocks) is not None:
             continue

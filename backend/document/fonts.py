@@ -9,7 +9,7 @@ from pathlib import Path
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
-from backend.document.errors import document_error
+from backend.document.errors import DocumentEngineError, document_error
 
 FONT_ROOT = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "noto-sans"
 REGULAR_FONT_PATH = FONT_ROOT / "NotoSans-Regular.ttf"
@@ -51,3 +51,15 @@ def ensure_supported_text(text: str, *, bold: bool = False) -> None:
         codepoint = ord(character)
         if codepoint not in character_map or character_map[codepoint] == 0:
             raise document_error("unsupported_glyph")
+
+
+def appendix_title(title: str) -> str:
+    """A filename may contain glyphs outside the embedded fonts."""
+    try:
+        ensure_supported_text(title, bold=True)
+        ensure_supported_text(title)
+    except DocumentEngineError as error:
+        if error.code != "unsupported_glyph":
+            raise
+        return "Worksheet"
+    return title

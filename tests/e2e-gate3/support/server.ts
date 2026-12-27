@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { delimiter, join } from "node:path";
 import type { Readable } from "node:stream";
@@ -12,10 +13,13 @@ const launcherPath = join(
   "support",
   "fastapi_server.py",
 );
-const defaultPythonPath =
+const bundledPythonPath =
   process.platform === "win32"
     ? join(repositoryRoot, ".venv", "Scripts", "python.exe")
     : join(repositoryRoot, ".venv", "bin", "python");
+const defaultPythonPath = existsSync(bundledPythonPath)
+  ? bundledPythonPath
+  : "python";
 
 const delay = (milliseconds: number) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -136,6 +140,7 @@ export function inspectPdf(pdfPath: string): {
     encoding: "utf8",
     windowsHide: true,
   });
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
       `Downloaded PDF did not reopen cleanly.\n${result.stderr || result.stdout}`,

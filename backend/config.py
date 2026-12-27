@@ -103,7 +103,7 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "test", "production"] = "development"
-    storage_backend: Literal["local", "gcs"] = "local"
+    storage_backend: Literal["local", "gcs", "r2"] = "local"
     local_storage_path: Path = Path(".local/claros-v2")
     gcs_bucket: str | None = None
     public_origin: str = "http://127.0.0.1:5173"
@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     # headroom before the platform terminates the request.
     request_timeout_seconds: int = Field(default=270, ge=1, le=285)
     upload_rate_limit: int = Field(default=10, ge=1, le=1_000)
+    upload_peer_rate_limit: int | None = Field(default=None, ge=1, le=1_000)
     upload_rate_window_seconds: int = Field(default=3_600, ge=1, le=86_400)
     realtime_rate_limit: int = Field(default=20, ge=1, le=1_000)
     realtime_rate_window_seconds: int = Field(default=60, ge=1, le=3_600)
@@ -175,9 +176,9 @@ class Settings(BaseSettings):
         if self.realtime_engine == "openai" and self.openai_api_key is None:
             raise ValueError("OpenAI Realtime requires CLAROS_OPENAI_API_KEY")
         if self.environment == "production":
-            if self.storage_backend != "gcs":
-                raise ValueError("production requires GCS storage")
-            if not self.gcs_bucket:
+            if self.storage_backend == "local":
+                raise ValueError("production requires GCS or R2 storage")
+            if self.storage_backend == "gcs" and not self.gcs_bucket:
                 raise ValueError("production requires CLAROS_GCS_BUCKET")
             cookie_secret = _validate_signing_secret(
                 self.cookie_secret.get_secret_value(), label="cookie"

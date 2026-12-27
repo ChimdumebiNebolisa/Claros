@@ -92,6 +92,7 @@ export type WorkspaceEvent =
       confirmedAnswers?: Readonly<Record<string, ConfirmedAnswer>>;
       activeQuestionIndex?: number;
       candidate?: Candidate | null;
+      drafts?: readonly Candidate[];
     }
   | { type: "ANALYSIS_FAILED"; error: RecoverableError }
   | { type: "REQUEST_FAILED"; error: RecoverableError }
@@ -123,6 +124,7 @@ export type WorkspaceEvent =
       questionId?: string;
       localRevision?: number;
       contextEpoch?: number;
+      preserveDraft?: boolean;
     }
   | {
       type: "GUIDED_STUDENT_TURN";
@@ -485,6 +487,33 @@ const fixtureTransitions = fixtureScenarios.map((scenario) => ({
   actions: "loadFixtureScenario" as const,
 }));
 
+function matchesReview(
+  context: WorkspaceContext,
+  review = context.review,
+  candidate = context.candidate,
+) {
+  const question = context.assignment?.questions[context.activeQuestionIndex];
+  return Boolean(
+    question &&
+    review &&
+    candidate &&
+    review.questionId === question.id &&
+    candidate.questionId === question.id &&
+    review.candidateId === candidate.id &&
+    review.candidateVersion === candidate.version &&
+    review.exactText === candidate.text &&
+    review.assignmentVersion === context.assignment?.version,
+  );
+}
+
+const reviewVoiceControls = {
+  MICROPHONE_UNAVAILABLE: { actions: "setMicrophoneUnavailable" },
+  VOICE_DISCONNECTED: { actions: "setVoiceDisconnected" },
+  RETRY_VOICE: { actions: "setVoiceReady" },
+  TOGGLE_MUTE: { actions: "toggleMute" },
+  INTERRUPT: { actions: "setVoiceInterrupted" },
+} as const;
+
 export const workspaceMachine = setup({
   types: {
     context: {} as WorkspaceContext,
@@ -493,15 +522,14 @@ export const workspaceMachine = setup({
   guards: {
     hasCandidate: ({ context }) =>
       Boolean(context.candidate?.text.match(/\S/u)),
-    hasCurrentReview: ({ context }) =>
-      Boolean(
-        context.review &&
-        context.candidate &&
-        context.review.candidateId === context.candidate.id &&
-        context.review.candidateVersion === context.candidate.version &&
-        context.review.exactText === context.candidate.text &&
-        context.review.assignmentVersion === context.assignment?.version,
-      ),
+    hasCurrentReview: ({ context }) => matchesReview(context),
+    receivedCurrentReview: ({ context, event }) =>
+      event.type === "REVIEW_READY" &&
+      event.version === context.assignment?.version &&
+      event.candidate.id === context.candidate?.id &&
+      event.candidate.version === context.candidate.version &&
+      event.candidate.text === context.candidate.text &&
+      matchesReview(context, event.review, event.candidate),
     hasConfirmedAnswer: ({ context }) =>
       Object.keys(context.confirmedAnswers).length > 0,
     hasNextQuestion: ({ context }) =>
@@ -515,14 +543,7 @@ export const workspaceMachine = setup({
     hasCurrentExactVoiceConfirmation: ({ context, event }) =>
       event.type === "VOICE_CONFIRMATION" &&
       isCanonicalVoiceConfirmation(event.phrase) &&
-      Boolean(
-        context.review &&
-        context.candidate &&
-        context.review.candidateId === context.candidate.id &&
-        context.review.candidateVersion === context.candidate.version &&
-        context.review.exactText === context.candidate.text &&
-        context.review.assignmentVersion === context.assignment?.version,
-      ),
+      matchesReview(context),
   },
   actions: {
     loadFixtureScenario: assign(({ event }) =>
@@ -539,17 +560,20 @@ export const workspaceMachine = setup({
             confirmedAnswers: event.confirmedAnswers ?? {},
             activeQuestionIndex: event.activeQuestionIndex ?? 0,
             candidate: event.candidate ?? null,
-            drafts: event.candidate
-              ? {
-                  [event.candidate.questionId]: {
-                    text: event.candidate.text,
-                    origin: event.candidate.origin,
+            drafts: Object.fromEntries(
+              (event.drafts ?? (event.candidate ? [event.candidate] : [])).map(
+                (candidate) => [
+                  candidate.questionId,
+                  {
+                    text: candidate.text,
+                    origin: candidate.origin,
                     localRevision: 0,
                     dirty: false,
-                    acknowledgedCandidate: event.candidate,
+                    acknowledgedCandidate: candidate,
                   },
-                }
-              : {},
+                ],
+              ),
+            ),
             error: null,
           }
         : {
@@ -581,7 +605,9 @@ export const workspaceMachine = setup({
               })),
             }
           : null,
-        activeQuestionIndex: 0,
+        activeQuestionIndex: context.questionSetup?.verified
+          ? context.activeQuestionIndex
+          : 0,
         error: null,
       };
     }),
@@ -702,12 +728,20 @@ export const workspaceMachine = setup({
     setPersistedCandidate: assign(({ context, event }) => {
       if (event.type !== "CANDIDATE_PERSISTED") return {};
       const questionId = event.questionId ?? event.candidate.questionId;
+      if (
+        event.candidate.questionId !== questionId ||
+        !context.assignment ||
+        event.version < context.assignment.version ||
+        !context.assignment.questions.some((item) => item.id === questionId)
+      )
+        return {};
       const draft = context.drafts[questionId];
       const isCurrentDraft =
+        !event.preserveDraft &&
         context.assignment?.questions[context.activeQuestionIndex]?.id ===
           questionId &&
         (event.localRevision === undefined ||
-          draft?.localRevision === event.localRevision) &&
+          (draft?.localRevision ?? 0) === event.localRevision) &&
         (event.contextEpoch === undefined ||
           context.contextEpoch === event.contextEpoch);
       return {
@@ -1065,7 +1099,6 @@ export const workspaceMachine = setup({
       assignment: context.assignment ?? cloneAssignment(),
       activeQuestionIndex: context.assignment ? context.activeQuestionIndex : 0,
       path: "conversation" as const,
-      candidate: null,
       originalCandidate: null,
       suggestion: null,
       rephraseId: null,
@@ -1104,7 +1137,11 @@ export const workspaceMachine = setup({
     LOAD_FIXTURE_SCENARIO: fixtureTransitions,
     REQUEST_FAILED: { actions: "setError" },
     CANDIDATE_PERSISTED: { actions: "setPersistedCandidate" },
-    REVIEW_READY: { target: ".exactReview", actions: "setServerReview" },
+    REVIEW_READY: {
+      guard: "receivedCurrentReview",
+      target: ".exactReview",
+      actions: "setServerReview",
+    },
     REVISION_READY: {
       target: ".conversation",
       actions: "applyServerRevision",
@@ -1451,6 +1488,11 @@ export const workspaceMachine = setup({
     exactReview: {
       id: "claros-v2-exact-review",
       on: {
+        ...reviewVoiceControls,
+        CONTINUE_BY_TYPING: {
+          target: "conversation",
+          actions: ["clearReview", "setVoiceReady"],
+        },
         CHANGE_ANSWER: [
           {
             guard: "cameFromGuided",
@@ -1478,6 +1520,7 @@ export const workspaceMachine = setup({
     answerAdded: {
       id: "claros-v2-answer-added",
       on: {
+        ...reviewVoiceControls,
         CONTINUE_TO_NEXT: [
           {
             guard: "hasNextQuestion",

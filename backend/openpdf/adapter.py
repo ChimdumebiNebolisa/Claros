@@ -27,6 +27,7 @@ from pydantic import ValidationError
 from backend.document import ConfirmedAnswerForExport, DocumentEngineError, resolve_placement
 from backend.document.errors import document_error
 from backend.document.exporter import DocumentExportManifest, ExportAnswerManifest
+from backend.document.fonts import appendix_title
 from backend.document.geometry import PlacementPlan
 from backend.document.models import PhysicalDocumentIR, sha256_hex
 from backend.document_execution import (
@@ -196,8 +197,10 @@ class OpenPdfWorkerExportEngine:
             raise OpenPdfConfigurationError(error.safe_message) from error
         java = _resolve_executable(self._runtime.java_command, "Java 21")
         qpdf = self._qpdf_path()
+        probe_env = _safe_environment()
         java_result = subprocess.run(  # noqa: S603
             [str(java), "-version"],
+            env=probe_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -210,6 +213,7 @@ class OpenPdfWorkerExportEngine:
             raise OpenPdfConfigurationError("OpenPDF export requires Java 21 or newer")
         qpdf_result = subprocess.run(  # noqa: S603
             [str(qpdf), "--version"],
+            env=probe_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -399,7 +403,6 @@ class OpenPdfWorkerExportEngine:
             while process.poll() is None:
                 peak_rss = _max_optional(peak_rss, _process_rss(process.pid))
                 if time.monotonic() >= deadline:
-                    _kill_process(process)
                     raise DocumentExecutionTimeout("OpenPDF process exceeded its deadline")
                 time.sleep(0.01)
             peak_rss = _max_optional(peak_rss, _process_rss(process.pid))
@@ -578,7 +581,7 @@ def _build_job(
                     lines=tuple(
                         GeneratedLine(
                             text=line.text,
-                            separator_after=cast(Any, line.separator_after),
+                            separator_after=line.separator_after,
                             x_mpt=line.x_mpt,
                             baseline_y_mpt=line.baseline_y_mpt,
                             font_size_mpt=plan.fit.font_size_mpt,
@@ -599,7 +602,7 @@ def _build_job(
                     placement_classification="appendix",
                     page_number=source_page,
                     continuation=ContinuationInstruction(
-                        worksheet_title=worksheet_title,
+                        worksheet_title=appendix_title(worksheet_title),
                         source_question=exact_question,
                         source_page_number=source_page,
                         paragraphs=paragraphs,
@@ -752,14 +755,15 @@ def _read_bounded(path: Path, maximum: int) -> bytes:
         raise DocumentExecutionFailure("bounded artifact is unavailable") from error
 
 
-def _safe_environment(job_root: Path) -> dict[str, str]:
+def _safe_environment(job_root: Path | None = None) -> dict[str, str]:
     allowed = {
         key: value
         for key, value in os.environ.items()
         if key.upper() in {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "JAVA_HOME"}
     }
-    allowed["TMP"] = str(job_root / "tmp")
-    allowed["TEMP"] = str(job_root / "tmp")
+    if job_root is not None:
+        allowed["TMP"] = str(job_root / "tmp")
+        allowed["TEMP"] = str(job_root / "tmp")
     allowed["NO_PROXY"] = "*"
     return allowed
 

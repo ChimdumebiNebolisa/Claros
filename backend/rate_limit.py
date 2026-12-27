@@ -50,37 +50,21 @@ class SlidingWindowRateLimiter:
             raise ValueError("rate-limit scope and subject are required")
         if limit < 1 or window_seconds < 1:
             raise ValueError("rate-limit bounds must be positive")
-        now = self._clock()
         key = hmac.new(
             self._secret,
             f"{scope}\0{subject}".encode(),
             hashlib.sha256,
         ).hexdigest()
-        cutoff = now - window_seconds
         with self._lock:
+            now = self._clock()
             if key not in self._events and len(self._events) >= self._max_keys:
-                self._prune(cutoff)
-                if len(self._events) >= self._max_keys:
-                    oldest_key = min(
-                        self._events,
-                        key=lambda item: self._events[item][-1],
-                    )
-                    self._events.pop(oldest_key)
+                # Each request keeps its own expiry. A short owner window must
+                # never be used to prune a longer service-wide quota.
+                earliest = min(self._events, key=lambda item: self._events[item][-1])
+                self._events.pop(earliest)
             events = self._events.setdefault(key, deque())
-            while events and events[0] <= cutoff:
+            while events and events[0] <= now:
                 events.popleft()
             if len(events) >= limit:
                 raise RateLimitExceeded("request rate exceeded")
-            events.append(now)
-
-    def _prune(self, cutoff: float) -> None:
-        empty: list[str] = []
-        for key, events in self._events.items():
-            while events and events[0] <= cutoff:
-                events.popleft()
-            if not events:
-                empty.append(key)
-        for key in empty:
-            self._events.pop(key, None)
-            if len(self._events) <= self._max_keys:
-                break
+            events.append(now + window_seconds)

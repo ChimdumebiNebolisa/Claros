@@ -19,6 +19,7 @@ export type ApiRevision = ApiSchemas["BeginRevisionResponse"];
 export type ApiExport = ApiSchemas["ExportResponse"];
 export type ApiRephrase = ApiSchemas["RephraseResponse"];
 export type ApiRealtimeCredential = ApiSchemas["RealtimeCredentialResponse"];
+export type ApiGuidanceRequest = ApiSchemas["GuidanceRequest"];
 export type ApiQuestionSetup = ApiSchemas["QuestionSetupResponse"];
 export type ApiQuestionBlocks = ApiSchemas["QuestionBlocksResponse"];
 export type ApiQuestionSelectionPreview =
@@ -49,6 +50,18 @@ const fallbackError: RecoverableError = {
   message: "Claros could not complete that action. Try again.",
   recoverable: true,
 };
+
+export function checkGuidance(
+  assignmentId: string,
+  questionId: string,
+  body: ApiGuidanceRequest,
+  signal: AbortSignal,
+) {
+  return requestJson<ApiSchemas["GuidanceResponse"]>(
+    `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/guidance`,
+    { method: "POST", body: JSON.stringify(body), signal },
+  );
+}
 
 async function requestJson<T>(
   input: string,
@@ -120,6 +133,7 @@ export type HydratedAssignment = {
   confirmedAnswers: Readonly<Record<string, ConfirmedAnswer>>;
   activeQuestionIndex: number;
   candidate: Candidate | null;
+  drafts: readonly Candidate[];
   status: ApiAssignment["status"];
 };
 
@@ -136,12 +150,15 @@ export function mapAssignment(payload: ApiAssignment): HydratedAssignment {
     );
   }
   const confirmedAnswers: Record<string, ConfirmedAnswer> = {};
+  const drafts: Candidate[] = [];
   const questionPayloads = payload.questions ?? [];
   const questions = questionPayloads.map((question) => {
     if (question.confirmed_answer) {
       confirmedAnswers[question.question_id] = mapConfirmedAnswer(
         question.confirmed_answer,
       );
+    } else if (question.candidate?.question_id === question.question_id) {
+      drafts.push(mapCandidate(question.candidate));
     }
     return {
       id: question.question_id,
@@ -165,9 +182,6 @@ export function mapAssignment(payload: ApiAssignment): HydratedAssignment {
   }
   if (activeQuestionIndex < 0) activeQuestionIndex = 0;
   const activeQuestionPayload = questionPayloads[activeQuestionIndex];
-  const activeCandidate = activeQuestionPayload?.confirmed_answer
-    ? null
-    : activeQuestionPayload?.candidate;
 
   return {
     assignment: {
@@ -181,7 +195,11 @@ export function mapAssignment(payload: ApiAssignment): HydratedAssignment {
     },
     confirmedAnswers,
     activeQuestionIndex,
-    candidate: activeCandidate ? mapCandidate(activeCandidate) : null,
+    candidate:
+      drafts.find(
+        (draft) => draft.questionId === activeQuestionPayload?.question_id,
+      ) ?? null,
+    drafts,
     status: payload.status,
   };
 }

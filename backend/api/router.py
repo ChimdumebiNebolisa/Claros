@@ -19,6 +19,8 @@ from backend.api.models import (
     CreateExportRequest,
     ErrorEnvelope,
     ExportResponse,
+    GuidanceRequest,
+    GuidanceResponse,
     PageContextResponse,
     QuestionBlocksResponse,
     QuestionSelectionPreviewRequest,
@@ -332,6 +334,24 @@ async def create_candidate(
     )
     set_version_etag(response, result.version)
     return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/guidance",
+    response_model=GuidanceResponse,
+    operation_id="check_guidance",
+    responses=error_responses,
+)
+async def check_guidance(
+    assignment_id: str,
+    question_id: str,
+    body: GuidanceRequest,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+) -> GuidanceResponse:
+    return await service.check_guidance(
+        assignment_id=assignment_id, question_id=question_id, body=body, owner_cookie=owner_cookie
+    )
 
 
 @router.post(

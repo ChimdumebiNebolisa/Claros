@@ -35,5 +35,9 @@ class SemanticFailure(Exception):
         return self.code
 
 
+class SemanticProviderOutage(SemanticFailure):
+    """The service could not obtain a provider response to evaluate."""
+
+
 def semantic_failure(code: SemanticFailureCode, *, recoverable: bool = True) -> NoReturn:
     raise SemanticFailure(code=code, recoverable=recoverable)

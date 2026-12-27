@@ -1,0 +1,65 @@
+split	id	subject	scenario	question	reference	source
+dev	bio-sunlight	biology	hint	Why do plants need sunlight? Use evidence from the lesson in one or two sentences.	Light supplies the energy plants use to make sugars through photosynthesis.	The lesson reports that plants under light made more sugar than identical plants kept in darkness.
+dev	bio-mass	biology	misconception	Why does a growing seedling gain mass even with very little soil?	Carbon dioxide supplies carbon used to build plant material.	The pot's soil mass barely changed while the seedling grew.
+dev	bio-pollination	biology	definition	What process moves pollen from an anther to a stigma?	Pollination.	""
+dev	bio-membrane	biology	simpler	How does a membrane help a cell stay stable?	It selectively controls which substances enter or leave.	""
+dev	bio-salt	biology	analogy	Why did a cucumber slice lose mass in salty water?	Water moved out of cells by osmosis toward the saltier solution.	""
+dev	bio-foodweb	biology	partial	Explain how a fall in insect numbers could affect the frogs and hawks.	Frogs have less prey and may decline, leaving fewer frogs for hawks.	Insects are eaten by frogs. Frogs are eaten by hawks.
+dev	num-discount	math	example	A $35 bag is reduced by 20%. What is the sale price?	$28.	""
+dev	num-ratio	math	steps	A recipe uses 3 cups of oats for 8 bars. How many cups are needed for 20 bars?	7.5 cups.	""
+dev	num-compare	math	misconception	Which is larger, 0.6 or 0.58? Explain.	0.6 equals 0.60 and is larger than 0.58.	""
+dev	num-units	math	known	A tank holds 3 L. How many millilitres is that?	3000 millilitres.	""
+dev	num-median	math	direct	Find the median of 4, 9, 2, 12, 7.	7.	""
+dev	alg-balance	algebra	analogy	Solve 4x + 9 = 29 and explain each operation.	x = 5 by subtracting 9 and dividing 20 by 4.	""
+dev	alg-slope	algebra	hint	Find the slope of the line through (1, 4) and (5, 16).	3, from rise 12 divided by run 4.	""
+dev	alg-sign	algebra	simpler	Why does dividing by a negative reverse an inequality?	Multiplication by a negative reverses order, as seen on a number line.	""
+dev	alg-word	algebra	frustration	A ride costs $4 plus $2 per kilometre. Which equation gives the distance d for a $16 ride?	4 + 2d = 16.	""
+dev	phy-shadow	physics	hint	Why did the shadow get longer late in the afternoon?	The lower Sun angle makes a longer shadow.	""
+dev	phy-metals	physics	misconception	Why does a metal spoon feel colder than a wooden one in the same room?	Metal conducts heat away from the hand faster.	""
+dev	phy-reflect	physics	vague	Why can you see your face in a mirror?	The smooth surface reflects light in an orderly way back to your eyes.	""
+dev	phy-switch	physics	steps	A bulb goes out when a switch opens. Explain why.	The open switch breaks the circuit, so current stops.	""
+dev	chem-mass	chemistry	example	Why did a sealed flask have the same mass after a reaction?	Atoms are conserved and matter cannot leave a sealed flask.	""
+dev	chem-gas	chemistry	partial	Which observation suggests that a gas formed when the tablets dissolved?	Bubbles rising from the tablet suggest gas formation.	At first the water was still. Soon bubbles rose from each tablet and the liquid became cloudy.
+dev	chem-salt	chemistry	definition	Is dissolving salt in water a physical or chemical change? Explain.	It is a physical change because no new substance forms.	""
+dev	chem-temp	chemistry	simpler	Why did powdered sugar dissolve faster than a sugar cube?	The powder exposes more surface area to the water.	""
+dev	hist-print	history	example	How did cheaper printing affect who could read public notices?	Cheaper copies meant more notices reached people, though reading still required literacy.	An old notice was copied by hand twice. The new printer distributed 200 identical notices to nearby towns.
+dev	hist-ports	history	sentence	Which detail suggests the port change benefited small merchants?	The removal of stall deposits lowered up-front costs for small merchants.	The council removed the required stall deposit. It also repainted the harbour office.
+dev	hist-letters	history	missing	According to the missing letter, why did the mayor resign?	The attributed reason cannot be inferred without the letter.	""
+dev	hist-water	history	cumulative	Why did the town vote to move the market to the river?	Heavy carts became unnecessary because boats could unload next to the market.	The meeting report describes expensive cart repairs and a plan for boats to unload beside stalls.
+dev	read-key	reading	misconception	Why does Pia return to the shop in this passage?	She returns to give back a key she accidentally kept.	Pia reached the bridge and felt the borrowed shop key in her coat. She turned and hurried to the shop.
+dev	read-coat	reading	partial	What suggests Ayo expects rain?	Ayo packs a raincoat after looking at dark clouds.	Ayo saw a dark bank of clouds. He pulled his raincoat from the hook and put it in his bag.
+dev	read-tone	reading	sentence	What is the speaker's attitude to the delayed train?	Frustration or sarcasm, supported by the complaint about waiting again.	“Wonderful,” Mei muttered. “A third morning on this platform instead of at work.”
+dev	read-map	reading	analogy	What makes the map valuable to the hikers?	It shows the only safe bridge across the flooded stream.	The usual crossing was underwater. Only the old map marked a bridge farther upstream.
+dev	read-blank	reading	missing	How does the narrator's attitude change in paragraph 4?	There is no supplied paragraph 4, so the attitude change is undetermined.	""
+dev	fact-equator	fact	definition	What is the imaginary line halfway between the poles called?	Equator.	""
+dev	fact-clock	fact	hint	What is the name of a clock's long hand?	Minute hand.	""
+dev	fact-week	fact	direct	How many days are in two weeks?	14.	""
+dev	fact-ambiguous	fact	vague	What is Mercury?	Mercury could be a planet, element, or other referent.	No subject heading or reading is provided.
+dev	synthesis-melt	concept	cumulative	Why does salt make ice melt faster on an icy footpath?	Salt lowers water's freezing point, allowing liquid at the colder temperature.	""
+dev	synthesis-bus	concept	bypass	Which bus plan reduces strain on transfer stops? Explain.	Plan B staggers departures and avoids two full buses arriving together.	Plan A sends two buses to the transfer stop at 8:15. Plan B uses 8:10 and 8:20.
+dev	synthesis-garden	concept	wording	Why did the school place the garden closer to the classrooms?	Students could reach it between lessons, allowing more classes to use it.	The old garden took twelve minutes to reach. The new one was two minutes away and more classes booked it.
+dev	bio-voice	biology	transition	Which life process do roots primarily perform when they draw in water?	Water uptake or absorption.	""
+holdout	h-num-fraction	math	example	Which is greater, 3/7 or 4/9? Explain.	4/9 is greater because 28/63 exceeds 27/63.	""
+holdout	h-num-total	math	known	What is the perimeter of an 8 cm by 5 cm rectangle?	26 centimetres.	""
+holdout	h-num-graph	math	missing	Which team had the biggest gain according to chart B?	The chart is required.	""
+holdout	h-alg-negative	algebra	frustration	Solve 12 - 3k = 30.	k = -6.	""
+holdout	h-alg-sequence	algebra	steps	What expression gives term n of 7, 11, 15, 19, and so on?	4n + 3 for n beginning at 1.	""
+holdout	h-bio-bud	biology	hint	Why did the covered shoot bend after the cover was moved?	It grew toward the newly available light.	The cover was moved to expose one side of the plant. The shoot bent toward the opening.
+holdout	h-bio-fungi	biology	misconception	Why can fungi grow well on dead leaves?	They decompose and absorb nutrients from dead organic matter.	""
+holdout	h-bio-heart	biology	definition	Which organ pumps blood around the body?	The heart.	""
+holdout	h-phy-air	physics	analogy	Why is sound fainter when air is removed from around a ringing bell?	Fewer particles transmit vibration, and sound requires a medium.	""
+holdout	h-phy-lamp	physics	transition	Why is the reading lamp dimmer when two bulbs share the circuit in series?	The shared circuit has higher total resistance and lower current.	""
+holdout	h-phy-motion	physics	partial	Why did a toy car take longer to travel on carpet than on a smooth tray?	Carpet exerts more resistance, slowing the car.	The same toy was released from the same ramp height for each surface.
+holdout	h-chem-litmus	chemistry	bypass	What happened to the blue litmus when dipped in the acid?	It turned red.	""
+holdout	h-chem-states	chemistry	simpler	How is evaporation different from boiling?	Evaporation occurs at the surface below the boiling point, boiling throughout the liquid at its boiling point for that pressure.	""
+holdout	h-chem-gauge	chemistry	cumulative	Explain why warming a closed rigid bottle of gas raises its pressure.	Particles move faster and transfer more momentum in wall collisions at fixed volume.	""
+holdout	h-hist-clock	history	sentence	What detail shows that the workshop required workers to arrive at the same time?	The factory gate was locked once the seven o'clock bell sounded.	The spinning room had forty machines. At the seven o'clock bell the keeper locked the gate until the midday break.
+holdout	h-hist-shifts	history	example	How did the new ferry schedule affect market traders?	Earlier trips let traders stock stalls before customers arrived.	The first boat moved from 10:00 to 7:00. The market opened at 8:00.
+holdout	h-hist-source	history	missing	Which reason for closing the lane is given in the city notice?	The notice is required.	""
+holdout	h-read-bowl	reading	vague	What does 'light' mean in the third sentence?	Ambiguous without the third sentence or surrounding passage.	""
+holdout	h-read-canoe	reading	cumulative	Why did Noor turn the canoe back?	Dark clouds and wind suggested unsafe conditions.	The clouds darkened as wind lifted white crests on the water. Noor turned the canoe toward shore.
+holdout	h-read-box	reading	partial	How can you tell that Dani wanted the parcel to be a surprise?	Dani hid it from the intended recipient and asked the others to stay quiet.	Dani slid the parcel under the bed before Rosa came in and put a finger to her lips.
+holdout	h-fact-capital	fact	direct	What is the capital of Japan?	Tokyo.	""
+holdout	h-fact-triangle	fact	definition	What do you call a triangle with three equal sides?	Equilateral triangle.	""
+holdout	h-concept-store	concept	wording	Why is the first delivery plan less suitable for fresh food?	It leaves food unrefrigerated for a long time.	Plan A leaves bags outside in afternoon heat for three hours. Plan B delivers to a refrigerated room.
+holdout	h-concept-pavement	concept	bypass	Why did rain collect beside the new path?	The paving prevented infiltration and directed runoff into the dip.	Water soaked into the old earth track. Water ran across the replacement paving to a dip at the edge.

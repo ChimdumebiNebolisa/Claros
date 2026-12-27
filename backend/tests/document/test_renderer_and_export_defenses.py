@@ -9,6 +9,7 @@ from typing import Any
 
 import pikepdf
 import pytest
+from pypdf import PdfReader
 
 from backend.document import (
     ConfirmedAnswerForExport,
@@ -163,7 +164,7 @@ def test_inline_overlay_requires_a_real_pdf_from_renderer(
     )
 
 
-def test_appendix_wraps_bold_headings_and_rejects_unbreakable_content() -> None:
+def test_appendix_wraps_bold_headings_and_long_tokens() -> None:
     entry = AppendixEntry(
         question_id="q1",
         display_identifier="Question 1 with a descriptive identifier",
@@ -179,48 +180,27 @@ def test_appendix_wraps_bold_headings_and_rejects_unbreakable_content() -> None:
     assert wrapped.page_count >= 1
     assert wrapped.pdf_bytes.startswith(b"%PDF-")
 
-    _assert_code(
-        "invalid_export",
-        lambda: render_appendix((entry,), "W" * 1_000),
-    )
-    _assert_code(
-        "invalid_export",
-        lambda: render_appendix((replace(entry, exact_answer="W" * 1_000),), "Worksheet"),
-    )
+    long_token = "W" * 1_000
+    wrapped = render_appendix((replace(entry, exact_answer=long_token),), "Worksheet")
+    assert "".join(wrapped.entries[0].rendered_answer_lines) == long_token
 
 
-def test_long_source_question_uses_continuation_page_without_losing_answer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_long_source_question_uses_continuation_page_without_losing_answer() -> None:
+    source_lines = [f"Grounded source line {index:03}" for index in range(42)]
     entry = AppendixEntry(
         question_id="q1",
         display_identifier="Question 1",
-        exact_question="synthetic-long-question",
+        exact_question="\n".join(source_lines),
         source_page_number=1,
         exact_answer="The exact answer survives question pagination.",
         placement_hash="a" * 64,
     )
-    from backend.document import renderer
-
-    original = renderer._wrapped_lines
-    question_calls = 0
-
-    def controlled_wrap(text: str, width: float, font: str, size: float) -> list[str]:
-        nonlocal question_calls
-        if text == entry.exact_question:
-            question_calls += 1
-            if question_calls == 1:
-                return [f"Grounded source line {index}" for index in range(42)]
-            return ["Grounded source question continued"]
-        return original(text, width, font, size)
-
-    monkeypatch.setattr(renderer, "_wrapped_lines", controlled_wrap)
     result = render_appendix((entry,), "Worksheet")
-
-    assert result.page_count == 2
-    assert result.entries[0].rendered_answer_lines == (
-        "The exact answer survives question pagination.",
-    )
+    pages = PdfReader(io.BytesIO(result.pdf_bytes)).pages
+    assert len(pages) == result.page_count == 2
+    text = "\n".join(page.extract_text() for page in pages)
+    assert all(text.count(line) == 1 for line in source_lines)
+    assert text.count(entry.exact_answer) == 1
 
 
 def test_derivative_assembly_rejects_page_mismatch_missing_region_and_bad_appendix(
@@ -406,6 +386,18 @@ def test_export_validator_rejects_invalid_plan_shapes_and_missing_inline_text(
             output_pdf=case.worksheet.source,
             document=case.worksheet.document,
             plans=(plan,),
+            appendix=empty,
+            appendix_entries=(),
+        ),
+    )
+    printed = resolve_placement(case.worksheet.document, case.worksheet.questions[0], "sunlight")
+    _assert_code(
+        "invalid_export",
+        lambda: _validate_output(
+            source_pdf=case.worksheet.source,
+            output_pdf=case.worksheet.source,
+            document=case.worksheet.document,
+            plans=(printed,),
             appendix=empty,
             appendix_entries=(),
         ),

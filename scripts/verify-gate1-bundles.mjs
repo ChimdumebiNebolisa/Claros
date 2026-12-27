@@ -60,10 +60,12 @@ const emittedJavaScript = (
 for (const fakeOnlyMarker of [
   "Plants need sunlight because light energy helps them make food.",
   "fixture-operation-",
+  "/api/v1/",
+  ".legacy-root",
 ]) {
   if (emittedJavaScript.includes(fakeOnlyMarker)) {
     throw new Error(
-      `The production bundle contains Gate 2 fake Realtime fixture text: ${fakeOnlyMarker}`,
+      `The production bundle contains test fixtures or retired code: ${fakeOnlyMarker}`,
     );
   }
 }

@@ -16,28 +16,115 @@ const supportedWorksheet = join(
 test("landing CTA reaches the real application without loading document or Realtime code", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
 
   await page.goto("/");
   await expect(
     page.getByRole("heading", {
-      name: "Think it. Say it. Put it on the page.",
+      name: "Finish worksheets in your own words.",
     }),
   ).toBeVisible();
+  const artwork = page.locator('img[src="/images/claros-paper-hero.webp"]');
+  await expect(artwork).toBeInViewport({ ratio: 0.5 });
+  await expect
+    .poll(() =>
+      artwork.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
   expect(
     requests.filter((url) => /(?:pdfium|embedpdf|realtime)/iu.test(url)),
   ).toEqual([]);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
-  await page
-    .getByRole("link", { name: /Try Claros/ })
-    .first()
-    .click();
+  const tryClaros = page.getByRole("link", { name: "Try Claros" }).first();
+  await expect(tryClaros).toBeInViewport({ ratio: 1 });
+  await tryClaros.click();
   await expect(page).toHaveURL("/app");
   await expect(
     page.getByRole("heading", { level: 1, name: "Bring in a worksheet." }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Try the biology sample" }),
+  ).toBeVisible();
+});
+
+test("landing paper motion follows the reduced-motion preference", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+
+  const hero = page.locator('img[src="/images/claros-paper-hero.webp"]');
+  const nearLayer = page.locator(".claros-hero-layer-near");
+  const farLayer = page.locator(".claros-hero-layer-far");
+  const workflow = page.locator(".claros-workflow-art").first();
+  const fold = page.locator(
+    'img[src="/images/claros-paper-accessibility.webp"]',
+  );
+  const closingFold = page.locator('img[src="/images/claros-paper-cta.webp"]');
+  const heroFrame = page.locator(".claros-paper-hero");
+  const measureHeroEdges = () =>
+    heroFrame.evaluate((frame) => {
+      const { left, right } = frame.getBoundingClientRect();
+      return { left, rightInset: document.documentElement.clientWidth - right };
+    });
+
+  expect(await measureHeroEdges()).toEqual({ left: 0, rightInset: 0 });
+  await expect(heroFrame.getByRole("button")).toHaveCount(0);
+  await expect(hero).toHaveCSS("animation-name", "none");
+  await expect(hero).toHaveCSS("transform", "none");
+  await expect(nearLayer).toHaveCSS("animation-iteration-count", "infinite");
+  await expect(farLayer).toHaveCSS("animation-iteration-count", "infinite");
+  const [farTravel, nearTravel] = await heroFrame
+    .locator(".claros-hero-layer-far, .claros-hero-layer-near")
+    .evaluateAll((layers) =>
+      layers.map((layer) => {
+        const [drift] = layer.getAnimations();
+        const initialTime = drift.currentTime;
+        const xAt = (time: number) => {
+          drift.currentTime = time;
+          return new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41;
+        };
+        const travel = xAt(1_000) - xAt(0);
+        drift.currentTime = initialTime;
+        return travel / document.documentElement.clientWidth;
+      }),
+    );
+  expect(farTravel).toBeLessThan(-0.075);
+  expect(nearTravel).toBeGreaterThan(0.105);
+  await expect(workflow).toHaveCSS("animation-name", "claros-workflow-rise");
+  await expect(workflow).toHaveCSS("translate", "0px 22px");
+  await expect(fold).toHaveCSS("animation-name", "claros-ribbon-flex");
+  await expect(closingFold).toHaveCSS("animation-name", "claros-corner-flex");
+
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("button", { name: /motion/i })).toHaveCount(0);
+  await expect(nearLayer).toHaveCSS("animation-play-state", "running");
+  await expect(farLayer).toHaveCSS("animation-play-state", "running");
+
+  await page.getByRole("link", { name: "How it works", exact: true }).click();
+  await expect(workflow).toBeInViewport();
+  await expect(workflow).toHaveCSS("translate", /^0px(?: 0px)?$/);
+  await workflow.hover();
+  await expect(workflow.locator("img")).toHaveCSS("scale", "1.055");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(hero).toHaveCSS("animation-name", "none");
+  await expect(nearLayer).toHaveCSS("animation-name", "none");
+  await expect(farLayer).toHaveCSS("animation-name", "none");
+  await expect(workflow).toHaveCSS("animation-name", "none");
+  await expect(workflow.locator("img")).toHaveCSS("scale", "none");
+  await expect(fold).toHaveCSS("animation-name", "none");
+  await expect(closingFold).toHaveCSS("animation-name", "none");
+
+  const start = page.getByRole("link", { name: "Try Claros" }).first();
+  await start.focus();
+  await expect(start.locator("svg")).toHaveCSS("translate", "none");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await measureHeroEdges()).toEqual({ left: 0, rightInset: 0 });
 });
 
 test("sample selection creates a real assignment and opens one conversation", async ({
@@ -49,11 +136,20 @@ test("sample selection creates a real assignment and opens one conversation", as
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
   await expect(page.getByLabel("Conversation workspace")).toBeVisible();
   await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Why do plants need sunlight?",
+    }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
     page.getByRole("textbox", { name: "Message Claros" }),
   ).toBeVisible();
   await expect(
+    page.getByRole("button", { name: "Start speaking" }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
     page.getByRole("textbox", { name: "Proposed answer" }),
-  ).toBeVisible();
+  ).toBeInViewport({ ratio: 1 });
   await expect(
     page.getByRole("button", { name: "Start a guided conversation" }),
   ).toHaveCount(0);
@@ -96,6 +192,19 @@ test("mobile worksheet dialog restores focus, reflows, and remains accessible", 
   const created = await createSample(page);
   await page.getByRole("button", { name: "Looks right. Start" }).click();
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Why do plants need sunlight?",
+    }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("textbox", { name: "Proposed answer" }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("button", { name: "Start speaking" }),
+  ).toBeInViewport({ ratio: 1 });
 
   const viewWorksheet = page
     .locator(".v2-mobile-document-action")

@@ -173,25 +173,25 @@ for (const [name, route, heading] of scenarios) {
 await capture(
   "marketing",
   "/",
-  "Think it. Say it. Put it on the page.",
+  "Finish worksheets in your own words.",
   "desktop",
 );
 await capture(
   "marketing",
   "/",
-  "Think it. Say it. Put it on the page.",
+  "Finish worksheets in your own words.",
   "tablet",
 );
 await capture(
   "marketing",
   "/",
-  "Think it. Say it. Put it on the page.",
+  "Finish worksheets in your own words.",
   "compact-tablet",
 );
 await capture(
   "marketing",
   "/",
-  "Think it. Say it. Put it on the page.",
+  "Finish worksheets in your own words.",
   "mobile",
 );
 

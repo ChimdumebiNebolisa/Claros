@@ -15,7 +15,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    allowedHosts: true,
     headers: {
       "Content-Security-Policy":
         "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: https://api.openai.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self' https://replit.com https://*.replit.com",
