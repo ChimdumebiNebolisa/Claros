@@ -55,7 +55,7 @@ class NoiseReductionRequest(CredentialModel):
 class TurnDetectionRequest(CredentialModel):
     type: Literal["semantic_vad"] = "semantic_vad"
     eagerness: Literal["auto"] = "auto"
-    create_response: Literal[True] = True
+    create_response: Literal[False] = False
     interrupt_response: Literal[True] = True
 
 
@@ -95,7 +95,7 @@ class SessionRequest(CredentialModel):
     model: Literal["gpt-realtime-2.1"] = REALTIME_MODEL
     instructions: str = Field(min_length=1, max_length=16_000)
     audio: AudioRequest = AudioRequest()
-    output_modalities: tuple[Literal["audio"], ...] = ("audio",)
+    output_modalities: tuple[Literal["text"], ...] = ("text",)
     max_output_tokens: int = Field(default=600, ge=1, le=4_096)
     reasoning: ReasoningRequest
     tools: tuple[FunctionToolRequest, ...] = Field(min_length=4, max_length=4)
@@ -131,7 +131,7 @@ class EffectiveNoiseReduction(CredentialModel):
 class EffectiveTurnDetection(CredentialModel):
     type: Literal["semantic_vad"]
     eagerness: Literal["auto"]
-    create_response: Literal[True]
+    create_response: Literal[False]
     interrupt_response: Literal[True]
 
 
@@ -161,7 +161,7 @@ class EffectiveSession(CredentialModel):
     model: Literal["gpt-realtime-2.1"]
     instructions: str = Field(min_length=1, max_length=16_000)
     audio: EffectiveAudio
-    output_modalities: tuple[Literal["audio"], ...]
+    output_modalities: tuple[Literal["text"], ...]
     max_output_tokens: Literal[600]
     reasoning: EffectiveReasoning
     tool_choice: Literal["auto"]

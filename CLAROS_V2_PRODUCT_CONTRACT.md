@@ -72,11 +72,17 @@ Trust statement:
 
 ## 3. One adaptive conversation
 
-Every active question opens directly in one persistent conversation. The same
-agent infers whether the student is stating a known answer, asking for concise
-help, revising wording, or requesting grounded question navigation. If intent
-is ambiguous, Claros asks one short clarifying question instead of requiring a
-mode choice.
+Every active question opens directly in one persistent conversation. It
+supports speaking a known answer, discussing a question, and
+working through a misconception. Help leaves a meaningful decision or inference
+for the learner. A definition, example, analogy or follow-up hint can be the
+whole answer to a short question. Claros considers earlier guidance on that
+question before releasing a new reply. A student who already supplied their own
+answer can move directly to wording review.
+
+Claros infers whether the student is stating an answer, asking for help,
+revising wording, or moving to another question. If intent is ambiguous,
+Claros asks one short clarifying question.
 
 Speech and typed input remain available in the same workspace. Changing input
 method or conversational intent does not discard the current draft, bounded

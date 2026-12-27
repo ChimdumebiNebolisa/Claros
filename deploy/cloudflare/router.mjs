@@ -11,7 +11,7 @@ const API_ROUTES = [
   [new RegExp(`^${ASSIGNMENT}/pages/[1-8]/(?:context|question-blocks)$`, "u"), ["GET"]],
   [new RegExp(`^${ASSIGNMENT}/question-setup$`, "u"), ["GET", "PATCH"]],
   [new RegExp(`^${ASSIGNMENT}/question-setup/selection-preview$`, "u"), ["POST"]],
-  [new RegExp(`^${QUESTION}/(?:candidates|rephrase|review|confirm)$`, "u"), ["POST"]],
+  [new RegExp(`^${QUESTION}/(?:candidates|guidance|rephrase|review|confirm)$`, "u"), ["POST"]],
   [new RegExp(`^${QUESTION}/answer$`, "u"), ["PATCH"]],
   [new RegExp(`^${ASSIGNMENT}/exports$`, "u"), ["POST"]],
   [new RegExp(`^${ASSIGNMENT}/exports/${ID}$`, "u"), ["GET"]],

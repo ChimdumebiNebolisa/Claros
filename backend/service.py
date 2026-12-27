@@ -45,6 +45,8 @@ from backend.api.models import (
     ExportFailure,
     ExportResponse,
     ExportStatus,
+    GuidanceRequest,
+    GuidanceResponse,
     GuidedFinalInteraction,
     PageContextResponse,
     PageRect,
@@ -176,6 +178,7 @@ from backend.realtime import (
     RealtimeError,
     RealtimeSessionContext,
 )
+from backend.realtime.guidance import GuidanceAssessor, OpenAIGuidanceAssessor, release_guidance
 from backend.security import (
     AssignmentAccessDenied,
     OwnerSession,
@@ -324,6 +327,7 @@ class AssignmentApplicationService:
         document_executor: DocumentProcessExecutor | None = None,
         semantic_mapper: SemanticMapper | None = None,
         realtime_credential_issuer: RealtimeCredentialIssuer | None = None,
+        guidance_assessor: GuidanceAssessor | None = None,
         document_timeout_seconds: float | None = None,
         storage_timeout_seconds: float | None = None,
         request_timeout_seconds: float | None = None,
@@ -336,6 +340,7 @@ class AssignmentApplicationService:
         self.document_executor = document_executor or DocumentProcessExecutor()
         self.semantic_mapper = semantic_mapper
         self.realtime_credential_issuer = realtime_credential_issuer
+        self.guidance_assessor = guidance_assessor
         self._document_timeout_seconds = (
             float(document_timeout_seconds)
             if document_timeout_seconds is not None
@@ -1401,6 +1406,42 @@ class AssignmentApplicationService:
             version=versioned.manifest.version,
         )
 
+    async def check_guidance(
+        self,
+        *,
+        assignment_id: str,
+        question_id: str,
+        body: GuidanceRequest,
+        owner_cookie: str | None,
+    ) -> GuidanceResponse:
+        versioned, session = await self._run_storage(
+            partial(self._load_owned, assignment_id, owner_cookie)
+        )
+        manifest = versioned.manifest
+        if body.assignment_version != manifest.version:
+            raise _conflict(
+                "assignment_version_conflict",
+                "The assignment changed. Reload it and try again.",
+                manifest.version,
+            )
+        try:
+            require_question_setup_verified(manifest)
+        except DomainError as error:
+            raise _domain_api_error(error) from error
+        question = _find_question(manifest, question_id)
+        self._check_rate_limit(
+            scope="guidance", subject=session.owner_id, limit=30, window_seconds=60
+        )
+        source = await self._tutoring_source(manifest, question)
+        text, outcome = await release_guidance(
+            self.guidance_assessor,
+            question=question.exact_prompt,
+            source="\n".join(filter(None, (question.instruction, source))),
+            history=[turn.model_dump() for turn in body.history],
+            proposed=body.proposed,
+        )
+        return GuidanceResponse(text=text, outcome=outcome)
+
     async def issue_realtime_credential(
         self,
         *,
@@ -1442,6 +1483,8 @@ class AssignmentApplicationService:
             window_seconds=3_600,
         )
         candidate = question.current_candidate
+        source = await self._tutoring_source(versioned.manifest, question)
+        context_fragments = dict.fromkeys((question.instruction, source))
         try:
             context = RealtimeSessionContext(
                 assignment_id=versioned.manifest.assignment_id,
@@ -1450,7 +1493,9 @@ class AssignmentApplicationService:
                 mode=body.mode.value,
                 phase="candidate_ready" if candidate is not None else "answering",
                 exact_question=question.exact_prompt,
-                relevant_context=((question.instruction,) if question.instruction else ()),
+                relevant_context=tuple(
+                    fragment[:2000] for fragment in context_fragments if fragment
+                ),
                 available_questions=tuple(
                     {
                         "question_id": item.question_id,
@@ -1496,7 +1541,14 @@ class AssignmentApplicationService:
             client_secret=credential.client_secret,
             expires_at=credential.expires_at,
             model=credential.model,
+            question_context=list(context.relevant_context),
         )
+
+    async def _tutoring_source(self, manifest: AssignmentManifest, question: QuestionState) -> str:
+        if not question.context_block_ids:
+            return ""
+        ir = await self._run_storage(partial(self._load_ir, manifest), version=manifest.version)
+        return ir.reconstruct_text(question.context_block_ids)
 
     async def _run_storage(
         self,
@@ -2152,18 +2204,21 @@ def build_assignment_service(settings: Settings) -> AssignmentApplicationService
             timeout_seconds=settings.semantic_timeout_seconds,
         )
     realtime_credential_issuer = None
+    guidance_assessor = None
     if settings.realtime_engine == "openai":
         if settings.openai_api_key is None:  # defensive; Settings already validates this
             raise ValueError("OpenAI Realtime requires CLAROS_OPENAI_API_KEY")
         realtime_credential_issuer = RealtimeCredentialIssuer(
             OpenAIRealtimeCredentialProvider(api_key=settings.openai_api_key)
         )
+        guidance_assessor = OpenAIGuidanceAssessor(settings.openai_api_key.get_secret_value())
     return AssignmentApplicationService(
         settings=settings,
         store=store,
         document_executor=document_executor,  # type: ignore[arg-type]
         semantic_mapper=semantic_mapper,
         realtime_credential_issuer=realtime_credential_issuer,
+        guidance_assessor=guidance_assessor,
     )
 
 

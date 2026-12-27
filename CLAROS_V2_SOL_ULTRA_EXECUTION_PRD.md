@@ -1591,8 +1591,14 @@ Flow:
 3. Browser creates a `RealtimeAgent` and `RealtimeSession`.
 4. Session connects with the short-lived credential.
 5. Browser sends live audio.
-6. Realtime events update captions and conversation state.
+6. A completed transcription records the student's turn before the app requests
+   a response. Realtime supplies provisional text. The client never plays provider
+   audio and never publishes provisional text or deltas.
 7. Server-side product mutations occur only through narrow authenticated tools or standard APIs.
+8. FastAPI resolves the owned question and its worksheet evidence, then checks
+   each complete prospective reply with the active question's accumulated
+   live conversation. The app renders and, when voice is listening, speaks only
+   the returned wording. An interruption or question change discards stale output.
 
 ## 73. Realtime tools
 
@@ -1631,7 +1637,10 @@ In the single conversation:
 - listen and transcribe while preserving application-owned turn identity;
 - infer whether the student is dictating, asking for help, revising, or requesting grounded navigation;
 - minimize interruption when the student already knows the answer;
-- provide concise, question-grounded help when asked;
+- select concise, question-grounded teaching strategies from the learner's
+  request, understanding and previous interventions;
+- withhold help that completes the task alone or across turns, including
+  answer-bearing definitions and single-fact answers;
 - do not turn discussion, a command, or an ambiguous fragment into an answer;
 - ask one concise clarification when answer or navigation intent is ambiguous;
 - create a draft only from student-intended answer content and transfer it into the deterministic review flow;

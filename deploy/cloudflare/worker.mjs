@@ -95,6 +95,9 @@ export class ClarosContainer extends DurableObject {
     let budget;
     if (path === "/api/v2/assignments") budget = ["upload-budget", 8];
     else if (path === "/api/v2/realtime/client-secret") budget = ["voice-budget", 12];
+    else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/guidance$/u.test(path)) {
+      budget = ["guidance-budget", 120];
+    }
     else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/rephrase$/u.test(path)) {
       budget = ["rephrase-budget", 16];
     }

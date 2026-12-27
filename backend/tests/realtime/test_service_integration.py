@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +18,7 @@ from backend.realtime import (
     RealtimeCredentialIssuer,
     RealtimeSessionContext,
 )
+from backend.realtime.guidance import GuidanceAssessment
 from backend.service import AssignmentApplicationService, build_assignment_service
 from backend.storage import LocalObjectStore
 from backend.tests.integration.test_assignment_flow import _create_sample
@@ -79,6 +81,40 @@ def test_realtime_configuration_requires_a_server_key_and_wires_the_issuer(
     )
 
     assert isinstance(service.realtime_credential_issuer, RealtimeCredentialIssuer)
+
+
+def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "objects")
+    assessor = AsyncMock()
+    assessor.assess.return_value = GuidanceAssessment(
+        disclosure="complete", sound=True, useful=True, preserves_student_work=False
+    )
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        guidance_assessor=assessor,
+    )
+    app = create_app(settings=settings, assignment_service=service)
+    with TestClient(app) as owner:
+        assignment = _create_sample(owner)
+        question = assignment["questions"][0]
+        path = f"/api/v2/assignments/{assignment['assignment_id']}/questions"
+        path += f"/{question['question_id']}/guidance"
+        body = {
+            "assignment_version": assignment["version"],
+            "history": [{"speaker": "student", "text": "Can you give me a short hint?"}],
+            "proposed": "Sunlight supplies energy for photosynthesis.",
+        }
+        with TestClient(app) as visitor:
+            assert visitor.post(path, json=body, headers=MUTATION_HEADERS).status_code == 404
+        stale = {**body, "assignment_version": assignment["version"] + 1}
+        assert owner.post(path, json=stale, headers=MUTATION_HEADERS).status_code == 409
+        response = owner.post(path, json=body, headers=MUTATION_HEADERS)
+        assert response.status_code == 200, response.text
+        assert response.json()["outcome"] == "redirected"
+        assert body["proposed"] not in response.text
+        assessor.assess.assert_awaited_once()
+        assert assessor.assess.call_args.kwargs["question"] == question["prompt"]
 
 
 def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> None:
@@ -195,6 +231,7 @@ def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limi
             "client_secret": "ek_service_integration",
             "expires_at": "2040-01-01T00:01:00Z",
             "model": "gpt-realtime-2.1",
+            "question_context": [],
         }
 
         context, safety_subject = issuer.calls[0]

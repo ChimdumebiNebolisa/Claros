@@ -41,6 +41,7 @@ def test_openapi_has_the_complete_unique_operation_inventory() -> None:
         "preview_question_selection",
         "mutate_question_setup",
         "create_candidate",
+        "check_guidance",
         "request_rephrase",
         "create_review",
         "confirm_answer",

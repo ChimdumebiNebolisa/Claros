@@ -28,7 +28,7 @@ and Listening MUST be shown only while microphone capture is active.
 A waveform or color MUST never be the sole state indicator.
 
 #### Scenario: Claros begins speaking
-- **WHEN** a Realtime response produces audio
+- **WHEN** playback begins for checked guidance
 - **THEN** the UI displays `Speaking`, exposes an interrupt and mute control, and keeps matching text available
 
 ### Requirement: One agent adapts to conversational intent
@@ -190,3 +190,22 @@ confirmation of the visible exact text.
 #### Scenario: Playback is unavailable
 - **WHEN** the student activates `Hear it` but audio output fails
 - **THEN** the exact text remains visible and `Use this exact answer` remains available
+
+### Requirement: Pre-release tutoring check
+Claros MUST hold prospective Realtime guidance before it reaches the student.
+The application MUST check the complete prospective message against the owned
+active question, available worksheet evidence, prior released guidance and
+student contributions. The application MUST keep a meaningful reasoning step
+for help-seeking students and select an alternative approach when a prior
+intervention failed. Direct dictation and optional wording comparison retain
+their exact-answer workflow.
+
+#### Scenario: Answer-bearing definition requested as a hint
+- **WHEN** the learner asks for a hint, analogy, definition or worked example
+- **AND** the proposed turn alone or with earlier Claros guidance completes the active question
+- **THEN** the proposed turn is withheld from visible captions, history and playback
+- **AND** the learner receives a source-oriented next step
+
+#### Scenario: Guidance is pending when the active context changes
+- **WHEN** the learner interrupts or leaves the question during the check
+- **THEN** the stale response is discarded and never spoken or displayed

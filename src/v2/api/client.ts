@@ -19,6 +19,7 @@ export type ApiRevision = ApiSchemas["BeginRevisionResponse"];
 export type ApiExport = ApiSchemas["ExportResponse"];
 export type ApiRephrase = ApiSchemas["RephraseResponse"];
 export type ApiRealtimeCredential = ApiSchemas["RealtimeCredentialResponse"];
+export type ApiGuidanceRequest = ApiSchemas["GuidanceRequest"];
 export type ApiQuestionSetup = ApiSchemas["QuestionSetupResponse"];
 export type ApiQuestionBlocks = ApiSchemas["QuestionBlocksResponse"];
 export type ApiQuestionSelectionPreview =
@@ -49,6 +50,18 @@ const fallbackError: RecoverableError = {
   message: "Claros could not complete that action. Try again.",
   recoverable: true,
 };
+
+export function checkGuidance(
+  assignmentId: string,
+  questionId: string,
+  body: ApiGuidanceRequest,
+  signal: AbortSignal,
+) {
+  return requestJson<ApiSchemas["GuidanceResponse"]>(
+    `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/guidance`,
+    { method: "POST", body: JSON.stringify(body), signal },
+  );
+}
 
 async function requestJson<T>(
   input: string,

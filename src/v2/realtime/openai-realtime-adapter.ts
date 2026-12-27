@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import realtimePolicy from "../../../backend/realtime/realtime-policy.json";
 import {
+  checkGuidance,
   issueRealtimeCredential,
   type ApiRealtimeCredential,
 } from "../api/client";
@@ -38,8 +39,8 @@ type RealtimeSessionLike = {
   on(event: "error", listener: (error: unknown) => void): void;
   connect(options: { apiKey: string; model: string }): Promise<void>;
   sendMessage(message: string, otherEventData?: Record<string, unknown>): void;
+  respondToVoice?(): void;
   mute(muted: boolean): void;
-  setOutputMuted?(muted: boolean): void;
   interrupt(): void;
   close(): void;
   updateInstructions?(instructions: string): Promise<void>;
@@ -68,7 +69,7 @@ type CredentialProvider = (
 ) => Promise<ApiRealtimeCredential>;
 
 type SpeechPlayback = {
-  speak(text: string, onComplete: () => void): void;
+  speak(text: string, onComplete: () => void, onStart?: () => void): void;
   cancel(): void;
 };
 
@@ -187,7 +188,8 @@ const defaultSessionFactory: SessionFactory = ({
   onNavigateQuestion,
 }) => {
   const audioElement = document.createElement("audio");
-  audioElement.autoplay = true;
+  // The transport must never play an unreviewed provider audio track.
+  audioElement.muted = true;
   const callbacks = {
     onCandidate,
     onRephrase,
@@ -204,7 +206,7 @@ const defaultSessionFactory: SessionFactory = ({
     tracingDisabled: true,
     historyStoreAudio: false,
     config: {
-      outputModalities: ["audio"],
+      outputModalities: ["text"],
       audio: {
         input: {
           transcription: { model: "gpt-4o-mini-transcribe" },
@@ -212,7 +214,7 @@ const defaultSessionFactory: SessionFactory = ({
           turnDetection: {
             type: "semantic_vad",
             eagerness: "auto",
-            createResponse: true,
+            createResponse: false,
             interruptResponse: true,
           },
         },
@@ -224,9 +226,8 @@ const defaultSessionFactory: SessionFactory = ({
     },
   });
   const session = realtimeSession as unknown as RealtimeSessionLike;
-  session.setOutputMuted = (muted) => {
-    audioElement.muted = muted;
-  };
+  session.respondToVoice = () =>
+    transport.sendEvent({ type: "response.create" });
   session.updateInstructions = async (nextInstructions) => {
     await realtimeSession.updateAgent(
       createClarosRealtimeAgent(nextInstructions, callbacks),
@@ -236,7 +237,7 @@ const defaultSessionFactory: SessionFactory = ({
 };
 
 const browserSpeechPlayback = (): SpeechPlayback => ({
-  speak(text, onComplete) {
+  speak(text, onComplete, onStart) {
     if (
       !("speechSynthesis" in window) ||
       !("SpeechSynthesisUtterance" in window)
@@ -246,6 +247,7 @@ const browserSpeechPlayback = (): SpeechPlayback => ({
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    if (onStart) utterance.onstart = onStart;
     utterance.onend = onComplete;
     utterance.onerror = onComplete;
     window.speechSynthesis.speak(utterance);
@@ -260,6 +262,9 @@ const safeMessage = (error: unknown) =>
     ? "Microphone unavailable"
     : "Voice disconnected. Your work is still here.";
 
+const guidanceUnavailable =
+  "Claros couldn't check that reply. Try asking again, or continue with your own answer.";
+
 export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   private readonly listeners = new Set<RealtimeListener>();
   private readonly deliveredEventIds = new Set<string>();
@@ -273,9 +278,9 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   private destroyed = false;
   private reconnectUsed = false;
   private reconnecting = false;
-  private assistantTranscriptParts: string[] = [];
-  private assistantAudioActive = false;
+  private spokenReplyId: string | null = null;
   private assistantResponseInterrupted = false;
+  private guidanceCheck: AbortController | null = null;
   private inputMuted = true;
   private outputMuted = false;
   private conversationHistory: Array<{
@@ -300,6 +305,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     private readonly credentialProvider: CredentialProvider = issueRealtimeCredential,
     private readonly sessionFactory: SessionFactory = defaultSessionFactory,
     private readonly playback: SpeechPlayback = browserSpeechPlayback(),
+    private readonly assessGuidance: typeof checkGuidance = checkGuidance,
   ) {}
 
   subscribe(listener: RealtimeListener): () => void {
@@ -316,8 +322,8 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     this.options = options;
     this.applicationState = options.applicationState ?? null;
     this.inputMuted = !options.captureActive;
-    this.conversationHistory = [...(options.conversationHistory ?? [])].slice(
-      -12,
+    this.conversationHistory = (options.conversationHistory ?? []).filter(
+      (turn) => turn.questionId === options.questionId,
     );
     this.reconnectUsed = false;
     try {
@@ -353,8 +359,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
 
   interrupt(): RealtimeOperation {
     this.session?.interrupt();
-    this.assistantAudioActive = false;
-    this.assistantResponseInterrupted = true;
+    this.cancelAssistantReply();
     this.emit({
       id: this.nextEventId("interrupted"),
       type: "voice_state",
@@ -365,7 +370,15 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
 
   setMuted(muted: boolean): RealtimeOperation {
     this.outputMuted = muted;
-    this.session?.setOutputMuted?.(muted);
+    if (muted && this.spokenReplyId) {
+      this.spokenReplyId = null;
+      this.playback.cancel();
+      this.emit({
+        id: this.nextEventId("muted-reply"),
+        type: "voice_state",
+        state: "ready",
+      });
+    }
     return this.record("mute", muted);
   }
 
@@ -373,6 +386,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     const trimmed = text.trim();
     const turnId = this.nextEventId("typed-turn");
     if (trimmed) {
+      this.cancelAssistantReply();
       this.trustedTurns.set(turnId, { modality: "typed", text: trimmed });
       this.rememberTurn("student", trimmed);
       this.session?.sendMessage(trimmed, { event_id: turnId });
@@ -475,6 +489,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   destroy(): RealtimeOperation {
     const operation = this.record("destroy");
     this.destroyed = true;
+    this.cancelAssistantReply();
     this.session?.close();
     this.session = null;
     this.playback.cancel();
@@ -488,8 +503,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
 
   private async openSession(): Promise<void> {
     if (!this.options || this.destroyed) return;
-    this.assistantAudioActive = false;
-    this.assistantTranscriptParts = [];
+    this.cancelAssistantReply();
     this.assistantResponseInterrupted = false;
     this.finishPendingActions(
       "Superseded by application: the Realtime session was replaced before the action completed.",
@@ -529,7 +543,6 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
       });
       this.session = session;
       this.appliedInstructions = instructions;
-      session.setOutputMuted?.(this.outputMuted);
       this.attachSessionEvents(session);
       await session.connect({
         apiKey: credential.client_secret,
@@ -558,38 +571,6 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     session.on("transport_event", (event) => {
       if (isCurrent()) this.handleTransportEvent(event);
     });
-    session.on("audio_start", () => {
-      if (isCurrent()) {
-        this.emit({
-          id: this.nextEventId("audio-start"),
-          type: "voice_state",
-          state: "speaking",
-        });
-      }
-    });
-    session.on("audio_stopped", () => {
-      if (isCurrent()) {
-        this.assistantAudioActive = false;
-        this.emit({
-          id: this.nextEventId("audio-stopped"),
-          type: "voice_state",
-          state: "ready",
-        });
-      }
-    });
-    session.on("audio_interrupted", () => {
-      if (isCurrent()) {
-        this.assistantAudioActive = false;
-        this.emit({
-          id: this.nextEventId("audio-interrupted"),
-          type: "voice_state",
-          state: "interrupted",
-        });
-      }
-    });
-    session.on("agent_end", (_context, _agent, output) => {
-      if (isCurrent()) this.finishAssistantTranscript(output);
-    });
     session.on("error", (error) => {
       if (isCurrent()) this.handleConnectionFailure(error);
     });
@@ -610,6 +591,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
           ? `provider-${event.type}-${event.item_id}`
           : this.nextEventId(event.type.replaceAll(".", "-"));
     if (event.type === "input_audio_buffer.speech_started") {
+      this.cancelAssistantReply();
       this.emit({
         id: eventId,
         type: "voice_state",
@@ -636,7 +618,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     ) {
       const itemId = String(event.item_id);
       const transcript = String(event.transcript).trim();
-      if (!transcript) return;
+      if (!transcript || this.trustedTurns.has(itemId)) return;
       this.trustedTurns.set(itemId, { modality: "voice", text: transcript });
       this.rememberTurn("student", transcript);
       this.emit({
@@ -649,54 +631,101 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
         sessionId: this.credential?.session_id,
         input: "voice",
       });
-      return;
-    }
-    if (event.type === "response.output_audio_transcript.delta") {
-      this.emitAssistantSpeaking(eventId);
-      this.emit({
-        id: eventId,
-        type: "transcript",
-        speaker: "claros",
-        text: String(event.delta),
-        final: false,
-      });
-      return;
-    }
-    if (event.type === "response.output_audio.delta") {
-      this.emitAssistantSpeaking(eventId);
-      return;
-    }
-    if (event.type === "response.output_audio_transcript.done") {
-      const transcript = String(event.transcript).trim();
-      if (transcript) this.assistantTranscriptParts.push(transcript);
+      if (this.applicationState?.reviewStatus !== "ready") {
+        this.session?.respondToVoice?.();
+      }
       return;
     }
     if (event.type === "response.created") {
-      this.assistantTranscriptParts = [];
-      this.assistantAudioActive = false;
+      this.cancelAssistantReply();
       this.assistantResponseInterrupted = false;
       this.emit({ id: eventId, type: "voice_state", state: "thinking" });
     }
+    if (event.type === "response.done") {
+      const response = z
+        .object({
+          status: z.literal("completed"),
+          output: z.array(
+            z.object({
+              type: z.string(),
+              content: z
+                .array(
+                  z.object({ type: z.string(), text: z.string().optional() }),
+                )
+                .optional(),
+            }),
+          ),
+        })
+        .safeParse(event.response);
+      const session = this.session;
+      if (!response.success || !session || this.deliveredEventIds.has(eventId))
+        return;
+      this.deliveredEventIds.add(eventId);
+      const text = response.data.output
+        .filter((item) => item.type === "message")
+        .flatMap((item) => item.content ?? [])
+        .filter((part) => part.type === "output_text")
+        .map((part) => part.text ?? "")
+        .join("\n");
+      if (text) void this.finishAssistantTranscript(text, session);
+    }
   }
 
-  private emitAssistantSpeaking(eventId: string): void {
-    if (this.assistantAudioActive) return;
-    this.assistantAudioActive = true;
-    this.emit({
-      id: `${eventId}-speaking`,
-      type: "voice_state",
-      state: "speaking",
-    });
+  private cancelAssistantReply(): void {
+    this.guidanceCheck?.abort();
+    this.guidanceCheck = null;
+    this.assistantResponseInterrupted = true;
+    if (!this.spokenReplyId) return;
+    this.spokenReplyId = null;
+    this.playback.cancel();
   }
 
-  private finishAssistantTranscript(output: string): void {
-    const buffered = this.assistantTranscriptParts.join(" ").trim();
-    this.assistantTranscriptParts = [];
+  private async finishAssistantTranscript(
+    output: string,
+    session: RealtimeSessionLike,
+  ): Promise<void> {
     if (this.assistantResponseInterrupted) return;
-    const transcript = buffered || output.trim();
-    if (!transcript) return;
+    const proposed = output.trim();
+    if (!proposed || this.guidanceCheck) return;
+    const origin = this.currentActionContext();
+    const check = new AbortController();
+    this.guidanceCheck = check;
+    const history = this.conversationHistory.map(({ speaker, text }) => ({
+      speaker,
+      text,
+    }));
+    let transcript = guidanceUnavailable;
+    if (
+      proposed.length <= 600 &&
+      history.length > 0 &&
+      history.length <= 80 &&
+      history.every(({ text }) => text.length <= 1200)
+    ) {
+      try {
+        const response = await this.assessGuidance(
+          origin.assignmentId,
+          origin.questionId,
+          { assignment_version: origin.assignmentVersion, history, proposed },
+          check.signal,
+        );
+        if (response.text?.trim()) transcript = response.text;
+      } catch {
+        // Only display the application-authored recovery message on failure.
+      }
+    }
+    if (this.guidanceCheck === check) this.guidanceCheck = null;
+    const current = this.currentActionContext();
+    if (
+      check.signal.aborted ||
+      this.session !== session ||
+      current.contextEpoch !== origin.contextEpoch ||
+      current.questionId !== origin.questionId ||
+      current.assignmentVersion !== origin.assignmentVersion
+    )
+      return;
     const sourceTurnId = this.nextEventId("assistant-final");
-    this.rememberTurn("claros", transcript);
+    if (transcript !== guidanceUnavailable)
+      this.rememberTurn("claros", transcript);
     this.emit({
       id: sourceTurnId,
       type: "transcript",
@@ -706,6 +735,37 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
       sourceTurnId,
       sessionId: this.credential?.session_id,
     });
+    if (this.outputMuted || this.inputMuted) {
+      this.emit({
+        id: this.nextEventId("reply-ready"),
+        type: "voice_state",
+        state: "ready",
+      });
+      return;
+    }
+    this.spokenReplyId = sourceTurnId;
+    this.playback.speak(
+      transcript,
+      () => {
+        if (this.spokenReplyId !== sourceTurnId || this.session !== session)
+          return;
+        this.spokenReplyId = null;
+        this.emit({
+          id: this.nextEventId("reply-ready"),
+          type: "voice_state",
+          state: "ready",
+        });
+      },
+      () => {
+        if (this.spokenReplyId !== sourceTurnId || this.session !== session)
+          return;
+        this.emit({
+          id: this.nextEventId("speaking"),
+          type: "voice_state",
+          state: "speaking",
+        });
+      },
+    );
   }
 
   private handleCandidate(
@@ -792,7 +852,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     this.conversationHistory = [
       ...this.conversationHistory,
       { speaker, text, questionId: this.options?.questionId },
-    ].slice(-12);
+    ];
   }
 
   private handleCandidateAction(
@@ -949,13 +1009,14 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
       candidate:
         state?.draft.exactText ?? options.currentCandidate?.exactText ?? null,
       approved_answer: state?.approvedExactText ?? null,
-      context: options.relevantContext ?? [],
+      context:
+        this.credential?.question_context ?? options.relevantContext ?? [],
       available_questions: (options.availableQuestions ?? []) as readonly {
         index: number;
         id?: string;
         prompt?: string;
       }[],
-      recent_conversation: [...this.conversationHistory],
+      recent_conversation: this.conversationHistory.slice(-12),
     };
     const prefix = `REALTIME_POLICY_VERSION=${realtimePolicy.version}
 
@@ -1072,7 +1133,14 @@ export const createOpenAIRealtimeAdapter = (
   credentialProvider?: CredentialProvider,
   sessionFactory?: SessionFactory,
   playback?: SpeechPlayback,
-) => new OpenAIRealtimeAdapter(credentialProvider, sessionFactory, playback);
+  assessor?: typeof checkGuidance,
+) =>
+  new OpenAIRealtimeAdapter(
+    credentialProvider,
+    sessionFactory,
+    playback,
+    assessor,
+  );
 
 export type {
   CredentialProvider,
