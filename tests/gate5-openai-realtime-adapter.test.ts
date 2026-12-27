@@ -308,7 +308,7 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
       "When an intervention fails, change strategy.",
     );
     expect(realtimePolicy.conversation_policy).toContain(
-      "Preserve a real inference or decision",
+      "Give one step and leave a decision",
     );
   });
 

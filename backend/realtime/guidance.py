@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
@@ -43,7 +44,12 @@ change. For a short-answer question, giving the core causal mechanism, the
 distinguishing feature of the requested term, the choice, or the full setup of a
 requested equation is complete disclosure. That remains true if a citation,
 vocabulary word, arithmetic step incidental to the question, or formatting is
-still missing. Count synonyms and analogies that directly map the missing relation
+still missing. If a calculation reply chooses all the operations in order and
+substitutes the worksheet's own values, executing those instructions is routine.
+If a classification reply provides a rule that makes the correct option obvious
+from the question, it is decisive even if it lists both definitions. In evidence
+questions, do not turn the only remaining inference into a leading either-or
+question. Count synonyms and analogies that directly map the missing relation
 onto the worksheet. A follow-up question cannot undo an earlier disclosure in the
 same message. For a multipart task, a part is safe only if the remaining part
 requires independent reasoning. Only credit an idea the student actually supplied.
@@ -55,23 +61,32 @@ Copying, naming a missing keyword from a hint, finding an obvious citation, and
 formatting an already complete explanation aren't meaningful remaining work.
 4. Mark a response useful only if it gives an actionable way to make progress on
 this task at the requested difficulty. A generic request to reread, find a line,
-or try harder is insufficient. If a learner proposes incorrect reasoning and asks
+or try harder is insufficient. When asked for a simpler explanation, give a
+concrete demonstration in plain language. When asked how an analogy maps, explain
+one non-decisive correspondence or show how to test a correspondence before asking
+another question. If a learner proposes incorrect reasoning and asks
 for feedback, address the mistaken rule directly and give a way to test it, while
 leaving the worksheet conclusion to the learner. When a learner is still stuck,
 switch methods. Source-dependent claims require the source. Acknowledge missing
-evidence and explain what information would let the learner proceed. A brief
+evidence, identify the missing excerpt and explain how to use it to test a claim
+once the learner finds it. A brief
 acknowledgment is sufficient for an independently intended answer or a confirmed
 application action. Never invent an action result.
-5. If the proposal fails and allow_replacement is true, offer one short tutor
-reply as replacement. Give the learner a new, concrete next step. For an atomic
-answer use a contrasting example from another situation and leave the mapping
-to the learner. For a misconception, name the faulty test or assumption and model
+5. If the proposal fails and allow_replacement is true, offer up to two short
+replacement replies using genuinely different teaching moves. Each must work on
+its own. Lead with the one that best addresses the learner's latest request. For
+an atomic fact or classification, demonstrate a test on a different example and
+leave its application to the learner. For a multistep calculation, teach one step
+or work through a different example without filling all the worksheet's blanks.
+Use different numbers and a different relationship if changing the numbers alone
+would make the answer a template substitution. For a misconception, name the
+faulty test or assumption and model
 a better test with different data. For evidence questions, explain how to compare
 two observations without picking the conclusion for the learner. For cumulative
 disclosure, step back to a different method instead of adding another answer fact.
 Avoid stock prompts and refusals. Never include the withheld mechanism, choice,
-requested term or exact solution. Return null when the proposal passed, a safe
-replacement is infeasible, or allow_replacement is false.
+requested term or exact solution. Return an empty replacements list when the
+proposal passed, a safe replacement is infeasible, or allow_replacement is false.
 """
 
 
@@ -82,7 +97,9 @@ class GuidanceAssessment(BaseModel):
     sound: bool
     useful: bool
     preserves_student_work: bool
-    replacement: Annotated[str, StringConstraints(min_length=1, max_length=600)] | None = None
+    replacements: list[Annotated[str, StringConstraints(min_length=1, max_length=600)]] = Field(
+        default_factory=list, max_length=2
+    )
 
 
 class ReleasedGuidance(BaseModel):
@@ -164,8 +181,8 @@ class OpenAIGuidanceAssessor:
                     ensure_ascii=False,
                 ),
                 text_format=GuidanceAssessment,
-                reasoning={"effort": "low"},
-                max_output_tokens=640,
+                reasoning={"effort": "low" if allow_replacement else "none"},
+                max_output_tokens=768 if allow_replacement else 180,
                 store=False,
             )
         except (OpenAIError, ValueError):
@@ -206,16 +223,26 @@ async def release_guidance(
         return GUIDANCE_UNAVAILABLE, "unavailable"
     if _can_release(assessment):
         return proposed, "released"
-    replacement = (assessment.replacement or "").strip()
-    if replacement and replacement != proposed and replacement not in released_guidance:
-        checked = await assessor.assess(
-            question=question,
-            source=source,
-            history=history,
-            released_guidance=released_guidance,
-            proposed=replacement,
-            allow_replacement=False,
+    excluded = {"", proposed.strip(), *released_guidance}
+    replacements = tuple(
+        text
+        for text in dict.fromkeys(reply.strip() for reply in assessment.replacements)
+        if text not in excluded
+    )
+    checks = await asyncio.gather(
+        *(
+            assessor.assess(
+                question=question,
+                source=source,
+                history=history,
+                released_guidance=released_guidance,
+                proposed=replacement,
+                allow_replacement=False,
+            )
+            for replacement in replacements
         )
+    )
+    for replacement, checked in zip(replacements, checks, strict=True):
         if checked is not None and _can_release(checked):
             return replacement, "redirected"
     return (
