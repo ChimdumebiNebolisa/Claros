@@ -1049,6 +1049,38 @@ describe("Gate 5 OpenAI Realtime adapter", () => {
     ).toBe(false);
   });
 
+  it("recovers from an incomplete response without assessing or showing its partial output", async () => {
+    const assess = vi.fn<typeof checkGuidance>();
+    const { adapter, events, sessions } = setup({ assess });
+    await adapter.connect(connectOptions);
+    adapter.sendTypedTurn("Can you give me a hint?");
+    sessions[0].emit("transport_event", { type: "response.created" });
+    sessions[0].emit("transport_event", {
+      type: "response.done",
+      response: {
+        status: "incomplete",
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "The answer is…" }],
+          },
+        ],
+      },
+    });
+    expect(assess).not.toHaveBeenCalled();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "transcript",
+        speaker: "claros",
+        text: expect.stringContaining("Try asking again"),
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "voice_state",
+      state: "ready",
+    });
+  });
+
   it("surfaces a disconnect when the single automatic reconnect fails", async () => {
     const { adapter, credentialProvider, events, sessions } = setup();
     await adapter.connect(connectOptions);

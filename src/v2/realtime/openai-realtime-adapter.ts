@@ -644,7 +644,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     if (event.type === "response.done") {
       const response = z
         .object({
-          status: z.literal("completed"),
+          status: z.string(),
           output: z.array(
             z.object({
               type: z.string(),
@@ -658,16 +658,21 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
         })
         .safeParse(event.response);
       const session = this.session;
-      if (!response.success || !session || this.deliveredEventIds.has(eventId))
-        return;
+      if (!session || this.deliveredEventIds.has(eventId)) return;
       this.deliveredEventIds.add(eventId);
+      if (!response.success || response.data.status !== "completed") {
+        void this.finishAssistantTranscript("", session);
+        return;
+      }
+      if (response.data.output.some((item) => item.type === "function_call"))
+        return;
       const text = response.data.output
         .filter((item) => item.type === "message")
         .flatMap((item) => item.content ?? [])
         .filter((part) => part.type === "output_text")
         .map((part) => part.text ?? "")
         .join("\n");
-      if (text) void this.finishAssistantTranscript(text, session);
+      void this.finishAssistantTranscript(text, session);
     }
   }
 
@@ -686,7 +691,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
   ): Promise<void> {
     if (this.assistantResponseInterrupted) return;
     const proposed = output.trim();
-    if (!proposed || this.guidanceCheck) return;
+    if (this.guidanceCheck) return;
     const origin = this.currentActionContext();
     const check = new AbortController();
     this.guidanceCheck = check;
@@ -696,6 +701,7 @@ export class OpenAIRealtimeAdapter implements RealtimeAdapter {
     }));
     let transcript = guidanceUnavailable;
     if (
+      proposed.length > 0 &&
       proposed.length <= 600 &&
       history.length > 0 &&
       history.length <= 80 &&
