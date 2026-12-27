@@ -1036,7 +1036,7 @@ export default function WorkspaceShell({
             microphone,
             captureActive: connectContext.captureState === "active",
           });
-          realtimeConnectRef.current = connection;
+          realtimeConnectRef.current = Promise.resolve(connection);
           await connection;
           const latestAfterConnect = latestBoundContext();
           if (!latestAfterConnect) {
