@@ -159,12 +159,19 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
         assert (result.released_text == fresh) == (expected == "released")
 
 
-async def test_final_stop_with_asr_comma_pauses_without_planning():
+@pytest.mark.parametrize("words", ["Stop,", "Starp.", "Please stahp!"])
+async def test_standalone_voice_pause_without_planning(words):
     fake = Script()
-    result = await decide(context("Stop,", modality="voice_final"), fake)
+    result = await decide(context(words, modality="voice_final"), fake)
     assert result.action == "stop" and not fake.calls
-    mixed = context("Stop, wait, I have another question.", modality="voice_final")
-    assert (await decide(mixed)).action != "stop"
+
+
+async def test_spoken_pause_never_rewrites_or_submits_draft_words():
+    for words in ("Stop, wait, I have another question.", "Starp is a name.", "Start."):
+        assert (await decide(context(words, modality="voice_final"))).action != "stop"
+    assert (await decide(context("Starp."))).action != "stop"
+    result = await decide(context("Starp.", modality="voice_final", explicit_intent="compose"))
+    assert result.action == "compose" and result.candidate == "Starp."
 
 
 @pytest.mark.parametrize("released", [True, False])
