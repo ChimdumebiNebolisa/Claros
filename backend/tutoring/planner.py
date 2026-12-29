@@ -13,9 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.tutoring.prompts import (
     ASSESSOR,
+    EVIDENCE_EXAMPLE,
     ILLUSTRATION,
     ILLUSTRATION_REVIEW,
     PLANNER,
+    SHORTER_EVIDENCE_EXAMPLE,
     SHORTER_ILLUSTRATION,
     VERSION,
 )
@@ -135,6 +137,16 @@ class Illustration(_Structured):
 
     target_refs: Targets
     sentence: str | None
+
+
+class _Observation(_Structured):
+    observation: str
+    claim: str
+
+
+class EvidenceIllustration(_Structured):
+    target_refs: Targets
+    example: _Observation | None
 
 
 class Plan(_Structured):
@@ -489,13 +501,12 @@ def _evidence(ctx: Context) -> dict:
         and re.search(r"\b(?:shorter|briefer|simpler)\b", current.text, re.I)
     ):
         previous = ctx.learners[-2]
-        if (
-            previous.question_id == current.question_id
-            and previous.epoch == current.epoch
-            and "explain_direction"
-            in teaching_checks(ctx.model_copy(update={"learners": ctx.learners[:-1]}))
-        ):
-            checks.append("shorter_illustration")
+        if previous.question_id == current.question_id and previous.epoch == current.epoch:
+            prior = teaching_checks(ctx.model_copy(update={"learners": ctx.learners[:-1]}))
+            if "explain_direction" in prior:
+                checks.append("shorter_illustration")
+                if "illustrate_evidence" in prior and "illustrate_evidence" not in checks:
+                    checks.append("illustrate_evidence")
     return {
         "version": VERSION,
         "verified_spans": spans,
@@ -526,10 +537,13 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
         and "explanation_attempt" not in data["checks"]
     ):
         if stage == "planner":
-            schema = Illustration
-            instructions = (
-                SHORTER_ILLUSTRATION if "shorter_illustration" in data["checks"] else ILLUSTRATION
-            )
+            shorter = "shorter_illustration" in data["checks"]
+            if "illustrate_evidence" in data["checks"]:
+                schema = EvidenceIllustration
+                instructions = SHORTER_EVIDENCE_EXAMPLE if shorter else EVIDENCE_EXAMPLE
+            else:
+                schema = Illustration
+                instructions = SHORTER_ILLUSTRATION if shorter else ILLUSTRATION
         else:
             instructions += ILLUSTRATION_REVIEW
     request = request_for(
@@ -563,6 +577,17 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
     if original != encode(request) or (cancelled and cancelled()) or monotonic() >= deadline:
         raise TimeoutError
     result = strict_output(raw, schema)
+    if isinstance(result, EvidenceIllustration):
+        if result.example is None:
+            raise ValueError("No safe illustration")
+        observation = result.example.observation.strip().rstrip("., ")
+        claim = result.example.claim.strip().rstrip(". ")
+        if not observation or not claim:
+            raise ValueError("Incomplete illustration")
+        # Assemble before origin checks, repetition checks and independent review.
+        result = Illustration(
+            target_refs=result.target_refs, sentence=f"{observation}, suggesting {claim}."
+        )
     if isinstance(result, Illustration):
         if result.sentence is None:
             raise ValueError("No safe illustration")

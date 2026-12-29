@@ -97,6 +97,10 @@ class Script:
         return json.loads(self.calls[index][1]["input"])
 
 
+def evidence_example(observation, claim):
+    return {"target_refs": ["@"], "example": {"observation": observation, "claim": claim}}
+
+
 @pytest.mark.parametrize("linked", [False, True])
 async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(linked):
     directions = "Use evidence from the lesson in one or two sentences."
@@ -112,14 +116,15 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
             ),
         ),
     )
-    example = "Imagine a rain gauge filling up. That supports a claim of rain."
-    wire = {"target_refs": ["@"], "sentence": example}
+    example = "The flag flutters, suggesting a breeze is blowing."
+    wire = evidence_example("The flag flutters.", "a breeze is blowing.")
     fake = Script(wire, verdict(target_refs=["@"]))
     result = await decide(ctx, fake)
     assert result.released_text == example and verified(ctx, result)
     assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
     assert all(req["reasoning"] == {"effort": "none"} for _, req in fake.calls)
     assert all(req["service_tier"] == "priority" for _, req in fake.calls)
+    assert fake.calls[0][1]["text"]["format"]["name"] == "EvidenceIllustration"
     assert set(fake.calls[0][1]["text"]["format"]["schema"]["required"]) == set(wire)
     assert len(json.dumps(wire)) < len(json.dumps(plan(example)))
     assert fake.data(1)["target_refs"] == ["q1"]
@@ -127,6 +132,45 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     assert "cited_material_unavailable" in fake.data(0)["checks"]
     assert fake.data(1)["actual_operation"]["released_text"] == example
     assert fake.data(1)["evidence"] == fake.data(0)["evidence"]
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        None,
+        {"observation": "Dark clouds gather"},
+        {"observation": "Dark clouds gather", "claim": None},
+        {"observation": "Dark clouds gather", "claim": "  "},
+        {"observation": ".", "claim": "a breeze is blowing"},
+    ],
+)
+async def test_incomplete_evidence_cannot_become_a_spoken_claim(example):
+    ctx = context(
+        "What does use evidence mean? Show me using a weather example.",
+        modality="voice_final",
+        questions=(
+            Task(question_id="q1", prompt="Why do plants grow?", directions="Use evidence."),
+        ),
+    )
+    fake = Script({"target_refs": ["@"], "example": example})
+    result = await decide(ctx, fake)
+    assert result.status == "recovery"
+    assert [stage for stage, _ in fake.calls] == ["planner"]
+
+
+async def test_other_spoken_directions_keep_the_sentence_illustration():
+    ctx = context(
+        "What does compare mean? Show me using a weather example.",
+        modality="voice_final",
+        questions=(Task(question_id="q1", prompt="How do trees differ?", directions="Compare."),),
+    )
+    sentence = "Tuesday was colder than Monday."
+    fake = Script({"target_refs": ["@"], "sentence": sentence}, verdict())
+    result = await decide(ctx, fake)
+    assert result.released_text == sentence and verified(ctx, result)
+    assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
+    assert fake.calls[0][1]["text"]["format"]["name"] == "Illustration"
+    assert fake.data(1)["actual_operation"]["released_text"] == sentence
 
 
 async def test_example_label_repair_keeps_the_requested_direction_and_setting():
@@ -141,10 +185,7 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
             ),
         ),
     )
-    lead = {
-        "target_refs": ["@"],
-        "sentence": "For a weather example, a falling temperature suggests colder air.",
-    }
+    lead = evidence_example("For a weather example, a falling temperature", "colder air")
     repeated = Script(lead, lead)
     codes = []
     blocked = await decide(ctx, repeated, diagnostic_codes=codes)
@@ -153,18 +194,19 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
     assert len([code for code in codes if code.startswith("assembly.")]) == 2
     for _, request in repeated.calls:
         assert "Start with the observed object or event" in request["instructions"]
-    fresh = "A thermometer fell five degrees. That reading backs up the claim that it got colder."
+    fresh = evidence_example("The thermometer dropped five degrees", "the air cooled")
+    sentence = "The thermometer dropped five degrees, suggesting the air cooled."
     for review, expected in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
-        fake = Script(lead, {"target_refs": ["@"], "sentence": fresh}, review)
+        fake = Script(lead, fresh, review)
         result = await decide(ctx, fake)
         assert [stage for stage, _ in fake.calls] == ["planner", "planner", "assessor"]
         assert "explain_direction" in fake.data(0)["checks"]
         assert fake.data(1)["verified_word_offsets"] == []
         assert "avoid_three_word_labels" in fake.data(1)["repair"]
-        assert fake.data(2)["actual_operation"]["released_text"] == fresh
+        assert fake.data(2)["actual_operation"]["released_text"] == sentence
         assert "a falling temperature" not in fake.calls[2][1]["input"]
         assert result.status == expected
-        assert (result.released_text == fresh) == (expected == "released")
+        assert (result.released_text == sentence) == (expected == "released")
 
 
 @pytest.mark.parametrize("words", ["Stop,", "Starp.", "Please stahp!"])
@@ -202,8 +244,7 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         modality="voice_final",
         history=(contact,),
     )
-    observation = "A full rain gauge suggests rain fell."
-    proposal = {"target_refs": ["@"], "sentence": observation}
+    proposal = evidence_example("The rain gauge is full", "rain fell")
     fake = Script(proposal, verdict())
     result = await decide(first, fake)
     assert result.academic and verified(first, result)
@@ -229,7 +270,8 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
             "exposures": (prior,) if released else (),
         }
     )
-    short = {"target_refs": ["@"], "sentence": "Swaying branches suggest wind."}
+    short = evidence_example("Branches sway", "the wind is blowing")
+    sentence = "Branches sway, suggesting the wind is blowing."
     for check, status in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
         follow = Script(short, check)
         answer = await decide(ctx, follow)
@@ -237,6 +279,7 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         assert [stage for stage, _ in follow.calls] == ["planner", "assessor"]
         first_request = fake.calls[0][1]
         next_request = follow.calls[0][1]
+        assert next_request["text"]["format"]["name"] == "EvidenceIllustration"
         assert "a different observation and inference" in next_request["instructions"]
         assert len(next_request["instructions"].encode()) < len(
             first_request["instructions"].encode()
@@ -245,33 +288,43 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         assert follow.calls[1][1]["instructions"] == fake.calls[1][1]["instructions"]
         assert "shorter_illustration" in follow.data(0)["checks"]
         assert follow.data(0)["evidence"] == follow.data(1)["evidence"]
-        assert follow.data(1)["actual_operation"]["released_text"] == short["sentence"]
+        assert follow.data(1)["actual_operation"]["released_text"] == sentence
         assert len(follow.data(1)["evidence"]["questions"]) == 3
     if released:
         # A compressed copy still needs repair. Only the fresh proposal reaches review.
-        repeated = dict(short, sentence="Full gauge suggests rain fell.")
+        repeated = evidence_example("The gauge is full", "rain fell")
         retry = Script(repeated, short, verdict())
         codes = []
         answer = await decide(ctx, retry, diagnostic_codes=codes)
         assert "assembly.change_the_activity_not_just_the_wording" in codes
         assert [stage for stage, _ in retry.calls] == ["planner", "planner", "assessor"]
-        assert retry.data(2)["actual_operation"]["released_text"] == short["sentence"]
+        assert retry.data(2)["actual_operation"]["released_text"] == sentence
         assert answer.status == "released" and verified(ctx, answer)
     for invalid in [
-        dict(short, sentence=None),
+        dict(short, example=None),
         dict(short, candidate="draft"),
         dict(short, target_refs=["other"]),
     ]:
         assert (await decide(ctx, Script(invalid, invalid))).status == "recovery"
+    revise = verdict(decision="revise", reasons=["usefulness"])
+    unchanged = Script(short, revise, short)
+    codes = []
+    blocked = await decide(ctx, unchanged, diagnostic_codes=codes)
+    assert blocked.status == "recovery" and "assembly.unchanged_repair" in codes
+    assert [stage for stage, _ in unchanged.calls] == ["planner", "assessor", "planner"]
     repair = Script(
         short,
-        verdict(decision="revise", reasons=["usefulness"]),
-        dict(short, sentence="Falling snow suggests cold air."),
+        revise,
+        evidence_example("Snow falls", "the air is cold"),
         verdict(),
     )
-    assert (await decide(ctx, repair)).status == "released"
+    repaired = await decide(ctx, repair)
+    assert repaired.status == "released" and verified(ctx, repaired)
+    assert [stage for stage, _ in repair.calls] == ["planner", "assessor"] * 2
+    assert repaired.released_text == "Snow falls, suggesting the air is cold."
+    assert repair.data(3)["actual_operation"]["released_text"] == repaired.released_text
     assert repair.data(2)["repair"] == ["usefulness"]
-    assert short["sentence"] not in repair.calls[3][1]["input"]
+    assert sentence not in repair.calls[3][1]["input"]
 
 
 async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_a_repair():

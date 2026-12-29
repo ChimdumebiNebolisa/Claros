@@ -84,7 +84,7 @@ runtime or worksheet start cap. It ignores old runtime and upload counters.
 Request and upload rate limits still apply. The Worker counts up to 120
 guidance or tutoring requests combined, 120 spoken replies,
 24 exports and 12 transcription sessions per UTC day across all visitors.
-The transcription limit is 23 on December 29, 2026 UTC only.
+The transcription limit is 24 on December 29, 2026 UTC only.
 Each forwarded **Make it clearer** request uses one of the 120 shared
 tutoring requests through `/tutor-turns`. The 16-request counter applies
 only to the retired `/rephrase` route.
