@@ -403,6 +403,16 @@ async def test_application_requests_do_not_infer_identity_or_mutations(channel):
     assert deterministic(context("Were you good at math in school? I want help.")) is None
 
 
+@pytest.mark.parametrize("words", ["Starp.", "Stahp!", "Stop,", "Pause.", "Cancel!"])
+def test_spoken_pause_after_frustration_takes_priority_over_fragment_repair(words):
+    ctx = context("I'm frustrated.", words, modality="voice_final")
+    assert deterministic(ctx).action == "stop"
+    uncertain = context("I'm frustrated.", words, modality="voice_final", uncertain=True)
+    assert deterministic(uncertain).status == "clarify"
+    dictated = context("I'm frustrated.", words, modality="voice_final", explicit_intent="compose")
+    assert deterministic(dictated).candidate == words
+
+
 def test_isolated_voice_fragment_after_frustration_requests_repair_without_overriding_controls():
     ctx = context("I'm frustrated.", "Zanuru.", modality="voice_final")
     assert deterministic(ctx).status == "clarify"

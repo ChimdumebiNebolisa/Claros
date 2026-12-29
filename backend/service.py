@@ -1779,26 +1779,25 @@ class AssignmentApplicationService:
     ) -> tuple[VersionedManifest, OwnerSession]:
         try:
             versioned = self.manifests.load(assignment_id)
-            if versioned.manifest.tutor.ended:
+        except (ObjectNotFound, ObjectIntegrityError, ValueError) as error:
+            raise _assignment_not_found() from error
+        return versioned, self._require_owner(versioned.manifest, owner_cookie)
+
+    def _require_owner(
+        self, manifest: AssignmentManifest, owner_cookie: str | None
+    ) -> OwnerSession:
+        try:
+            if manifest.tutor.ended:
                 raise ValueError("session ended")
-            session = require_assignment_owner(
+            return require_assignment_owner(
                 cookie=owner_cookie,
-                stored_owner_hash=versioned.manifest.owner_hash,
+                stored_owner_hash=manifest.owner_hash,
                 secret=self.settings.cookie_secret.get_secret_value(),
-                assignment_expires_at=versioned.manifest.expires_at,
+                assignment_expires_at=manifest.expires_at,
                 now=self._now(),
             )
-            return versioned, session
-        except (
-            ObjectNotFound,
-            ObjectIntegrityError,
-            AssignmentAccessDenied,
-            ValueError,
-        ) as error:
-            raise _not_found(
-                "assignment_not_found",
-                "This worksheet session is no longer available.",
-            ) from error
+        except (AssignmentAccessDenied, ValueError) as error:
+            raise _assignment_not_found() from error
 
     def _load_ir(self, manifest: AssignmentManifest) -> PhysicalDocumentIR:
         if manifest.physical_ir is None:
@@ -2694,6 +2693,10 @@ def _find_export(manifest: AssignmentManifest, export_id: str) -> Any:
         if export.export_id == export_id:
             return export
     raise _not_found("export_not_found", "That completed PDF could not be found.")
+
+
+def _assignment_not_found() -> ClarosError:
+    return _not_found("assignment_not_found", "This worksheet session is no longer available.")
 
 
 def _not_found(code: str, message: str) -> ClarosError:

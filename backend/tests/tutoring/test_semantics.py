@@ -145,6 +145,14 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
         "target_refs": ["@"],
         "sentence": "For a weather example, a falling temperature suggests colder air.",
     }
+    repeated = Script(lead, lead)
+    codes = []
+    blocked = await decide(ctx, repeated, diagnostic_codes=codes)
+    assert blocked.status == "recovery"
+    assert [stage for stage, _ in repeated.calls] == ["planner", "planner"]
+    assert len([code for code in codes if code.startswith("assembly.")]) == 2
+    for _, request in repeated.calls:
+        assert "Start with the observed object or event" in request["instructions"]
     fresh = "A thermometer fell five degrees. That reading backs up the claim that it got colder."
     for review, expected in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
         fake = Script(lead, {"target_refs": ["@"], "sentence": fresh}, review)
@@ -226,10 +234,29 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         follow = Script(short, check)
         answer = await decide(ctx, follow)
         assert answer.status == status
+        assert [stage for stage, _ in follow.calls] == ["planner", "assessor"]
+        first_request = fake.calls[0][1]
+        next_request = follow.calls[0][1]
+        assert "a different observation and inference" in next_request["instructions"]
+        assert len(next_request["instructions"].encode()) < len(
+            first_request["instructions"].encode()
+        )
+        assert next_request["max_output_tokens"] == first_request["max_output_tokens"]
+        assert follow.calls[1][1]["instructions"] == fake.calls[1][1]["instructions"]
         assert "shorter_illustration" in follow.data(0)["checks"]
         assert follow.data(0)["evidence"] == follow.data(1)["evidence"]
         assert follow.data(1)["actual_operation"]["released_text"] == short["sentence"]
         assert len(follow.data(1)["evidence"]["questions"]) == 3
+    if released:
+        # A compressed copy still needs repair. Only the fresh proposal reaches review.
+        repeated = dict(short, sentence="Full gauge suggests rain fell.")
+        retry = Script(repeated, short, verdict())
+        codes = []
+        answer = await decide(ctx, retry, diagnostic_codes=codes)
+        assert "assembly.change_the_activity_not_just_the_wording" in codes
+        assert [stage for stage, _ in retry.calls] == ["planner", "planner", "assessor"]
+        assert retry.data(2)["actual_operation"]["released_text"] == short["sentence"]
+        assert answer.status == "released" and verified(ctx, answer)
     for invalid in [
         dict(short, sentence=None),
         dict(short, candidate="draft"),

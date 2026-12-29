@@ -500,6 +500,15 @@ def deterministic(ctx: Context) -> Decision | None:
         )
     if event.uncertain or re.search(r"\[(?:unclear|noise|inaudible)\]|(?:…|\.{3})$", text, re.I):
         return _clarify("I missed part of that. Could you repeat just that part or type it?")
+    if ctx.explicit_intent == "compose":
+        return _compose(ctx, text)
+    if ctx.explicit_intent != "rephrase":
+        # Resolve standalone pauses before treating a short transcript as a fragment.
+        pause = r"(?:stop|wait|pause|cancel|pause input)[.!]?"
+        if event.modality == "voice_final":
+            pause = r"(?:stop|starp|stahp|wait|pause|cancel|pause input)[.,!]?"
+        if re.fullmatch(_POLITE + pause, text, re.I):
+            return Decision(action="stop", released_text="I'll pause here.")
     if (
         ctx.explicit_intent == "none"
         and event.modality == "voice_final"
@@ -516,10 +525,6 @@ def deterministic(ctx: Context) -> Decision | None:
         and text.lower().rstrip(".!")
         not in {
             "yes",
-            "stop",
-            "wait",
-            "pause",
-            "cancel",
             "hello",
             "hey",
             "help",
@@ -537,19 +542,10 @@ def deterministic(ctx: Context) -> Decision | None:
         return _clarify(
             "I may have missed the last word. Could you repeat just that word or type it?"
         )
-    if ctx.explicit_intent == "compose":
-        return _compose(ctx, text)
     if ctx.explicit_intent == "rephrase":
         if not ctx.draft:
             return _clarify("First, put your wording in Your answer.")
     else:
-        # Pause is reversible. Match standalone ASR variants only, never
-        # approximate a command within a sentence or explicit dictation.
-        pause = r"(?:stop|wait|pause|cancel|pause input)[.!]?"
-        if event.modality == "voice_final":
-            pause = r"(?:stop|starp|stahp|wait|pause|cancel|pause input)[.,!]?"
-        if re.fullmatch(_POLITE + pause, text, re.I):
-            return Decision(action="stop", released_text="I'll pause here.")
         if re.fullmatch(
             r"(?:are you (?:a |an )?(?:real (?:person|teacher|human)|human|teacher|ai|robot)|"
             r"who are you|what are you|are you alive|do you have (?:a life|feelings))[?.!]*",

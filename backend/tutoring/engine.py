@@ -307,6 +307,7 @@ class TutorEngine:
 
     def _replay(self, m, turn, event, history: tuple[Learner, ...]):
         t = m.tutor
+        state = self._state(m)
         current = (
             event.status == "committed"
             and event.release_revision == t.revision
@@ -334,11 +335,26 @@ class TutorEngine:
                     text = render(release.segments, (*history, learner))
                 except ValueError:
                     text = None
+        # A canceled response may hide a successful edit. Only this exact
+        # event's still-current write can supply a draft for reconciliation.
+        candidate = None
+        if (
+            current
+            and state.latest_turn_id == event.turn_id
+            and event.result_version == turn.assignment_version + 1
+            and event.epoch == state.context_epoch
+            and event.question_id == state.question_id
+            and not state.pending_turn_id
+        ):
+            question = next((q for q in m.questions if q.question_id == event.question_id), None)
+            if question and question.current_candidate:
+                candidate = _candidate(event.question_id, question.current_candidate)
         committed = event.status == "committed"
         return TutorTurnResult(
-            **self._state(m).model_dump(),
+            **state.model_dump(),
             turn_id=turn.turn_id,
             status="duplicate",
+            candidate=candidate,
             receipt=event.receipt if committed else None,
             event_id=event.event_id,
             released_text=text,
@@ -377,7 +393,13 @@ class TutorEngine:
         self, assignment_id, question_id, body: TutorTurn, owner_cookie, *, timings=None
     ) -> TutorTurnResult:
         s = self.service
-        deadline = monotonic() + DEADLINE
+
+        def record(stage, start):
+            if timings is not None:
+                timings.append((stage, round((monotonic() - start) * 1000)))
+
+        started = monotonic()
+        deadline = started + DEADLINE
         observed = await self._load(assignment_id, owner_cookie)
         m = observed.manifest
         scope = (m.owner_hash, m.assignment_id)
@@ -426,6 +448,8 @@ class TutorEngine:
             )
         except ledger.Conflict:
             raise conflict(m) from None
+        record("load", started)
+        started = monotonic()
         s._check_rate_limit(scope="tutor", subject=m.owner_hash, limit=30, window_seconds=60)
         ir = None
         if any(item.context_block_ids for item in m.questions):
@@ -464,6 +488,7 @@ class TutorEngine:
             q.current_candidate.exact_text if q.current_candidate else None,
             q.confirmed_answer.exact_text if q.confirmed_answer else None,
         )
+        record("context", started)
         # A fixed spoken acknowledgment needs no remote work between reserve and
         # commit. Publish both in one generation-checked write. A racing change
         # still fails the same CAS, and a retry still gets the committed receipt.
@@ -473,11 +498,28 @@ class TutorEngine:
             active = m.model_copy(update={"tutor": t})
         else:
             try:
+                started = monotonic()
                 reserved = await self._save(observed, m.model_copy(update={"tutor": t}))
+                record("reserve", started)
             except ClarosError as error:
                 return await self._reconcile(m, body, history, mac, owner_cookie, error)
             decision = await self._decision(reserved.manifest, ctx, event, deadline, timings)
-            latest = await self._load(assignment_id, owner_cookie)
+            if (
+                body.modality == "voice_final"
+                and decision.action == "respond"
+                and decision.status == "released"
+                and event.deadline > s._now()
+                and monotonic() < deadline
+            ):
+                # Reauthorize at commit. The conditional write below checks the
+                # exact reserved generation, including cross-tab cancellations.
+                # A separate GET here would still race that same write.
+                s._require_owner(reserved.manifest, owner_cookie)
+                latest = reserved
+            else:
+                started = monotonic()
+                latest = await self._load(assignment_id, owner_cookie)
+                record("refresh", started)
             active = latest.manifest
         if (
             latest.generation != reserved.generation
@@ -506,7 +548,9 @@ class TutorEngine:
             decision = planner.RECOVERY
             terminal = ledger.commit(t, event, ctx, decision, now=s._now(), version=active.version)
         try:
+            started = monotonic()
             saved = await self._save(latest, updated.model_copy(update={"tutor": terminal}))
+            record("commit", started)
         except ClarosError as error:
             return await self._reconcile(m, body, history, mac, owner_cookie, error)
         return TutorTurnResult(
@@ -564,5 +608,9 @@ class TutorEngine:
         latest = (await self._load(m.assignment_id, cookie)).manifest
         for event in latest.tutor.events:
             if event.turn_id == body.turn_id and hmac.compare_digest(event.request_mac, mac):
+                if event.status in {"canceled", "expired"}:
+                    return TutorTurnResult(
+                        **self._state(latest).model_dump(), turn_id=body.turn_id, status="stale"
+                    )
                 return self._replay(latest, body, event, history)
         raise error

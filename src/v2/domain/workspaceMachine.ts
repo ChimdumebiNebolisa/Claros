@@ -750,7 +750,12 @@ export const workspaceMachine = setup({
         originalCandidate: null,
         rephraseId: null,
         error: null,
-        voiceState: "captured" as const,
+        voiceState:
+          context.captureState === "active"
+            ? ("listening" as const)
+            : context.captureState === "suspended"
+              ? ("paused" as const)
+              : ("captured" as const),
       };
     }),
     acknowledgeDraftClear: assign(({ context, event }) => {

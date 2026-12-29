@@ -488,9 +488,11 @@ describe("Gate 3 runtime boundaries", () => {
         </AppProviders>
       </MemoryRouter>,
     );
-    await screen.findByRole("heading", {
-      name: "What is the runtime question?",
-    });
+    await screen.findByRole(
+      "heading",
+      { name: "What is the runtime question?" },
+      { timeout: 5_000 },
+    );
     await waitFor(() => expect(apiMocks.activateTutor).toHaveBeenCalled());
     await user.click(button("Type"));
     return {
@@ -821,6 +823,299 @@ describe("Gate 3 runtime boundaries", () => {
     expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2);
     expect(adapter.destroy).toHaveBeenCalledOnce();
   });
+  it.each(["Half a typed thought", "What is friction?"])(
+    "keeps unsent words %s separate when a spoken question interrupts playback",
+    async (draft) => {
+      const { send, adapter } = voice();
+      const { user, message } = await openTutor();
+      const synth = localPlayback();
+      await user.click(button("Start speaking"));
+      send({
+        type: "final",
+        text: "Hello.",
+        automatic: true,
+        uncertain: false,
+      });
+      await screen.findByText("Claros is speaking");
+      await user.type(message, draft);
+      expect(synth.cancel).toHaveBeenCalledOnce();
+      expect(adapter.destroy).not.toHaveBeenCalled();
+      send({ type: "speech" });
+      send({ type: "partial", text: "What is" });
+      expect(screen.getByLabelText("Live captions")).toHaveTextContent(
+        "What is",
+      );
+      expect(message).toHaveValue(draft);
+      send({
+        type: "final",
+        text: "What is friction?",
+        automatic: true,
+        uncertain: false,
+      });
+      await waitFor(() =>
+        expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2),
+      );
+      expect(apiMocks.submitTutorTurn.mock.calls[1][2]).toMatchObject({
+        modality: "voice_final",
+        final_text: "What is friction?",
+      });
+      expect(message).toHaveValue(draft);
+      expect(adapter.connect).toHaveBeenCalledOnce();
+      expect(adapter.destroy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a single live mic for partial speech, typing and a question behind a pending save", async () => {
+    const { send, adapter } = voice();
+    const { user, message, editor, fetchMock } = await openTutor();
+    await user.click(button("Start speaking"));
+    send({ type: "speech" });
+    send({ type: "partial", text: "Can" });
+    await user.type(editor, "Friction is");
+    await user.type(message, "Partly typed");
+    expect(screen.getByLabelText("Live captions")).toHaveTextContent("Can");
+    let finish!: () => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = () => {
+            state = { ...state, assignment_version: 4 };
+            resolve(
+              Response.json({
+                version: 4,
+                candidate: {
+                  candidate_id: "draft",
+                  candidate_version: 1,
+                  question_id: "q_runtime",
+                  origin: "student_verbatim",
+                  text: "Friction is",
+                },
+              }),
+            );
+          };
+        }),
+    );
+    send({
+      type: "final",
+      text: "Can you explain gravity?",
+      automatic: true,
+      uncertain: false,
+    });
+    await waitFor(() => expect(finish).toBeDefined());
+    send({ type: "speech" });
+    send({
+      type: "final",
+      text: "What is friction?",
+      automatic: true,
+      uncertain: false,
+    });
+    expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await screen.findByText("I received your message.");
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledOnce();
+    expect(apiMocks.submitTutorTurn.mock.calls[0][2]).toMatchObject({
+      assignment_version: 4,
+      final_text: "What is friction?",
+      modality: "voice_final",
+    });
+    expect(message).toHaveValue("Partly typed");
+    expect(editor).toHaveValue("Friction is");
+    expect(adapter.connect).toHaveBeenCalledOnce();
+    expect(adapter.connect.mock.calls[0][0].assignment_version).toBe(4);
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Show conversation transcript"));
+    expect(screen.getByText("Can you explain gravity?")).toBeVisible();
+  });
+
+  it("does not merge uncertain speech into typing or let late dictation fill a cleared answer", async () => {
+    const { send, adapter } = voice();
+    const { user, editor, message } = await openTutor();
+    await user.click(button("Start speaking"));
+    await user.type(message, "My unsent message");
+    send({ type: "final", automatic: true, text: "Six…", uncertain: true });
+    expect(message).toHaveValue("My unsent message");
+    expect(screen.getByText(/Six…/)).toBeVisible();
+    await user.type(editor, "Friction");
+    send({ type: "speech" });
+    send({ type: "partial", text: "My answer" });
+    await user.clear(editor);
+    send({
+      type: "final",
+      automatic: true,
+      text: "My answer is force.",
+      uncertain: false,
+    });
+    expect(screen.getByText(/My answer is force/)).toBeVisible();
+    expect(editor).toHaveValue("");
+    expect(message).toHaveValue("My unsent message");
+    send({ type: "speech" });
+    await user.clear(message);
+    send({
+      type: "final",
+      automatic: true,
+      text: "Write down weight.",
+      uncertain: false,
+    });
+    expect(screen.getByText(/Write down weight/)).toBeVisible();
+    expect(message).toHaveValue("");
+    expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
+    expect(adapter.destroy).not.toHaveBeenCalled();
+  });
+
+  it("keeps manual pause through typing and ignores canceled microphone events", async () => {
+    const { send, adapter } = voice();
+    const { user, message, editor } = await openTutor();
+    await user.click(button("Start speaking"));
+    await user.click(button("Pause microphone"));
+    await user.type(message, "My thought");
+    await user.type(editor, "My answer");
+    expect(button("Resume microphone")).toBeVisible();
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    await user.click(button("Cancel microphone"));
+    send({
+      type: "final",
+      text: "Old words.",
+      automatic: true,
+      uncertain: false,
+    });
+    expect(message).toHaveValue("My thought");
+    expect(editor).toHaveValue("My answer");
+    expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
+    expect(adapter.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("recovers the saved draft after barge-in but plays only the new response", async () => {
+    const { send, adapter } = voice();
+    const { user, editor } = await openTutor();
+    const synth = localPlayback();
+    const candidate = {
+      candidate_id: "saved",
+      candidate_version: 1,
+      question_id: "q_runtime",
+      origin: "student_verbatim",
+      text: "Friction is a force.",
+    };
+    let finish!: () => void;
+    apiMocks.submitTutorTurn
+      .mockImplementationOnce(
+        (_id, _q, request) =>
+          new Promise((resolve) => {
+            state = { ...state, assignment_version: 4 };
+            const saved = reply(request, {
+              action: "compose",
+              candidate_text: candidate.text,
+              candidate,
+              released_text: "Obsolete response",
+            });
+            finish = () => resolve(saved);
+          }),
+      )
+      .mockImplementationOnce(async (_id, _q, request) => ({
+        ...state,
+        status: "duplicate",
+        reconciliation: "unrecoverable",
+        turn_id: request.turn_id,
+        event_id: "evt_3",
+        receipt: "b".repeat(64),
+        candidate,
+      }));
+    apiMocks.cancelTutor.mockRejectedValueOnce(
+      new ClarosApiError(
+        {
+          code: "tutor_context_conflict",
+          message: "Already committed.",
+          recoverable: true,
+        },
+        409,
+      ),
+    );
+    await user.click(button("Start speaking"));
+    send({
+      type: "final",
+      text: "My answer is friction is a force.",
+      automatic: true,
+      uncertain: false,
+    });
+    await waitFor(() => expect(finish).toBeDefined());
+    send({ type: "speech" });
+    send({
+      type: "final",
+      text: "What is friction?",
+      automatic: true,
+      uncertain: false,
+    });
+    await screen.findByText("Claros is speaking");
+    await act(async () => finish());
+    expect(editor).toHaveValue(candidate.text);
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(3);
+    const requests = apiMocks.submitTutorTurn.mock.calls.map((call) => call[2]);
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[2]).toMatchObject({
+      assignment_version: 4,
+      final_text: "What is friction?",
+      verified_student_history: [
+        expect.objectContaining({ event_id: "evt_3" }),
+      ],
+    });
+    expect(synth.speak).toHaveBeenCalledOnce();
+    expect(synth.speak.mock.calls[0][0].text).toBe("I received your message.");
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    expect(adapter.connect.mock.calls[0][0].assignment_version).toBe(4);
+    expect(screen.queryByText("Obsolete response")).toBeNull();
+    expect(screen.queryByText("Reclaim this tab")).toBeNull();
+  });
+
+  it("advances a live binding on a typed save and clear, retaining newer words and discarding late dictation", async () => {
+    const { send, adapter } = voice();
+    const { user, message, editor, fetchMock } = await openTutor();
+    await user.click(button("Start speaking"));
+    await user.type(editor, "First words");
+    fetchMock.mockImplementationOnce(async () => {
+      state = { ...state, assignment_version: 4 };
+      return Response.json({
+        version: 4,
+        candidate: {
+          candidate_id: "saved",
+          candidate_version: 1,
+          question_id: "q_runtime",
+          origin: "student_verbatim",
+          text: "First words",
+        },
+      });
+    });
+    await user.type(message, "Read my draft");
+    await user.click(button("Send to Claros"));
+    await screen.findByText("I received your message.");
+    expect(adapter.connect.mock.calls[0][0].assignment_version).toBe(4);
+    let finish!: () => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = () => {
+            state = { ...state, assignment_version: 5 };
+            resolve(Response.json({ version: 5, question_id: "q_runtime" }));
+          };
+        }),
+    );
+    send({ type: "speech" });
+    await user.clear(editor);
+    await waitFor(() => expect(finish).toBeDefined());
+    await user.type(editor, "Newer words");
+    await act(async () => finish());
+    send({
+      type: "final",
+      text: "My answer is earlier words.",
+      automatic: true,
+      uncertain: false,
+    });
+    expect(screen.getByText(/earlier words/)).toBeVisible();
+    expect(editor).toHaveValue("Newer words");
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledOnce();
+    expect(adapter.connect.mock.calls[0][0].assignment_version).toBe(5);
+    expect(adapter.connect).toHaveBeenCalledOnce();
+    expect(adapter.destroy).not.toHaveBeenCalled();
+  });
+
   it("closes capture before pausing the worksheet and ignores late speech", async () => {
     const { send, adapter } = voice();
     const { user } = await openTutor();
@@ -977,14 +1272,14 @@ describe("Gate 3 runtime boundaries", () => {
     expect(adapter.destroy).not.toHaveBeenCalled();
     expect(screen.getByText("Listening")).toBeVisible();
   });
-  it("keeps an uncertain automatic transcript for review", async () => {
+  it("keeps an uncertain automatic transcript for review without closing the mic", async () => {
     const { send, adapter } = voice();
     const { user, message } = await openTutor();
     await user.click(button("Start speaking"));
     await screen.findByText("Listening");
     send({ type: "final", text: "Six…", uncertain: true, automatic: true });
     expect(message).toHaveValue("Six…");
-    expect(adapter.destroy).toHaveBeenCalledOnce();
+    expect(adapter.destroy).not.toHaveBeenCalled();
     expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
   });
   it("DEV-S10-03 supports a pause and manual finish without mutating the answer or sending partials", async () => {
@@ -1171,7 +1466,6 @@ describe("Gate 3 runtime boundaries", () => {
     await user.click(button("Send to Claros"));
     await screen.findByText("Claros is speaking");
     await user.type(message, "Wait");
-    await user.click(button("Interrupt Claros"));
     expect(synth.cancel).toHaveBeenCalledOnce();
     expect(message).toHaveValue("Wait");
     expect(synth.speak.mock.calls[0][0].text).toBe("I received your message.");

@@ -172,6 +172,51 @@ async def test_isolated_reuse_interrupt_and_accounting(app):
     assert len(rows) == 3 and not any(s in str(rows) for s in scripts)
     assert [e["charge"] for e in rows.values()] == [154660, 154660, RESERVE]
     assert list(rows.values())[-1]["status"] == "canceled"
+    assert [e["reused"] for e in rows.values()] == [False, True, True]
+    for entry in rows.values():
+        assert 0 <= max(entry["setup_ms"], entry["reserve_ms"]) <= entry["startup_ms"]
+
+
+@pytest.mark.parametrize("checks", [(False,), (True, False), (True, True)])
+async def test_startup_timings_share_settlement_and_preserve_freshness(app, monkeypatch, checks):
+    renderer = app.state.assignment_service.tutor.speech
+    ws = app.state.socket
+    update = Mock(wraps=renderer.budget.update)
+    monkeypatch.setattr(renderer.budget, "update", update)
+    now = 0
+    monkeypatch.setattr(speech, "monotonic", lambda: now / 1000)
+    recv = ws.recv
+
+    async def timed_recv():
+        nonlocal now
+        if ws.events[0]["type"] == "response.output_audio.delta":
+            now += 300
+        return await recv()
+
+    monkeypatch.setattr(ws, "recv", timed_recv)
+    pending = iter(checks)
+
+    async def current():
+        nonlocal now
+        now += 20 if not now else 40
+        return next(pending)
+
+    stream = renderer.stream("private-owner", "private-event", "private-script", current)
+    parts = [part async for part in stream]
+    await renderer.close()
+    assert parts == ([b'"AQI="\n', b"true\n"] if all(checks) else [b"false\n"])
+    assert sum(m["type"] == "response.create" for m in ws.sent) == int(checks[0])
+    assert update.call_count == 2
+    row = next(iter(json.loads(renderer.budget.store.read(KEY).data).values()))
+    assert "private-" not in str(row)
+    expected = {"setup_ms": 0, "reserve_ms": 0, "dispatch_check_ms": 20}
+    if checks[0]:
+        expected.update(first_ms=300, audio_check_ms=40)
+    if all(checks):
+        expected.update(startup_ms=360, elapsed_ms=340)
+    else:
+        assert row["charge"] == RESERVE and row["status"] == "failed"
+    assert {k: v for k, v in row.items() if k.endswith("_ms")} == expected
 
 
 async def test_fail_closed_and_no_retry(app):

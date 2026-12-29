@@ -162,6 +162,19 @@ class SpeechRenderer:
         ws = rid = None
         reserved = False
         entry = {"status": "failed"}
+        # Setup and reservation overlap. Record both from a common origin,
+        # in the existing settlement only, without any scripts or identifiers.
+        opened = monotonic()
+
+        def elapsed(since=opened):
+            return round(1000 * (monotonic() - since))
+
+        async def check_current(metric):
+            before = monotonic()
+            try:
+                return await current()
+            finally:
+                entry[metric] = elapsed(before)
 
         async def prepare():
             nonlocal ws
@@ -170,6 +183,7 @@ class SpeechRenderer:
                 handle.cancel()
                 if ws.close_code is None:
                     entry["reused"] = True
+                    entry["setup_ms"] = elapsed()
                     return True
             entry["reused"] = False
             try:
@@ -186,6 +200,8 @@ class SpeechRenderer:
             except Exception:
                 # Let the in-flight durable claim finish even when setup fails.
                 return False
+            finally:
+                entry["setup_ms"] = elapsed()
 
         try:
             async with asyncio.timeout(18):
@@ -193,13 +209,18 @@ class SpeechRenderer:
                 async with asyncio.TaskGroup() as group:
                     ready = group.create_task(prepare())
                     reserved = await asyncio.to_thread(self.budget.update, key)
+                    entry["reserve_ms"] = elapsed()
                     if reserved:
                         # Avoid reconnecting on replay. The durable ledger bounds
                         # this set and is the only authority to grant a claim.
                         self.claimed.add(key)
                     else:
                         ready.cancel()
-                if not reserved or not ready.result() or not await current():
+                if (
+                    not reserved
+                    or not ready.result()
+                    or not await check_current("dispatch_check_ms")
+                ):
                     raise ValueError("Speech unavailable")
                 start = monotonic()
                 await ws.send(request(text))
@@ -234,9 +255,10 @@ class SpeechRenderer:
                         if not chunk or len(chunk) % 2 or size + len(chunk) > MAX_BYTES:
                             raise ValueError("Invalid PCM")
                         if not size:
-                            entry["first_ms"] = round(1000 * (monotonic() - start))
-                            if not await current():
+                            entry["first_ms"] = elapsed(start)
+                            if not await check_current("audio_check_ms"):
                                 raise ValueError("Obsolete speech")
+                            entry["startup_ms"] = elapsed()
                         size += len(chunk)
                         entry["samples"] = size // 2
                         yield json.dumps(event["delta"]).encode() + b"\n"
@@ -245,7 +267,7 @@ class SpeechRenderer:
                         if not rid or response["id"] != rid or response.get("conversation_id"):
                             raise ValueError("Unrelated completion")
                         rid = None
-                        entry["elapsed_ms"] = round(1000 * (monotonic() - start))
+                        entry["elapsed_ms"] = elapsed(start)
                         settle(entry, response["usage"])
                         if response["status"] != "completed" or not size:
                             raise ValueError("Incomplete speech")

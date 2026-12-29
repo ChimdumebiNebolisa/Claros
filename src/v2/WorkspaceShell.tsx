@@ -33,6 +33,7 @@ import {
   type TutorTurnResult,
   toRecoverableError,
   type ApiAssignment,
+  type ApiCandidate,
   type ApiCandidateRequest,
   type ApiQuestionSetupOperation,
 } from "./api/client";
@@ -44,7 +45,7 @@ import {
   type WorkspaceContext,
 } from "./domain/workspaceMachine";
 import type { Candidate } from "./domain/contracts";
-import { useTutor } from "./useTutor";
+import { type HandleTranscript, useTutor } from "./useTutor";
 import { ReadbackOptions } from "./features/answer-paths/ReadbackOptions";
 import {
   ConversationWorkspace,
@@ -600,15 +601,15 @@ export default function WorkspaceShell({
       snapshot.matches("answerAdded") ||
       snapshot.matches("worksheetReview"));
 
-  const spokenTurn = useRef<((text: string) => boolean) | undefined>(undefined);
+  const spokenTurn = useRef<HandleTranscript | undefined>(undefined);
   const tutor = useTutor(
     usesRealApi,
     isWorksheetOpen,
-    (text) => setGuidedDraft((draft) => (draft ? draft + " " + text : text)),
-    (text) => spokenTurn.current?.(text) ?? false,
+    (event, changed) => spokenTurn.current?.(event, changed) ?? "separate",
   );
   const pendingClear = useRef<Promise<void> | null>(null);
-  const { session, failure } = tutor;
+  const pendingSave = useRef<Promise<unknown> | null>(null);
+  const { session, failure, retainCaptureForDraft } = tutor;
   const clearSavedDraft = useCallback(() => {
     if (pendingClear.current) return pendingClear.current;
     const current = actor.getSnapshot().context;
@@ -620,27 +621,39 @@ export default function WorkspaceShell({
     if (!saved || !draft.dirty || draft.text.trim()) return;
 
     pendingClear.current = (async () => {
-      const active = await session.activate(worksheet.version, item.id);
+      if (session.reconciling) await session.reconciling;
+      const latest = actor.getSnapshot().context;
+      const acknowledged = latest.drafts[item.id]?.acknowledgedCandidate;
+      if (
+        latest.assignment?.id !== worksheet.id ||
+        latest.contextEpoch !== current.contextEpoch ||
+        latest.drafts[item.id]?.text.trim() ||
+        !acknowledged
+      )
+        return;
+      const previous = latest.assignment.version;
+      const active = await session.activate(previous, item.id);
       const version = await clearDraft(worksheet.id, item.id, {
-        assignment_version: worksheet.version,
+        assignment_version: previous,
         context_epoch: active.context_epoch,
-        candidate_id: saved.id,
-        candidate_version: saved.version,
+        candidate_id: acknowledged.id,
+        candidate_version: acknowledged.version,
       });
-      if (persistedCandidateRef.current?.candidate.id === saved.id)
+      if (persistedCandidateRef.current?.candidate.id === acknowledged.id)
         persistedCandidateRef.current = null;
+      retainCaptureForDraft(previous, version);
       actor.send({
         type: "DRAFT_CLEARED",
         assignmentId: worksheet.id,
         questionId: item.id,
-        candidateId: saved.id,
+        candidateId: acknowledged.id,
         version,
       });
     })().finally(() => {
       pendingClear.current = null;
     });
     return pendingClear.current;
-  }, [actor, session]);
+  }, [actor, session, retainCaptureForDraft]);
   const activeDraft = question && context.drafts[question.id];
   useEffect(() => {
     // Include saves acknowledged after the student emptied the field.
@@ -852,7 +865,7 @@ export default function WorkspaceShell({
     };
   };
 
-  const persistCurrentCandidate = async (continuousVoice = false) => {
+  const persistCurrentCandidate = async () => {
     const current = actor.getSnapshot().context;
     const currentAssignment = current.assignment;
     const currentQuestion =
@@ -913,8 +926,7 @@ export default function WorkspaceShell({
     ) {
       throw new DOMException("Candidate changed", "AbortError");
     }
-    if (continuousVoice)
-      tutor.retainCaptureForDraft(currentAssignment.version, persisted.version);
+    tutor.retainCaptureForDraft(currentAssignment.version, persisted.version);
     actor.send({
       type: "CANDIDATE_PERSISTED",
       ...persisted,
@@ -1421,7 +1433,11 @@ export default function WorkspaceShell({
       version: comparison.version,
     });
   }
-  const sendGuidedTurn = async (rephrase = false, transcript?: string) => {
+  const sendGuidedTurn = async (
+    rephrase = false,
+    transcript?: string,
+    helpOnly = false,
+  ) => {
     const text = rephrase
       ? "Make my current draft clearer."
       : (transcript ?? guidedDraft);
@@ -1430,7 +1446,7 @@ export default function WorkspaceShell({
       !question ||
       !tutor.session ||
       !text.trim() ||
-      mutationPendingRef.current ||
+      (mutationPendingRef.current && !(transcript && pendingSave.current)) ||
       tutor.stale ||
       tutor.restricted ||
       tutor.paused
@@ -1439,13 +1455,12 @@ export default function WorkspaceShell({
     tutor.cancel();
     const attempt = tutor.generation();
     const playback = tutor.playbackGeneration();
-    if (transcript === undefined) tutor.closeMic();
+    const capture = tutor.captureGeneration();
     tutor.setNotice("");
     const voice =
-      transcript !== undefined ||
-      (!rephrase && !!tutor.heard && text.endsWith(tutor.heard));
+      transcript !== undefined || (!rephrase && text === tutor.heard);
     const startingEpoch = context.contextEpoch;
-    const revision = context.drafts[question.id]?.localRevision;
+    const revision = context.drafts[question.id]?.localRevision ?? 0;
     const valid = () => {
       const snapshot = actor.getSnapshot();
       return (
@@ -1453,8 +1468,15 @@ export default function WorkspaceShell({
         snapshot.matches("conversation") &&
         snapshot.context.assignment?.id === assignment.id &&
         snapshot.context.contextEpoch === startingEpoch &&
-        snapshot.context.drafts[question.id]?.localRevision === revision
+        (snapshot.context.drafts[question.id]?.localRevision ?? 0) === revision
       );
+    };
+    const canSubmit = () => {
+      if (!valid()) return false;
+      if (transcript === undefined || capture === tutor.captureGeneration())
+        return true;
+      actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
+      return false;
     };
     const delivery =
       transcript === undefined
@@ -1464,44 +1486,100 @@ export default function WorkspaceShell({
           );
     let handedOff = false;
     try {
-      let version = assignment.version;
+      // A completed utterance stays visible even when a correction interrupts
+      // the pending save. Only the current turn enters the server history.
+      if (transcript !== undefined)
+        actor.send({ type: "GUIDED_STUDENT_TURN", text, input: "voice" });
+      if (tutor.session.reconciling) {
+        await tutor.session.reconciling;
+        if (!canSubmit()) return;
+      }
+      if (pendingSave.current) {
+        await pendingSave.current.catch((error) => {
+          if (!isAbortError(error)) throw error;
+        });
+        if (!canSubmit()) return;
+      }
       const clearing = clearSavedDraft();
       if (clearing) {
         await clearing;
-        if (!valid()) return;
-        version = actor.getSnapshot().context.assignment!.version;
+        if (!canSubmit()) return;
       }
-      if (
-        context.candidate?.text.trim() &&
-        context.drafts[question.id]?.dirty
-      ) {
+      const latest = actor.getSnapshot().context;
+      let version = latest.assignment!.version;
+      if (latest.candidate?.text.trim() && latest.drafts[question.id]?.dirty) {
         actor.send({ type: "VOICE_STATE_CHANGED", state: "thinking" });
         mutationPendingRef.current = true;
+        const save = persistCurrentCandidate();
+        pendingSave.current = save;
         try {
-          const saved = await persistCurrentCandidate(transcript !== undefined);
+          const saved = await save;
           version = saved.version;
         } finally {
+          pendingSave.current = null;
           mutationPendingRef.current = false;
         }
-        if (!valid()) return;
+        if (!canSubmit()) return;
       }
-      actor.send({
-        type: "GUIDED_STUDENT_TURN",
-        text,
-        input: voice ? "voice" : "typed",
-      });
-      if (!rephrase) {
+      if (transcript === undefined)
+        actor.send({
+          type: "GUIDED_STUDENT_TURN",
+          text,
+          input: voice ? "voice" : "typed",
+        });
+      if (!rephrase && transcript === undefined) {
         setGuidedDraft((value) => (value === text ? "" : value));
         tutor.setHeard(undefined);
       }
+      // A canceled turn can still have committed a draft on the server.
+      // Incorporate that acknowledgment, never its superseded reply.
+      const acceptDraft = (saved: ApiCandidate, next: number) => {
+        const snapshot = actor.getSnapshot();
+        const current = snapshot.context;
+        if (
+          !snapshot.matches("conversation") ||
+          current.assignment?.id !== assignment.id ||
+          current.assignment.version !== version ||
+          next !== version + 1 ||
+          current.contextEpoch !== startingEpoch ||
+          current.assignment.questions[current.activeQuestionIndex]?.id !==
+            question.id ||
+          saved.question_id !== question.id
+        )
+          return false;
+        const candidate = mapCandidate(saved);
+        const edited =
+          (current.drafts[question.id]?.localRevision ?? 0) !== revision;
+        if (!edited)
+          retainPrevious(current.candidate?.text ?? "", candidate.text);
+        retainCaptureForDraft(version, next);
+        actor.send({
+          type: "CANDIDATE_PERSISTED",
+          candidate,
+          version: next,
+          questionId: question.id,
+          localRevision: revision,
+          contextEpoch: startingEpoch,
+          preserveDraft: edited,
+        });
+        persistedCandidateRef.current = edited
+          ? null
+          : {
+              assignmentId: assignment.id,
+              assignmentVersion: next,
+              candidate,
+            };
+        return true;
+      };
       const result = await tutor.session.send(
         version,
         question.id,
         text,
         voice ? "voice_final" : "typed",
-        rephrase ? "rephrase" : "none",
+        rephrase ? "rephrase" : helpOnly ? "help" : "none",
         voice && transcript === undefined && tutor.uncertain,
         delivery,
+        acceptDraft,
       );
       if (!valid()) return;
       if (
@@ -1527,23 +1605,8 @@ export default function WorkspaceShell({
         result.candidate &&
         (result.action === "compose" || result.action === "edit")
       ) {
-        const candidate = mapCandidate(result.candidate);
-        retainPrevious(context.candidate?.text ?? "", candidate.text);
-        if (transcript !== undefined)
-          tutor.retainCaptureForDraft(version, result.assignment_version);
-        actor.send({
-          type: "CANDIDATE_PERSISTED",
-          candidate,
-          version: result.assignment_version,
-          questionId: question.id,
-          localRevision: revision,
-          contextEpoch: startingEpoch,
-        });
-        persistedCandidateRef.current = {
-          assignmentId: assignment.id,
-          assignmentVersion: result.assignment_version,
-          candidate,
-        };
+        if (!acceptDraft(result.candidate, result.assignment_version))
+          throw new Error("The draft changed before the save completed.");
       } else if (result.action === "suggest" && result.candidate_text)
         actor.send({ type: "DRAFT_ALTERNATIVE", text: result.candidate_text });
       else if (result.action === "review" && context.candidate) {
@@ -1566,7 +1629,7 @@ export default function WorkspaceShell({
         !context.muted
       ) {
         handedOff = true;
-        void tutor.speak(result, transcript !== undefined, delivery);
+        void tutor.speak(result, true, delivery);
       }
     } catch (error) {
       if (!valid()) return;
@@ -1583,18 +1646,38 @@ export default function WorkspaceShell({
   // A live microphone can span many turns. Submit with the current draft,
   // question and revision, never the render that first opened the device.
   useLayoutEffect(() => {
-    spokenTurn.current = (text) => {
+    spokenTurn.current = (event, changed) => {
+      const { text } = event;
+      if (!event.automatic || event.uncertain) {
+        if (guidedDraft || changed) return "separate";
+        setGuidedDraft(text);
+        return "editable";
+      }
       if (
-        guidedDraft ||
         tutor.paused ||
         tutor.stale ||
         tutor.restricted ||
-        mutationPendingRef.current ||
+        (mutationPendingRef.current && !pendingSave.current) ||
         !snapshot.matches("conversation")
       )
-        return false;
-      void sendGuidedTurn(false, text);
-      return true;
+        return "separate";
+      // Silence a clear pause immediately, including during a local save.
+      // The normal server turn still owns the worksheet pause decision.
+      const stop =
+        /^(?:(?:okay|ok|yes|now|then|actually|please)[,.\s]+)*(?:stop|starp|stahp|wait|pause|cancel|pause input)[.,!]?$/iu.test(
+          text.trim(),
+        );
+      if (stop) tutor.closeMic();
+      if (
+        changed &&
+        !stop &&
+        !/^(?:what|why|how|where|when|who|which|explain|(?:can|could) you (?:explain|help|tell))\b/iu.test(
+          text.trim(),
+        )
+      )
+        return "separate";
+      void sendGuidedTurn(false, text, changed && !stop);
+      return "sent";
     };
   });
 
@@ -1879,15 +1962,12 @@ export default function WorkspaceShell({
             captureState={context.captureState}
             muted={context.muted}
             onMessageChange={(value) => {
-              tutor.closeMic();
-              if (tutor.readReplies) tutor.stop();
-              tutor.setHeard(undefined);
+              tutor.typingMessage();
               setGuidedDraft(value);
             }}
             onSendMessage={() => void sendGuidedTurn()}
             onCandidateChange={(value) => {
               setUndo(undefined);
-              tutor.closeMic();
               tutor.cancel();
               actor.send({ type: "CANDIDATE_CHANGED", value });
             }}

@@ -11,7 +11,14 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.tutoring.prompts import ASSESSOR, ILLUSTRATION, ILLUSTRATION_REVIEW, PLANNER, VERSION
+from backend.tutoring.prompts import (
+    ASSESSOR,
+    ILLUSTRATION,
+    ILLUSTRATION_REVIEW,
+    PLANNER,
+    SHORTER_ILLUSTRATION,
+    VERSION,
+)
 from backend.tutoring.provider import IncompleteReply, Provider, encode, request_for, strict_output
 from backend.tutoring.semantics import (
     Context,
@@ -519,7 +526,10 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
         and "explanation_attempt" not in data["checks"]
     ):
         if stage == "planner":
-            schema, instructions = Illustration, ILLUSTRATION
+            schema = Illustration
+            instructions = (
+                SHORTER_ILLUSTRATION if "shorter_illustration" in data["checks"] else ILLUSTRATION
+            )
         else:
             instructions += ILLUSTRATION_REVIEW
     request = request_for(

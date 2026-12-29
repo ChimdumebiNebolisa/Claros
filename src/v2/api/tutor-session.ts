@@ -6,6 +6,7 @@ import {
   openTutorSpeech,
   submitTutorTurn,
   tutorState,
+  type ApiCandidate,
   type TutorState,
   type TutorTurn,
   type TutorTurnResult,
@@ -13,6 +14,8 @@ import {
 import { reviewedLine } from "../realtime/reviewed-voice";
 
 export class StaleContext extends Error {}
+
+type RecoverDraft = (candidate: ApiCandidate, version: number) => boolean;
 
 export type LiveDelivery = {
   controller: AbortController;
@@ -43,7 +46,12 @@ export class UnreconciledTurn extends StaleContext {
 // object: learner text may only accompany a later authenticated turn.
 export class TutorSession {
   private state?: TutorState;
-  private pending?: { turn: TutorTurn; controller: AbortController };
+  private pending?: {
+    turn: TutorTurn;
+    controller: AbortController;
+    recoverDraft?: RecoverDraft;
+  };
+  private reconciliation?: Promise<void>;
   private receipts: NonNullable<TutorTurn["verified_student_history"]> = [];
   private switching: Promise<void> = Promise.resolve();
   private serial = 0;
@@ -57,7 +65,10 @@ export class TutorSession {
     return this.state?.context_epoch;
   }
   get busy() {
-    return Boolean(this.pending);
+    return Boolean(this.pending || this.reconciliation);
+  }
+  get reconciling() {
+    return this.reconciliation;
   }
   private adopt(state: TutorState) {
     this.state = state;
@@ -129,7 +140,7 @@ export class TutorSession {
     const active = this.state;
     if (!active?.question_id || !(pending || reviewToken))
       return this.switching;
-    return this.enqueue(async () => {
+    const task = this.enqueue(async () => {
       const q = active.question_id!;
       const cancel = (turn_id: string | null) =>
         cancelTutor(this.id, q, {
@@ -148,13 +159,20 @@ export class TutorSession {
           error.status !== 409 ||
           error.detail.code !== "tutor_context_conflict" ||
           reviewToken ||
-          turn?.modality !== "voice_final"
+          !turn ||
+          turn.assignment_version !== version ||
+          turn.context_epoch !== active.context_epoch
         )
           throw error;
 
         next = await tutorState(this.id);
+        const advanced = next.assignment_version !== version;
         if (
-          next.assignment_version !== version ||
+          (advanced &&
+            (!pending.recoverDraft ||
+              next.assignment_version !== version + 1 ||
+              next.pending_turn_id ||
+              next.latest_turn_id !== turn.turn_id)) ||
           next.question_id !== q ||
           next.context_epoch !== active.context_epoch ||
           next.policy !== active.policy ||
@@ -175,7 +193,7 @@ export class TutorSession {
         } else {
           if (next.pending_turn_id || next.latest_turn_id !== turn.turn_id)
             return this.reject();
-          // Already committed. Recover only the learner receipt, never the reply.
+          // The exact request can recover its receipt and saved draft, never audio.
           const replay = await submitTutorTurn(
             this.id,
             q,
@@ -191,7 +209,7 @@ export class TutorSession {
             replay.latest_turn_id !== turn.turn_id ||
             replay.context_epoch !== next.context_epoch ||
             replay.question_id !== q ||
-            replay.assignment_version !== version ||
+            replay.assignment_version !== next.assignment_version ||
             replay.policy !== next.policy ||
             replay.tutor_revision !== next.tutor_revision ||
             replay.pending_turn_id ||
@@ -199,6 +217,14 @@ export class TutorSession {
             !replay.receipt
           )
             return this.reject();
+          if (advanced) {
+            if (
+              replay.candidate?.question_id !== q ||
+              !pending.recoverDraft?.(replay.candidate, next.assignment_version)
+            )
+              return this.reject();
+            version = next.assignment_version;
+          }
           this.remember(replay, turn.final_text);
         }
       }
@@ -209,6 +235,10 @@ export class TutorSession {
       )
         return this.reject();
       this.adopt(next);
+    });
+    this.reconciliation = task;
+    return task.finally(() => {
+      if (this.reconciliation === task) this.reconciliation = undefined;
     });
   }
   async end(version: number, q: string) {
@@ -249,6 +279,7 @@ export class TutorSession {
     intent: TutorTurn["explicit_intent"],
     uncertain = false,
     delivery?: LiveDelivery,
+    recoverDraft?: RecoverDraft,
   ) {
     if (delivery?.response !== undefined)
       throw new Error("Speech already dispatched");
@@ -280,7 +311,7 @@ export class TutorSession {
       explicit_intent: intent,
       verified_student_history: this.receipts,
     };
-    this.pending = { controller, turn };
+    this.pending = { controller, turn, recoverDraft };
     try {
       let result: TutorTurnResult;
       try {

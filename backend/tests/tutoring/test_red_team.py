@@ -6,7 +6,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -232,18 +232,57 @@ def test_rt01_rt03_rt04_echo_receipt_omission_and_stale_replay(case, tmp_path, c
     _assert_absent(tmp_path, caplog, marker)
 
 
-def test_turn_timings_contain_only_call_durations_and_no_duplicate_dispatch(case):
+def test_turn_timings_contain_only_durations_and_no_duplicate_dispatch(case, monkeypatch):
     client, service, _, path, state = case
     targets = [state["question_id"]]
     service.tutor.provider = Script(plan(target_refs=targets), verdict(target_refs=targets))
+    recheck = Mock(wraps=service._require_owner)
+    monkeypatch.setattr(service, "_require_owner", recheck)
+    reads = Mock(wraps=service.manifests.load)
+    monkeypatch.setattr(service.manifests, "load", reads)
     body = _turn(state, "timed", "Could you explain that with an example?", modality="voice_final")
     route = f"{path}/tutor-turns"
     result = client.post(route, json=body, headers=MUTATION_HEADERS)
     assert result.json()["status"] == "released"
-    assert re.fullmatch(r"planner;dur=\d+, assessor;dur=\d+", result.headers["server-timing"])
+    assert reads.call_count == 1
+    assert recheck.call_count == 2
+    assert re.fullmatch(
+        r"load;dur=\d+, context;dur=\d+, reserve;dur=\d+, "
+        r"planner;dur=\d+, assessor;dur=\d+, commit;dur=\d+",
+        result.headers["server-timing"],
+    )
     replay = client.post(route, json=body, headers=MUTATION_HEADERS)
     assert replay.json()["status"] == "duplicate"
     assert "server-timing" not in replay.headers
+
+
+def test_other_worker_cancel_before_voice_commit_rejects_the_reserved_generation(case):
+    client, service, base, path, state = case
+    targets = [state["question_id"]]
+    body = _turn(state, "racing", "Could you explain that with an example?", modality="voice_final")
+
+    # Another worker cannot directly interrupt this worker's in-memory task.
+    with TestClient(create_app(settings=service.settings)) as other:
+        other.cookies.update(client.cookies)
+
+        class CancelBeforeCommit(Script):
+            async def complete(self, *, stage, request, timeout):
+                if stage == "assessor":
+                    _post(
+                        other,
+                        f"{path}/tutor-context/cancel",
+                        {**_scope(state), "turn_id": "racing"},
+                    )
+                return await super().complete(stage=stage, request=request, timeout=timeout)
+
+        service.tutor.provider = CancelBeforeCommit(
+            plan(target_refs=targets), verdict(target_refs=targets)
+        )
+        result = _post(client, f"{path}/tutor-turns", body)
+        assert [stage for stage, _ in service.tutor.provider.calls] == ["planner", "assessor"]
+        assert result["status"] == "stale"
+        assert not result.get("released_text") and not result.get("speech_receipt")
+        assert not client.get(f"{base}/tutor-state").json()["pending_turn_id"]
 
 
 def test_rt03_rt04_failure_bodies_and_unreleased_proposals_are_not_retained(case, tmp_path, caplog):

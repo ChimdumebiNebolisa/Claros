@@ -8,6 +8,30 @@ import {
 import { workspaceMachine } from "../src/v2/domain/workspaceMachine";
 
 describe("Gate 3 server-owned workspace transitions", () => {
+  it.each([
+    ["listening", "active"],
+    ["paused", "suspended"],
+  ] as const)("preserves a %s microphone during typing", (voice, capture) => {
+    const actor = createActor(workspaceMachine).start();
+    actor.send({ type: "START_ANALYSIS" });
+    actor.send({ type: "ANALYSIS_READY" });
+    actor.send({
+      type: "QUESTION_SETUP_ACCEPTED",
+      questionSetup: {
+        ...actor.getSnapshot().context.questionSetup!,
+        verified: true,
+      },
+    });
+    actor.send({ type: "VOICE_STATE_CHANGED", state: voice });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "My answer" });
+    expect(actor.getSnapshot().context).toMatchObject({
+      voiceState: voice,
+      captureState: capture,
+      candidate: { text: "My answer" },
+    });
+    actor.stop();
+  });
+
   it("keeps a new edit when an earlier deletion finishes", () => {
     const actor = createActor(workspaceMachine).start();
     const questionId = fixtureAssignment.questions[0].id;

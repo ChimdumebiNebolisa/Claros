@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.errors import ClarosError
+from backend.api.models import CandidateOrigin, CandidateRequest, StudentEditInteraction
 from backend.main import create_app
 from backend.tests.integration.test_assignment_flow import _create_sample, _settings
 from backend.tutoring.models import TutorActivation, TutorCancel, TutorTurn
@@ -94,6 +95,43 @@ async def test_spoken_contact_commits_once_and_replays_receipt(worksheet, monkey
     assert second.status == "duplicate" and second.receipt == first.receipt
     assert not second.speech_receipt and not second.pending_turn_id
     save.assert_awaited_once()
+
+
+async def test_interrupted_spoken_edit_returns_only_its_current_draft(worksheet):
+    service, cookie, a = worksheet
+    engine = service.tutor
+    state = await activate(engine, cookie, a)
+    aid, qid = a["assignment_id"], state.question_id
+    request = turn(state, "My answer is not 2.5 kg.").model_copy(update={"modality": "voice_final"})
+    saved = await engine.turn(aid, qid, request, cookie)
+    assert saved.candidate and saved.assignment_version == state.assignment_version + 1
+    replay = await engine.turn(aid, qid, request, cookie)
+    assert replay.status == "duplicate" and replay.receipt == saved.receipt
+    assert replay.latest_turn_id == request.turn_id and replay.candidate == saved.candidate
+    assert replay.speech_receipt is None and replay.released_text is None
+    assert service.manifests.load(aid).manifest.questions[0].candidate_sequence == 1
+
+    # A later direct save advances the document without a new tutor turn.
+    updated = await service.create_candidate(
+        assignment_id=aid,
+        question_id=qid,
+        owner_cookie=cookie,
+        body=CandidateRequest(
+            assignment_version=saved.assignment_version,
+            context_epoch=state.context_epoch,
+            origin=CandidateOrigin.STUDENT_EDITED,
+            text="Updated by hand.",
+            interaction=StudentEditInteraction(
+                kind="student_edit",
+                prior_candidate_id=saved.candidate.candidate_id,
+                prior_candidate_version=saved.candidate.candidate_version,
+            ),
+        ),
+    )
+    assert updated.version == saved.assignment_version + 1
+    stale = await engine.turn(aid, qid, request, cookie)
+    assert stale.tutor_revision == saved.tutor_revision
+    assert stale.latest_turn_id != request.turn_id and stale.candidate is None
 
 
 async def test_direct_and_lost_response_on_restart(worksheet):

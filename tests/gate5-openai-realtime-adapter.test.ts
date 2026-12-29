@@ -362,6 +362,36 @@ describe("transcription-only adapter", () => {
     expect(events.at(-1)).toMatchObject({ state: "stale" });
     expect(events.some((e) => e.type === "final")).toBe(false);
   });
+  it("rechecks a local save racing resume on the same track and credential", async () => {
+    const { transport, getUserMedia, track, fetch, emit, status } = harness();
+    const binding = { ...authorized };
+    await transport.connect(binding);
+    await emit("session.created", { session });
+    transport.pause(true);
+    let finish!: () => void;
+    fetch.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          const earlier = Response.json(status);
+          finish = () => resolve(earlier);
+        }),
+    );
+    const resuming = transport.pause(false);
+    binding.assignment_version = 4;
+    status.assignment_version = 4;
+    expect(track.enabled).toBe(false);
+    finish();
+    await resuming;
+    expect(track.enabled).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(
+      fetch.mock.calls.filter(([path]) => path.endsWith("client-secret")),
+    ).toHaveLength(1);
+    expect(
+      fetch.mock.calls.filter(([path]) => path.endsWith("tutor-state")),
+    ).toHaveLength(3);
+    transport.destroy();
+  });
   it.each(["cancel", "timeout"])(
     "discards overlapping capture on %s",
     async (action) => {

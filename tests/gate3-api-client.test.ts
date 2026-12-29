@@ -395,6 +395,118 @@ describe("Gate 3 generated API mapping", () => {
     },
   );
 
+  it.each([
+    ["voice_final", "current"],
+    ["typed", "current"],
+    ["voice_final", "different question"],
+    ["voice_final", "newer version"],
+    ["voice_final", "missing receipt"],
+    ["voice_final", "stale editor"],
+  ] as const)(
+    "reconciles an interrupted %s edit after it committed (%s)",
+    async (modality, outcome) => {
+      const state = {
+        assignment_version: 3,
+        question_id: "q_1",
+        context_epoch: "ctx",
+        tutor_revision: 1,
+        policy: "active",
+        pending_turn_id: null,
+        latest_turn_id: "",
+      };
+      const candidate = {
+        candidate_id: "candidate_1",
+        candidate_version: 1,
+        question_id: outcome === "different question" ? "q_2" : "q_1",
+        text: "My saved answer.",
+      };
+      const requests: string[] = [];
+      const recover = vi.fn(() => outcome !== "stale editor");
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+        if (path.endsWith("/cancel"))
+          return Response.json(
+            { error: { code: "tutor_context_conflict" } },
+            { status: 409 },
+          );
+        if (!path.endsWith("/tutor-turns")) return Response.json(state);
+        requests.push(String(init.body));
+        const turn = JSON.parse(String(init.body));
+        if (requests.length === 1) {
+          state.assignment_version = 4;
+          state.tutor_revision += 2;
+          state.latest_turn_id = turn.turn_id;
+          // The edit is durable but its HTTP response is still in transit.
+          return new Promise<Response>((_, reject) => {
+            init.signal!.addEventListener("abort", () =>
+              reject(new DOMException("Canceled", "AbortError")),
+            );
+          });
+        }
+        if (requests.length === 2)
+          return Response.json({
+            ...state,
+            assignment_version: outcome === "newer version" ? 5 : 4,
+            status: "duplicate",
+            reconciliation: "unrecoverable",
+            turn_id: turn.turn_id,
+            event_id: "e1",
+            receipt: outcome === "missing receipt" ? null : "b".repeat(64),
+            candidate,
+          });
+        state.tutor_revision += 2;
+        state.latest_turn_id = turn.turn_id;
+        return Response.json({
+          ...state,
+          status: "released",
+          turn_id: turn.turn_id,
+          action: "respond",
+          released_text: "Next reply",
+        });
+      });
+      try {
+        const session = new TutorSession("asgn_1", vi.fn());
+        const interrupted = expect(
+          session.send(
+            3,
+            "q_1",
+            "My answer is My saved answer.",
+            modality,
+            "none",
+            false,
+            undefined,
+            recover,
+          ),
+        ).rejects.toMatchObject({ name: "AbortError" });
+        await vi.waitFor(() => expect(requests).toHaveLength(1));
+        const cancel = session.cancel(3);
+        if (outcome === "current") {
+          await cancel;
+          expect(recover).toHaveBeenCalledExactlyOnceWith(candidate, 4);
+          const next = await session.send(
+            4,
+            "q_1",
+            "Go on",
+            "voice_final",
+            "none",
+          );
+          expect(next.released_text).toBe("Next reply");
+          expect(JSON.parse(requests[2])).toMatchObject({
+            assignment_version: 4,
+            verified_student_history: [{ event_id: "e1" }],
+          });
+        } else {
+          await expect(cancel).rejects.toBeDefined();
+          if (outcome !== "stale editor")
+            expect(recover).not.toHaveBeenCalled();
+        }
+        expect(requests[1]).toEqual(requests[0]);
+        await interrupted;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("RT01 RT08 reconciles a truncated success with exactly one identical ID and no repeated release", async () => {
     const requests: string[] = [];
     const state = {

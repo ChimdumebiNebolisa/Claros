@@ -153,14 +153,18 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     else destroy();
     if (!continuous || !closing) emit(final);
   }
-  async function listen() {
+  async function listen(): Promise<void> {
     if (!binding || !track || closing || (committing && !automatic)) return;
     const attempt = ++checkId;
     try {
       // Permission prompts and pauses can outlive the active tab or document.
       // Silence is retained until this fresh, owner-bound check succeeds.
+      const version = binding.assignment_version;
       const state = await tutorState(binding.assignment_id);
       if (closing || attempt !== checkId) return;
+      // A local save may have advanced this same binding during resume.
+      // Keep the track silent until we have checked the acknowledged version.
+      if (version !== binding.assignment_version) return listen();
       if (
         state.question_id !== binding.question_id ||
         state.context_epoch !== binding.context_epoch ||

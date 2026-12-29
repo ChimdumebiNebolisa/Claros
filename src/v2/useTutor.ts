@@ -21,6 +21,7 @@ import { useWorkspaceActor, useWorkspaceSnapshot } from "./domain/useWorkspace";
 import { loadOpenAIRealtimeAdapter } from "./realtime/loadOpenAIRealtime";
 import type {
   Capture,
+  InputEvent,
   createOpenAIRealtimeAdapter,
 } from "./realtime/openai-realtime-adapter";
 import {
@@ -31,11 +32,15 @@ import {
 import { playSpeech, type Recording } from "./realtime/dynamic-voice";
 import { localVoices, readLocally } from "./realtime/readback";
 
+export type HandleTranscript = (
+  event: Extract<InputEvent, { type: "final" }>,
+  draftChanged: boolean,
+) => "sent" | "editable" | "separate";
+
 export function useTutor(
   enabled: boolean,
   dialog: boolean,
-  appendVoice: (text: string) => void,
-  submitVoice: (text: string) => boolean,
+  handleTranscript: HandleTranscript,
 ) {
   const actor = useWorkspaceActor();
   const snapshot = useWorkspaceSnapshot();
@@ -60,6 +65,8 @@ export function useTutor(
   const [speechError, setSpeechError] = useState("");
   const [paused, setPaused] = useState(false);
   const live = useRef(0);
+  const captureEpoch = useRef(0);
+  const messageRevision = useRef(0);
   const audio = useRef(0);
   const cancellation = useRef(0);
   const microphone = useRef<ReturnType<
@@ -84,6 +91,7 @@ export function useTutor(
   }, [actor, current]);
   const closeMic = useCallback(() => {
     live.current++;
+    captureEpoch.current++;
     setPartial("");
     microphone.current?.destroy();
     microphone.current = null;
@@ -96,29 +104,37 @@ export function useTutor(
       )
     ) {
       actor.send({ type: "VOICE_STOP" });
-      actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
+      if (!["thinking", "speaking"].includes(current().voiceState))
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
     }
   }, [actor, current]);
   useLayoutEffect(() => {
-    if (capture.current?.assignment_version !== assignment?.version) closeMic();
-  }, [assignment?.version, closeMic]);
-  function retainCaptureForDraft(previous: number, next: number) {
-    // Only a confirmed write in this tab can advance the live binding.
-    // The adapter checks this same binding again before resuming audio.
-    const bound = capture.current;
-    const latest = current();
     if (
-      bound &&
-      bound.assignment_id === id &&
-      bound.question_id === q &&
-      bound.context_epoch === session?.epoch &&
-      bound.assignment_version === previous &&
-      latest.assignment?.version === previous &&
-      latest.contextEpoch === context.contextEpoch &&
-      next === previous + 1
+      (capture.current || current().voiceState === "permission") &&
+      capture.current?.assignment_version !== assignment?.version
     )
-      bound.assignment_version = next;
-  }
+      closeMic();
+  }, [assignment?.version, closeMic, current]);
+  const retainCaptureForDraft = useCallback(
+    (previous: number, next: number) => {
+      // Only a confirmed write in this tab can advance the live binding.
+      // The adapter checks this same binding again before resuming audio.
+      const bound = capture.current;
+      const latest = current();
+      if (
+        bound &&
+        bound.assignment_id === id &&
+        bound.question_id === q &&
+        bound.context_epoch === session?.epoch &&
+        bound.assignment_version === previous &&
+        latest.assignment?.version === previous &&
+        latest.contextEpoch === context.contextEpoch &&
+        next === previous + 1
+      )
+        bound.assignment_version = next;
+    },
+    [context.contextEpoch, current, id, q, session],
+  );
   const failure = useCallback(
     (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -521,13 +537,29 @@ export function useTutor(
         mode: "conversation",
       };
       capture.current = binding;
+      // Speech can span several partials and local edits before one final.
+      let onset: { answer: number; message: number } | undefined;
       const adapter = transport.createOpenAIRealtimeAdapter((event) => {
+        const latest = current();
         if (
           generation !== live.current ||
-          current().assignment?.version !== binding.assignment_version ||
+          latest.assignment?.id !== binding.assignment_id ||
+          latest.assignment?.questions[latest.activeQuestionIndex]?.id !== q ||
+          latest.assignment.version !== binding.assignment_version ||
           !actor.getSnapshot().matches("conversation")
         )
           return;
+        if (
+          current().captureState === "suspended" &&
+          event.type !== "state" &&
+          !(event.type === "final" && !event.automatic)
+        )
+          return;
+        if (event.type === "speech" || event.type === "partial")
+          onset ??= {
+            answer: latest.drafts[q]?.localRevision ?? 0,
+            message: messageRevision.current,
+          };
         if (event.type === "speech") {
           if (
             stopSpeech.current ||
@@ -561,16 +593,25 @@ export function useTutor(
         } else if (event.type === "partial")
           setPartial((old) => (old + event.text).slice(-8192));
         else {
-          if (event.automatic && !event.uncertain && submitVoice(event.text)) {
-            setPartial("");
+          const changed =
+            onset !== undefined &&
+            (onset.answer !== (latest.drafts[q]?.localRevision ?? 0) ||
+              onset.message !== messageRevision.current);
+          onset = undefined;
+          setPartial("");
+          if (!event.automatic) closeMic();
+          const outcome = handleTranscript(event, changed);
+          if (outcome === "sent") return;
+          if (outcome === "separate") {
+            setNotice(
+              `I heard “${event.text}” and kept it separate. Which words would you like to use?`,
+            );
             return;
           }
-          closeMic();
-          setPartial("");
-          appendVoice(event.text);
           setHeard(event.text);
           setUncertain(event.uncertain);
-          actor.send({ type: "VOICE_STATE_CHANGED", state: "captured" });
+          if (!event.automatic)
+            actor.send({ type: "VOICE_STATE_CHANGED", state: "captured" });
           setNotice(
             event.uncertain
               ? "Some words were unclear. Correct the message before sending or type the missing part."
@@ -601,8 +642,11 @@ export function useTutor(
   const micControls = {
     onStart: begin,
     onRetry: begin,
-    onPause: () =>
-      microphone.current?.pause(context.captureState !== "suspended"),
+    onPause: () => {
+      const pause = context.captureState !== "suspended";
+      if (pause) captureEpoch.current++;
+      void microphone.current?.pause(pause);
+    },
     onStop: () => {
       if (microphone.current?.idle) closeMic();
       else microphone.current?.finish();
@@ -618,6 +662,7 @@ export function useTutor(
   return {
     session,
     generation: () => cancellation.current,
+    captureGeneration: () => captureEpoch.current,
     restricted,
     muted: context.muted,
     paused,
@@ -667,6 +712,11 @@ export function useTutor(
     heard,
     uncertain,
     setHeard,
+    typingMessage: () => {
+      messageRevision.current++;
+      if (hearing || preparing || readReplies) stop();
+      setHeard(undefined);
+    },
     hearing,
     liveDelivery,
     speak,
