@@ -133,7 +133,7 @@ export function VoiceStateControl({
                 : voiceLabels[status]}
           </strong>
           {captureState === "active" &&
-            !pending &&
+            state !== "permission" &&
             !isFailure &&
             (loadingVoice || status !== "listening") && <span> · Mic on</span>}
           {suspended && (state === "speaking" || state === "thinking") && (

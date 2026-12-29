@@ -116,5 +116,5 @@ export function dailyCapacityError(message, now = Date.now()) {
 }
 
 export function voiceLimit(now) {
-  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 14 : 12;
+  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 16 : 12;
 }

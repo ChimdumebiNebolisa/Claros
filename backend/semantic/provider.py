@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, TypeVar
 
 from backend.semantic.errors import SemanticProviderOutage
@@ -14,7 +14,13 @@ from backend.semantic.models import (
     SemanticMappingInput,
     SemanticMappingOutput,
 )
-from backend.semantic.prompt import mapping_messages, rephrase_messages
+from backend.semantic.prompt import (
+    block_aliases,
+    mapping_messages,
+    remap_block_ids,
+    rephrase_messages,
+)
+from backend.semantic.validation import parse_mapping_json, parse_mapping_payload
 
 OutputT = TypeVar("OutputT", SemanticMappingOutput, RephraseOutput)
 DEFAULT_MAX_OUTPUT_TOKENS = 8_192
@@ -143,11 +149,22 @@ class OpenAIResponsesSemanticProvider:
         )
 
     async def map_document(self, *, model: str, request: SemanticMappingInput) -> ProviderResult:
-        return await self._request(
+        result = await self._request(
             model=model,
             messages=mapping_messages(request),
             output_type=SemanticMappingOutput,
         )
+        if result.refused or result.incomplete:
+            return result
+        if result.parsed is not None:
+            mapping = parse_mapping_payload(result.parsed)
+        elif result.output_text is not None:
+            mapping = parse_mapping_json(result.output_text)
+        else:
+            return result
+        # Match literal aliases only. Numeric conversion would admit e.g. b02 as b2.
+        originals = {alias: key for key, alias in block_aliases(request).items()}
+        return replace(result, parsed=remap_block_ids(mapping, originals), output_text=None)
 
     async def rephrase_candidate(self, *, model: str, request: RephraseInput) -> ProviderResult:
         return await self._request(

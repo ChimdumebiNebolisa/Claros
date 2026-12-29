@@ -23,7 +23,11 @@ import type {
   Capture,
   createOpenAIRealtimeAdapter,
 } from "./realtime/openai-realtime-adapter";
-import { prepareVoice, reviewedLine } from "./realtime/reviewed-voice";
+import {
+  prepareVoice,
+  preloadReviewedVoice,
+  reviewedLine,
+} from "./realtime/reviewed-voice";
 import { playSpeech, type Recording } from "./realtime/dynamic-voice";
 import { localVoices, readLocally } from "./realtime/readback";
 
@@ -370,16 +374,8 @@ export function useTutor(
     let queued = false;
     setPreparing(true);
     try {
-      const dynamic =
-        reply?.speech_receipt &&
-        reply.action === "respond" &&
-        ["released", "clarify", "recovery"].includes(reply.status) &&
-        !voice &&
-        rate === 1
-          ? reply
-          : undefined;
       const line =
-        !dynamic && reply && !voice && rate === 1
+        reply && !voice && rate === 1 && !delivery?.response
           ? reviewedLine(reply)
           : undefined;
       const primed = output.current;
@@ -388,6 +384,15 @@ export function useTutor(
         ? await prepareVoice(line, controller.signal, primed)
         : undefined;
       if (controller.signal.aborted) return;
+      const dynamic =
+        !play &&
+        reply?.speech_receipt &&
+        reply.action === "respond" &&
+        ["released", "clarify", "recovery"].includes(reply.status) &&
+        !voice &&
+        rate === 1
+          ? reply
+          : undefined;
       // send() just revalidated the released turn. For immediate dynamic
       // playback the speech endpoint also checks it before the first sample.
       // Replays, delayed preparation and device speech need a fresh read.
@@ -505,6 +510,7 @@ export function useTutor(
         actor.send({ type: "VOICE_STATE_CHANGED", state: "unavailable" });
         return;
       }
+      if (!voice && rate === 1 && !current().muted) preloadReviewedVoice();
       const transport = await loadOpenAIRealtimeAdapter();
       if (generation !== live.current) return;
       const binding: Capture = {
@@ -548,7 +554,7 @@ export function useTutor(
                   : "VOICE_DISCONNECTED",
             });
           } else {
-            if (event.state === "transcribing")
+            if (event.state === "transcribing" && !event.automatic)
               actor.send({ type: "VOICE_STOP" });
             actor.send({ type: "VOICE_STATE_CHANGED", state: event.state });
           }

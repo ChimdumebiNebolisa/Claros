@@ -121,6 +121,7 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     assert result.released_text == example and verified(ctx, result)
     assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
     assert all(req["reasoning"] == {"effort": "none"} for _, req in fake.calls)
+    assert all(req["service_tier"] == "priority" for _, req in fake.calls)
     assert set(fake.calls[0][1]["text"]["format"]["schema"]["required"]) == set(wire)
     assert len(json.dumps(wire)) < len(json.dumps(plan(example)))
     assert fake.data(1)["target_refs"] == ["q1"]
@@ -547,7 +548,17 @@ async def test_cancellation_and_request_mutation_suppress_all_releases():
     assert (await decide(context(), Mutated(plan(), verdict()))).status == "recovery"
 
 
-async def test_actual_sdk_transport_options_and_refusal_handling(caplog, monkeypatch):
+@pytest.mark.parametrize(
+    ("modality", "tier", "served"),
+    [
+        ("typed", "default", "default"),
+        ("voice_final", "priority", "priority"),
+        ("voice_final", "priority", "default"),
+    ],
+)
+async def test_actual_sdk_transport_options_and_refusal_handling(
+    caplog, monkeypatch, modality, tier, served
+):
     seen = []
     sentinel = "SYNTHETIC_PUBLIC_CASE"
 
@@ -563,7 +574,7 @@ async def test_actual_sdk_transport_options_and_refusal_handling(caplog, monkeyp
                 "object": "response",
                 "created_at": 1,
                 "model": provider.MODEL,
-                "service_tier": "default",
+                "service_tier": served,
                 "usage": {"input_tokens": 312, "output_tokens": 104, "total_tokens": 416},
                 "status": "completed",
                 "error": None,
@@ -583,9 +594,9 @@ async def test_actual_sdk_transport_options_and_refusal_handling(caplog, monkeyp
     await real._client.close()
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         real._client = AsyncOpenAI(api_key="unused", http_client=client, max_retries=0)
-        result = await decide(context(sentinel), real)
+        result = await decide(context(sentinel, modality=modality), real)
         assert result.status == "released" and len(seen) == 2
-        assert all(r["service_tier"] == "default" for r in seen)
+        assert len(seen) == 2 and all(r["service_tier"] == tier for r in seen)
         assert real.last_usage == (312, 104)
         assert all(not r["store"] and r["model"] == provider.MODEL for r in seen)
         assert all(r["text"]["format"]["strict"] for r in seen)

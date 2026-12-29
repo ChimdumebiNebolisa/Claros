@@ -81,6 +81,14 @@ it("keeps the mic usable while thinking and shows the checked reply while voice 
     expect(status()).not.toHaveTextContent("Getting ready to speak");
     expect(mic).not.toHaveClass("answer-mic--thinking");
   }
+  expect(status()).toHaveTextContent("Transcribing · Mic on");
+  rerender(
+    <ConversationWorkspace
+      {...props}
+      voiceState="transcribing"
+      captureState="paused"
+    />,
+  );
   expect(status()).toHaveTextContent(/^Transcribing$/);
   rerender(
     <ConversationWorkspace

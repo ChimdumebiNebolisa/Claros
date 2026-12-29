@@ -36,6 +36,7 @@ import type {
 } from "../../domain/contracts";
 import { Button } from "../../ui/Button";
 import { PDFIUM_WASM_URL } from "../../document/viewerConfig";
+import type { WorksheetPreview } from "./readPreview";
 import styles from "./question-setup.module.css";
 
 const logger = new ConsoleLogger();
@@ -53,6 +54,7 @@ type DragBox = {
 type QuestionSetupWorkspaceProps = {
   assignment: Assignment;
   setup: QuestionSetup;
+  preview?: WorksheetPreview;
   editing: boolean;
   errorMessage?: string;
   onEnterEdit: () => void;
@@ -62,21 +64,30 @@ type QuestionSetupWorkspaceProps = {
   onError: (error: unknown) => void;
 };
 
+type CheckingProps = { checking: React.ReactNode; preview: WorksheetPreview };
+
 const percent = (value: number, total: number) => `${(value / total) * 100}%`;
 
-function createPagePlugins(sourceUrl: string, assignmentId: string) {
-  const documentId = `question-setup-${assignmentId}-${sourceUrl}`;
+function createPagePlugins(source: string | WorksheetPreview) {
+  const documentId =
+    typeof source === "string"
+      ? `question-setup-${source}`
+      : "question-setup-preview";
   return {
     documentId,
     plugins: [
       createPluginRegistration(DocumentManagerPluginPackage, {
         initialDocuments: [
           {
-            url: sourceUrl,
+            ...(typeof source === "string"
+              ? {
+                  url: source,
+                  mode: "range-request" as const,
+                  requestOptions: { credentials: "same-origin" as const },
+                }
+              : { buffer: source.bytes.slice(0) }),
             documentId,
             name: "Worksheet.pdf",
-            mode: "range-request" as const,
-            requestOptions: { credentials: "same-origin" as const },
             permissions: {
               overrides: {
                 print: false,
@@ -124,7 +135,8 @@ function PageImage({
         size: { width: widthMpt / 1_000, height: heightMpt / 1_000 },
       },
       options: {
-        scaleFactor: 1.35,
+        // Bound the preflight raster even before server page validation.
+        scaleFactor: Math.min(1.35, 1_200_000 / Math.max(widthMpt, heightMpt)),
         dpr: Math.min(window.devicePixelRatio || 1, 2),
         imageType: "image/png",
         withAnnotations: false,
@@ -172,23 +184,21 @@ function PageImage({
 }
 
 function PageRuntime({
-  assignmentId,
-  sourceUrl,
+  source,
   pageNumber,
-  widthMpt,
-  heightMpt,
+  page,
+  onPageChange,
   children,
 }: {
-  assignmentId: string;
-  sourceUrl: string;
+  source: string | WorksheetPreview;
   pageNumber: number;
-  widthMpt: number;
-  heightMpt: number;
-  children: React.ReactNode;
+  page?: QuestionSetup["pages"][number];
+  onPageChange?: (page: number) => void;
+  children?: React.ReactNode;
 }) {
   const { documentId, plugins } = useMemo(
-    () => createPagePlugins(sourceUrl, assignmentId),
-    [assignmentId, sourceUrl],
+    () => createPagePlugins(source),
+    [source],
   );
   const { engine, isLoading, error } = usePdfiumEngine({
     wasmUrl: PDFIUM_WASM_URL,
@@ -227,29 +237,53 @@ function PageRuntime({
     >
       {({ activeDocumentId }) => (
         <DocumentContent documentId={activeDocumentId}>
-          {({ isLoading: loadingDocument, isError, isLoaded }) =>
-            isError ? (
+          {({
+            documentState,
+            isLoading: loadingDocument,
+            isError,
+            isLoaded,
+          }) => {
+            const pdf = documentState?.document;
+            const size = pdf?.pages[pageNumber - 1]?.size;
+            const widthMpt =
+              page?.widthMpt ?? Math.round((size?.width ?? 0) * 1000);
+            const heightMpt =
+              page?.heightMpt ?? Math.round((size?.height ?? 0) * 1000);
+            return isError ? (
               <div className={styles.documentState} role="alert">
-                The visual preview is unavailable. Use the page text list below.
+                The visual preview is unavailable.
               </div>
-            ) : loadingDocument || !isLoaded || !activeDocumentId ? (
+            ) : loadingDocument ||
+              !isLoaded ||
+              !activeDocumentId ||
+              !widthMpt ||
+              !heightMpt ? (
               <div className={styles.documentState}>Loading the worksheet…</div>
             ) : (
-              <div
-                className={styles.pageStack}
-                style={{ aspectRatio: `${widthMpt} / ${heightMpt}` }}
-              >
-                <PageImage
-                  key={`${documentId}:${pageNumber}`}
-                  documentId={documentId}
-                  pageIndex={pageNumber - 1}
-                  widthMpt={widthMpt}
-                  heightMpt={heightMpt}
-                />
-                {children}
-              </div>
-            )
-          }
+              <>
+                {onPageChange && pdf && pdf.pageCount > 1 ? (
+                  <PageControls
+                    pageNumber={pageNumber}
+                    count={pdf.pageCount}
+                    onChange={onPageChange}
+                  />
+                ) : null}
+                <div
+                  className={styles.pageStack}
+                  style={{ aspectRatio: `${widthMpt} / ${heightMpt}` }}
+                >
+                  <PageImage
+                    key={`${documentId}:${pageNumber}`}
+                    documentId={documentId}
+                    pageIndex={pageNumber - 1}
+                    widthMpt={widthMpt}
+                    heightMpt={heightMpt}
+                  />
+                  {children}
+                </div>
+              </>
+            );
+          }}
         </DocumentContent>
       )}
     </EmbedPDF>
@@ -273,31 +307,58 @@ function intersectionRatio(region: QuestionRegion, selection: QuestionRegion) {
   );
 }
 
-export function QuestionSetupWorkspace({
-  assignment,
-  setup,
-  editing,
-  errorMessage,
-  onEnterEdit,
-  onCancelEdit,
-  onMutate,
-  onAccept,
-  onError,
-}: QuestionSetupWorkspaceProps) {
-  const [selectedQuestionId, setSelectedQuestionId] = useState(
-    setup.questions[0]?.id ?? "",
+function PageControls({
+  pageNumber,
+  count,
+  onChange,
+}: {
+  pageNumber: number;
+  count: number;
+  onChange: (page: number) => void;
+}) {
+  return (
+    <div className={styles.pageControls} aria-label="Worksheet page controls">
+      <Button
+        color="tertiary"
+        size="sm"
+        iconLeading={ArrowLeft}
+        aria-label="Previous worksheet page"
+        isDisabled={pageNumber <= 1}
+        onPress={() => onChange(pageNumber - 1)}
+      />
+      <span>
+        Page {pageNumber} of {count}
+      </span>
+      <Button
+        color="tertiary"
+        size="sm"
+        iconLeading={ArrowRight}
+        aria-label="Next worksheet page"
+        isDisabled={pageNumber >= count}
+        onPress={() => onChange(pageNumber + 1)}
+      />
+    </div>
   );
-  const effectiveSelectedQuestionId = setup.questions.some(
+}
+
+export function QuestionSetupWorkspace(
+  props: QuestionSetupWorkspaceProps | CheckingProps,
+) {
+  const review = "checking" in props ? undefined : props;
+  const questions = review?.setup.questions;
+  const [selectedQuestionId, setSelectedQuestionId] = useState(
+    questions?.[0]?.id ?? "",
+  );
+  const effectiveSelectedQuestionId = questions?.some(
     (question) => question.id === selectedQuestionId,
   )
     ? selectedQuestionId
-    : (setup.questions[0]?.id ?? "");
-  const selectedQuestion = setup.questions.find(
+    : (questions?.[0]?.id ?? "");
+  const selectedQuestion = questions?.find(
     (question) => question.id === effectiveSelectedQuestionId,
   );
-  const [pageNumber, setPageNumber] = useState(
-    selectedQuestion?.pageNumber ?? 1,
-  );
+  const [chosenPage, setPageNumber] = useState<number>();
+  const pageNumber = chosenPage ?? selectedQuestion?.pageNumber ?? 1;
   const [selectionIntent, setSelectionIntent] = useState<SelectionIntent>();
   const [selectedBlockIds, setSelectedBlockIds] = useState<readonly string[]>(
     [],
@@ -311,29 +372,71 @@ export function QuestionSetupWorkspace({
   const [pending, setPending] = useState(false);
   const liveRef = useRef<HTMLDivElement>(null);
   const dragMovedRef = useRef(false);
-  const page =
-    setup.pages.find((item) => item.pageNumber === pageNumber) ??
-    setup.pages[0];
+  const editingId = review?.editing ? review.assignment.id : undefined;
+  const handleError = review?.onError;
   const pageBlocks = blocksByPage[pageNumber]?.blocks ?? [];
 
   useEffect(() => {
-    if (!editing || blocksByPage[pageNumber]) return;
+    if (!editingId || blocksByPage[pageNumber]) return;
     const controller = new AbortController();
-    void getQuestionBlocks(assignment.id, pageNumber, controller.signal)
+    void getQuestionBlocks(editingId, pageNumber, controller.signal)
       .then((response) =>
         setBlocksByPage((current) => ({ ...current, [pageNumber]: response })),
       )
       .catch((error: unknown) => {
         if (!(error instanceof DOMException && error.name === "AbortError")) {
-          onError(error);
+          handleError?.(error);
         }
       });
     return () => controller.abort();
-  }, [assignment.id, blocksByPage, editing, onError, pageNumber]);
+  }, [editingId, blocksByPage, handleError, pageNumber]);
 
   useEffect(() => {
     if (selectionIntent) liveRef.current?.focus({ preventScroll: true });
   }, [selectionIntent]);
+
+  // The same keyed page stays mounted when the verified question overlay arrives.
+  if ("checking" in props) {
+    return (
+      <section className="v2-checking-layout">
+        {props.checking}
+        <div
+          className={styles.checkingPreview}
+          role="region"
+          aria-label="Worksheet preview while checking"
+        >
+          <div className={styles.documentHeader}>
+            <div>
+              <strong>Your worksheet</strong>
+              <span>Read-only preview while Claros checks it</span>
+            </div>
+          </div>
+          <div key="page" className={styles.pageFrame}>
+            <PageRuntime
+              key={props.preview.sha256}
+              source={props.preview}
+              pageNumber={pageNumber}
+              onPageChange={setPageNumber}
+            />
+          </div>
+        </div>
+      </section>
+    );
+  }
+  const {
+    assignment,
+    setup,
+    editing,
+    errorMessage,
+    onEnterEdit,
+    onCancelEdit,
+    onMutate,
+    onAccept,
+    onError,
+  } = props;
+  const page =
+    setup.pages.find((item) => item.pageNumber === pageNumber) ??
+    setup.pages[0];
 
   const chooseQuestion = (questionId: string) => {
     const question = setup.questions.find((item) => item.id === questionId);
@@ -722,36 +825,11 @@ export function QuestionSetupWorkspace({
             <strong>Worksheet</strong>
             <span>Original PDF · read only</span>
           </div>
-          <div
-            className={styles.pageControls}
-            aria-label="Worksheet page controls"
-          >
-            <Button
-              color="tertiary"
-              size="sm"
-              iconLeading={ArrowLeft}
-              aria-label="Previous worksheet page"
-              isDisabled={pageNumber === 1}
-              onPress={() =>
-                setPageNumber((current) => Math.max(1, current - 1))
-              }
-            />
-            <span>
-              Page {pageNumber} of {setup.pages.length}
-            </span>
-            <Button
-              color="tertiary"
-              size="sm"
-              iconLeading={ArrowRight}
-              aria-label="Next worksheet page"
-              isDisabled={pageNumber === setup.pages.length}
-              onPress={() =>
-                setPageNumber((current) =>
-                  Math.min(setup.pages.length, current + 1),
-                )
-              }
-            />
-          </div>
+          <PageControls
+            pageNumber={pageNumber}
+            count={setup.pages.length}
+            onChange={setPageNumber}
+          />
         </div>
 
         {selectionIntent ? (
@@ -767,13 +845,12 @@ export function QuestionSetupWorkspace({
         ) : null}
 
         {page ? (
-          <div className={styles.pageFrame}>
+          <div key="page" className={styles.pageFrame}>
             <PageRuntime
-              assignmentId={assignment.id}
-              sourceUrl={setup.sourceUrl}
+              key={props.preview?.sha256 ?? setup.sourceUrl}
+              source={props.preview ?? setup.sourceUrl}
               pageNumber={pageNumber}
-              widthMpt={page.widthMpt}
-              heightMpt={page.heightMpt}
+              page={page}
             >
               <div
                 className={

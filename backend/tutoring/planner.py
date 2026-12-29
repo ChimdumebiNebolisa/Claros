@@ -484,7 +484,14 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
     if cancelled and cancelled():
         raise TimeoutError
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
-    request = request_for(stage, schema, instructions, data, spoken_help=spoken_help)
+    request = request_for(
+        stage,
+        schema,
+        instructions,
+        data,
+        spoken_help=spoken_help,
+        voice_turn=data["evidence"]["learners"][-1]["modality"] == "voice_final",
+    )
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise TimeoutError

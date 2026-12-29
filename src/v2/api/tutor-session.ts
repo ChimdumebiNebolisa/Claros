@@ -10,6 +10,7 @@ import {
   type TutorTurn,
   type TutorTurnResult,
 } from "./client";
+import { reviewedLine } from "../realtime/reviewed-voice";
 
 export class StaleContext extends Error {}
 
@@ -367,6 +368,7 @@ export class TutorSession {
         result.status === "released" &&
         result.speech_receipt &&
         result.released_text &&
+        !reviewedLine(result) &&
         result.assignment_version === version &&
         result.policy === "active" &&
         result.latest_turn_id === turn.turn_id &&

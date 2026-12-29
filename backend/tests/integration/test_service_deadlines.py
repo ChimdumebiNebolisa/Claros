@@ -91,7 +91,7 @@ def test_analysis_deadline_kills_and_reaps_document_worker(tmp_path: Path) -> No
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
         response = client.post(
             "/api/v2/assignments",
-            data={"sample_id": "biology-short-answer"},
+            files={"file": (SAMPLE_PDF.name, SAMPLE_PDF.read_bytes(), "application/pdf")},
             headers=MUTATION_HEADERS,
         )
         assignment = response.json()
@@ -308,7 +308,7 @@ def test_assignment_uses_one_composite_budget_and_preserves_failed_state(tmp_pat
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
         response = client.post(
             "/api/v2/assignments",
-            data={"sample_id": "biology-short-answer"},
+            files={"file": (SAMPLE_PDF.name, SAMPLE_PDF.read_bytes(), "application/pdf")},
             headers=MUTATION_HEADERS,
         )
         payload = response.json()

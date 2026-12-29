@@ -13,6 +13,7 @@ export type InputEvent =
   | {
       type: "state";
       limitMessage?: string;
+      automatic?: boolean;
       state:
         | "listening"
         | "paused"
@@ -37,8 +38,12 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let binding: Capture | undefined;
   let checkId = 0;
   let committedId: string | undefined;
-  let completedId: string | undefined;
+  const completedIds = new Set<string>();
   let automatic = false;
+  let queuedCommit = false;
+  let joinedText = "";
+  let uncertain = false;
+  let sentenceEnd = false;
   let speaking = false;
   let uncommitted = false;
   let voicedFrames = 0;
@@ -53,16 +58,20 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     speechFrames = 0;
     quietFrames = undefined;
     speaking = false;
+    sentenceEnd = false;
   }
   function activity(measured: boolean) {
-    if (closing || committing || !ready || !track?.enabled) return;
+    if (closing || !ready || !track?.enabled) return;
+    queuedCommit = false;
     uncommitted = true;
     if (!speaking) {
       speaking = true;
+      if (committing || joinedText) emit({ type: "state", state: "listening" });
       emit({ type: "speech" });
     }
     window.clearTimeout(silenceTimer);
     if (measured) {
+      if (quietFrames && quietFrames >= 4) sentenceEnd = false;
       speechFrames++;
       quietFrames = 0;
     }
@@ -82,7 +91,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       meter.createMediaStreamSource(stream).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
       poll = window.setInterval(() => {
-        if (!ready || committing || !track?.enabled) return;
+        if (!ready || closing || !track?.enabled) return;
         analyser.getFloatTimeDomainData(samples);
         let energy = 0;
         for (const sample of samples) energy += sample * sample;
@@ -91,10 +100,13 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         // Require sustained input, but interrupt before waiting for network ASR.
         if (voicedFrames >= (speaking ? 2 : 4)) activity(true);
         else if (quietFrames !== undefined && !voicedFrames) {
-          // Allow a 1.15s pause after a brief opening. After 2s of actual
-          // speech, 700ms of observed quiet suffices. Timer stalls don't count.
-          const pause = speechFrames >= 80 ? 28 : 46;
-          if (++quietFrames >= pause) finish(true);
+          // Allow hesitations after short openings. Only shorten a longer
+          // utterance to 450ms when the partial ends a sentence.
+          const pause = speechFrames < 80 ? 46 : sentenceEnd ? 18 : 28;
+          if (++quietFrames >= pause && !queuedCommit) finish(true);
+        } else if (!voicedFrames && joinedText && !committing && !uncommitted) {
+          // A possible correction at the exact instant of completion was noise.
+          deliver(true);
         }
       }, 25);
     } catch {
@@ -106,6 +118,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   function destroy() {
     if (closing) return;
     closing = true;
+    joinedText = "";
     resetSpeech();
     window.clearInterval(poll);
     void meter?.close().catch(() => {});
@@ -127,14 +140,27 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         : undefined;
     emit({ type: "state", state, limitMessage });
   }
+  function deliver(continuous: boolean) {
+    const final = {
+      type: "final" as const,
+      ...(continuous ? { automatic: true } : {}),
+      text: joinedText,
+      uncertain,
+    };
+    joinedText = "";
+    uncertain = false;
+    if (continuous) emit({ type: "state", state: "listening" });
+    else destroy();
+    if (!continuous || !closing) emit(final);
+  }
   async function listen() {
-    if (!binding || !track || closing || committing) return;
+    if (!binding || !track || closing || (committing && !automatic)) return;
     const attempt = ++checkId;
     try {
       // Permission prompts and pauses can outlive the active tab or document.
       // Silence is retained until this fresh, owner-bound check succeeds.
       const state = await tutorState(binding.assignment_id);
-      if (closing || committing || attempt !== checkId) return;
+      if (closing || attempt !== checkId) return;
       if (
         state.question_id !== binding.question_id ||
         state.context_epoch !== binding.context_epoch ||
@@ -145,9 +171,10 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       )
         return fail("stale");
       if (track.readyState !== "live") return fail("microphone_unavailable");
-      window.clearTimeout(timeout);
+      if (!committing) window.clearTimeout(timeout);
       ready = true;
       track.enabled = true;
+      if (joinedText && !uncommitted && !committing) return deliver(true);
       emit({ type: "state", state: "listening" });
     } catch (error) {
       if (attempt === checkId) fail("disconnected", error);
@@ -174,6 +201,8 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
           if (
             !committing ||
             typeof item.item_id !== "string" ||
+            !item.item_id ||
+            completedIds.has(item.item_id) ||
             (committedId && committedId !== item.item_id)
           )
             return fail();
@@ -182,11 +211,21 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         case "conversation.item.input_audio_transcription.delta":
           if (
             ready &&
+            track?.enabled &&
             typeof item.delta === "string" &&
-            (!completedId || completedId !== item.item_id) &&
-            (!committedId || committedId === item.item_id)
+            !completedIds.has(item.item_id)
           ) {
-            if (item.delta.trim()) activity(false);
+            // Late text for the committed item is not a new utterance.
+            const pending =
+              committing &&
+              (!committedId || !item.item_id || item.item_id === committedId);
+            if (pending && uncommitted) return;
+            if (!pending && item.delta.trim()) {
+              activity(false);
+              sentenceEnd = /(?:[!?。！？]|(?<!\.)\.)["'”’)]*\s*$/u.test(
+                item.delta,
+              );
+            }
             emit({ type: "partial", text: item.delta });
           }
           break;
@@ -201,27 +240,31 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
               (part: { logprob: number }) => part.logprob < -1,
             );
           const continuous = automatic;
-          if (continuous) {
-            window.clearTimeout(timeout);
-            committing = false;
-            completedId = committedId;
-            committedId = undefined;
-            automatic = false;
-            if (!track || track.readyState !== "live")
-              return fail("microphone_unavailable");
-            track.enabled = true;
-            emit({ type: "state", state: "listening" });
-          } else destroy();
-          emit({
-            type: "final",
-            ...(continuous ? { automatic: true } : {}),
-            text: item.transcript,
-            uncertain:
-              weak ||
-              /\[(noise|inaudible|unclear)\]|(?:…|\.\.\.)\s*$/iu.test(
-                item.transcript,
-              ),
-          });
+          window.clearTimeout(timeout);
+          committing = false;
+          completedIds.add(committedId);
+          committedId = undefined;
+          automatic = false;
+          if (!track || track.readyState !== "live")
+            return fail("microphone_unavailable");
+          if (
+            joinedText &&
+            !/\s$/u.test(joinedText) &&
+            !/^\s/u.test(item.transcript)
+          )
+            joinedText += " ";
+          joinedText += item.transcript;
+          uncertain ||=
+            weak ||
+            /\[(noise|inaudible|unclear)\]|(?:…|\.\.\.)\s*$/iu.test(
+              item.transcript,
+            );
+          // Only one commit is outstanding. Let any correction finish before
+          // submitting a single turn, preserving order and uncertainty.
+          if (queuedCommit) return finish(continuous);
+          if (continuous && (!track.enabled || uncommitted || voicedFrames))
+            return;
+          deliver(continuous);
           break;
         }
         case "error":
@@ -298,26 +341,46 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     }
   }
   function pause(paused: boolean) {
-    if (closing || committing || !ready || !track) return;
+    if (closing || (committing && !automatic) || !ready || !track) return;
     if (track.readyState !== "live") return fail("microphone_unavailable");
     if (!paused) return listen();
     checkId++;
+    queuedCommit = false;
     resetSpeech();
     track.enabled = false;
     emit({ type: "state", state: "paused" });
   }
   function finish(continueListening = false) {
-    if (closing || committing || !ready || !track) return;
+    if (closing || !ready || !track) return;
+    if (!continueListening) {
+      checkId++;
+      track.enabled = false;
+      resetSpeech();
+    }
+    if (committing) {
+      if (!automatic) return;
+      queuedCommit = uncommitted;
+      if (!continueListening) {
+        automatic = false;
+        emit({ type: "state", state: "transcribing" });
+      }
+      return;
+    }
+    if (!uncommitted && joinedText) return deliver(continueListening);
     automatic = continueListening;
+    queuedCommit = false;
     resetSpeech();
     uncommitted = false;
     committing = true;
-    track.enabled = false;
-    emit({ type: "state", state: "transcribing" });
+    emit({
+      type: "state",
+      state: "transcribing",
+      ...(continueListening ? { automatic: true } : {}),
+    });
     if (channel?.readyState !== "open") return fail();
     try {
-      channel.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
       timeout = window.setTimeout(() => fail(), 15000);
+      channel.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
     } catch {
       fail();
     }
@@ -328,7 +391,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     finish,
     destroy,
     get idle() {
-      return !uncommitted && !committing;
+      return !uncommitted && !committing && !joinedText;
     },
   };
 }

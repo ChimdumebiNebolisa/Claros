@@ -4,6 +4,12 @@ import { fixtureAssignment } from "../../domain/fixtures";
 import type { QuestionSetup } from "../../domain/contracts";
 import { QuestionSetupWorkspace } from "./QuestionSetupWorkspace";
 
+type ReviewProps = Extract<
+  React.ComponentProps<typeof QuestionSetupWorkspace>,
+  { setup: QuestionSetup }
+>;
+const Review: React.FC<ReviewProps> = QuestionSetupWorkspace;
+
 const fixtureSetup: QuestionSetup = {
   version: fixtureAssignment.version,
   verified: false,
@@ -25,7 +31,7 @@ const fixtureSetup: QuestionSetup = {
 
 const meta = {
   title: "V2/Flow/Question setup",
-  component: QuestionSetupWorkspace,
+  component: Review,
   parameters: { layout: "fullscreen" },
   decorators: [
     (Story) => (
@@ -44,7 +50,7 @@ const meta = {
     onAccept: fn(async () => undefined),
     onError: fn(),
   },
-} satisfies Meta<typeof QuestionSetupWorkspace>;
+} satisfies Meta<typeof Review>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

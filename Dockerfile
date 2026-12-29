@@ -102,6 +102,7 @@ WORKDIR /app
 
 COPY --from=python-build /opt/venv /opt/venv
 COPY --chown=0:0 backend ./backend
+RUN python -m compileall -q backend
 COPY --chown=0:0 assets ./assets
 COPY --chown=0:0 public ./public
 COPY --chown=0:0 scripts/gate3-container-entrypoint.py ./scripts/gate3-container-entrypoint.py

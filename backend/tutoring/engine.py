@@ -44,7 +44,7 @@ from backend.tutoring.models import (
     TutorTurn,
 )
 from backend.tutoring.provider import Provider
-from backend.tutoring.semantics import Decision, Learner, Task, render, restriction
+from backend.tutoring.semantics import Decision, Learner, Task, deterministic, render, restriction
 
 if TYPE_CHECKING:
     from backend.service import AssignmentApplicationService
@@ -463,13 +463,21 @@ class TutorEngine:
             q.current_candidate.exact_text if q.current_candidate else None,
             q.confirmed_answer.exact_text if q.confirmed_answer else None,
         )
-        try:
-            reserved = await self._save(observed, m.model_copy(update={"tutor": t}))
-        except ClarosError as error:
-            return await self._reconcile(m, body, history, mac, owner_cookie, error)
-        decision = await self._decision(reserved.manifest, ctx, event, deadline, timings)
-        latest = await self._load(assignment_id, owner_cookie)
-        active = latest.manifest
+        # A fixed spoken acknowledgment needs no remote work between reserve and
+        # commit. Publish both in one generation-checked write. A racing change
+        # still fails the same CAS, and a retry still gets the committed receipt.
+        decision = deterministic(ctx) if body.modality == "voice_final" else None
+        if decision and decision.action == "respond" and decision.status == "released":
+            latest = reserved = observed
+            active = m.model_copy(update={"tutor": t})
+        else:
+            try:
+                reserved = await self._save(observed, m.model_copy(update={"tutor": t}))
+            except ClarosError as error:
+                return await self._reconcile(m, body, history, mac, owner_cookie, error)
+            decision = await self._decision(reserved.manifest, ctx, event, deadline, timings)
+            latest = await self._load(assignment_id, owner_cookie)
+            active = latest.manifest
         if (
             latest.generation != reserved.generation
             or active.tutor.pending != event

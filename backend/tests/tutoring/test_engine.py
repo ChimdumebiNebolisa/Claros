@@ -79,6 +79,23 @@ async def test_loads_ir_only_for_linked_sources_across_all_questions(
     ]
 
 
+async def test_spoken_contact_commits_once_and_replays_receipt(worksheet, monkeypatch):
+    service, cookie, a = worksheet
+    engine = service.tutor
+    state = await activate(engine, cookie, a)
+    aid, qid = a["assignment_id"], state.question_id
+    request = turn(state, "Can you hear me?").model_copy(update={"modality": "voice_final"})
+    save = AsyncMock(wraps=engine._save)
+    monkeypatch.setattr(engine, "_save", save)
+    first = await engine.turn(aid, qid, request, cookie)
+    assert first.released_text == "I received a voice transcript. You can go ahead."
+    assert first.receipt and first.status == "released"
+    second = await engine.turn(aid, qid, request, cookie)
+    assert second.status == "duplicate" and second.receipt == first.receipt
+    assert not second.speech_receipt and not second.pending_turn_id
+    save.assert_awaited_once()
+
+
 async def test_direct_and_lost_response_on_restart(worksheet):
     service, cookie, a = worksheet
     state = await activate(service.tutor, cookie, a)

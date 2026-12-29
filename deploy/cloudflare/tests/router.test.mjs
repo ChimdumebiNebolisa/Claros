@@ -185,10 +185,10 @@ function simulatedContainer(t) {
   return { records, calls, post, worker, container, storage, clock };
 }
 
-test("two extra transcription sessions apply only on the approved UTC date", async t => {
+test("four extra transcription sessions apply only on the approved UTC date", async t => {
   const { post, clock } = simulatedContainer(t);
   const start = Date.UTC(2026, 11, 29);
-  for (const [day, limit] of [[start - 86_400_000, 12], [start, 14], [start + 86_400_000, 12]]) {
+  for (const [day, limit] of [[start - 86_400_000, 12], [start, 16], [start + 86_400_000, 12]]) {
     clock.now = day + 100_000;
     for (let i = 0; i < limit; i++) {
       assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
@@ -216,7 +216,7 @@ test("legacy capacity records do not block worksheets or restart a running backe
   assert.equal(read.mock.callCount(), 0);
   assert.equal(start.mock.callCount(), 1);
   assert.equal(stop.mock.callCount(), 0);
-  assert.equal(idle.mock.calls[0].arguments[0], 60_000);
+  assert.equal(idle.mock.calls[0].arguments[0], 300_000);
   const { env } = start.mock.calls[0].arguments[0];
   assert.equal("CLAROS_CONTAINER_DEADLINE_MS" in env, false);
   assert.equal(env.CLAROS_REQUEST_TIMEOUT_SECONDS, "120");

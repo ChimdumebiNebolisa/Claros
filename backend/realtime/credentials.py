@@ -41,6 +41,7 @@ class ExpirationRequest(CredentialModel):
 
 class TranscriptionRequest(CredentialModel):
     model: Literal["gpt-live-transcribe"] = "gpt-live-transcribe"
+    delay: Literal["minimal"] = "minimal"
 
 
 class NoiseReductionRequest(CredentialModel):
@@ -69,6 +70,7 @@ class ClientSecretRequest(CredentialModel):
 
 class EffectiveTranscription(CredentialModel):
     model: Literal["gpt-live-transcribe"]
+    delay: Literal["minimal"] | None = None
     prompt: None = None
     language: None = None
     languages: None = None

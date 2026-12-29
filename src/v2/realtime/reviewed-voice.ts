@@ -6,6 +6,7 @@ import clips from "./marin.json";
 const url = new URL("./marin.pcm", import.meta.url);
 const size = clips.reduce((total, clip) => total + clip.length, 0);
 let pack: ArrayBuffer | undefined;
+let loading: Promise<ArrayBuffer> | undefined;
 
 export function reviewedLine(
   reply: Pick<TutorTurnResult, "action" | "status" | "released_text">,
@@ -44,6 +45,7 @@ export async function checkedSamples(
 
 async function load(signal: AbortSignal) {
   if (pack) return pack;
+  if (loading) return loading;
   const response = await fetch(url, {
     signal,
     mode: "same-origin",
@@ -53,6 +55,24 @@ async function load(signal: AbortSignal) {
   });
   if (!response.ok) throw Error("Voice unavailable");
   return response.arrayBuffer();
+}
+
+// Only after voice opt-in. Playback still verifies the exact line's digest
+// and rechecks the latest released turn, including on a cache hit.
+export function preloadReviewedVoice() {
+  if (pack || loading) return;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+  loading = load(controller.signal);
+  void loading
+    .then((bytes) => {
+      if (bytes.byteLength === size) pack = bytes;
+    })
+    .catch(() => {})
+    .finally(() => {
+      loading = undefined;
+      window.clearTimeout(timer);
+    });
 }
 
 // A running context may still be opening the output device. Wait for the

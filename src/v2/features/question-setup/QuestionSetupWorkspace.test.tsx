@@ -18,9 +18,8 @@ vi.mock("../../api/client", async (importOriginal) => ({
   previewQuestionSelection,
 }));
 
-vi.mock("@embedpdf/core", () => ({
-  createPluginRegistration: () => ({}),
-}));
+const register = vi.hoisted(() => vi.fn(() => ({})));
+vi.mock("@embedpdf/core", () => ({ createPluginRegistration: register }));
 vi.mock("@embedpdf/core/react", () => ({
   EmbedPDF: ({
     children,
@@ -35,18 +34,31 @@ vi.mock("@embedpdf/models", () => ({ ConsoleLogger: class {} }));
 vi.mock("@embedpdf/plugin-document-manager/react", () => ({
   DocumentManagerPluginPackage: {},
   DocumentContent: ({ children }: { children: (value: object) => unknown }) =>
-    children({ isLoading: false, isError: false, isLoaded: true }),
+    children({
+      isLoading: false,
+      isError: false,
+      isLoaded: true,
+      documentState: {
+        document: {
+          pageCount: 2,
+          pages: [
+            { size: { width: 600, height: 800 } },
+            { size: { width: 800, height: 600 } },
+          ],
+        },
+      },
+    }),
 }));
-vi.mock("@embedpdf/plugin-render/react", () => ({
-  RenderPluginPackage: {},
-  useRenderCapability: () => ({
+vi.mock("@embedpdf/plugin-render/react", () => {
+  const renderer = {
     provides: {
       forDocument: () => ({
         renderPageRect: () => ({ toPromise: async () => new Blob(["page"]) }),
       }),
     },
-  }),
-}));
+  };
+  return { RenderPluginPackage: {}, useRenderCapability: () => renderer };
+});
 
 const setup: QuestionSetup = {
   version: 7,
@@ -142,6 +154,59 @@ beforeAll(() => {
 });
 
 describe("QuestionSetupWorkspace", () => {
+  it("keeps the same readable image through setup only for the verified source", async () => {
+    const preview = {
+      bytes: new Uint8Array([37, 80, 68, 70]).buffer,
+      sha256: "local",
+    };
+    const { container, rerender } = render(
+      <QuestionSetupWorkspace checking={<p>Checking</p>} preview={preview} />,
+    );
+    const first = await screen.findByRole("presentation");
+    expect(first).toBeVisible();
+    expect(register).toHaveBeenCalledWith(expect.anything(), {
+      initialDocuments: [expect.objectContaining({ buffer: preview.bytes })],
+    });
+    const props = {
+      assignment,
+      setup,
+      editing: false,
+      onEnterEdit: vi.fn(),
+      onCancelEdit: vi.fn(),
+      onMutate: vi.fn(),
+      onAccept: vi.fn(),
+      onError: vi.fn(),
+    };
+    rerender(<QuestionSetupWorkspace {...props} preview={preview} />);
+    expect(container.querySelector("img")).toBe(first);
+    expect(screen.getByLabelText("Detected question highlights")).toBeVisible();
+    rerender(<QuestionSetupWorkspace {...props} />);
+    expect(await screen.findByRole("presentation")).not.toBe(first);
+    expect(register).toHaveBeenCalledWith(expect.anything(), {
+      initialDocuments: [expect.objectContaining({ url: setup.sourceUrl })],
+    });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:page");
+  });
+
+  it("allows reading other pages while checking without premature highlights", async () => {
+    const user = userEvent.setup();
+    render(
+      <QuestionSetupWorkspace
+        checking={<p>Checking</p>}
+        preview={{ bytes: new ArrayBuffer(10), sha256: "local" }}
+      />,
+    );
+    expect(await screen.findByText("Page 1 of 2")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Next worksheet page" }),
+    );
+    expect(screen.getByText("Page 2 of 2")).toBeVisible();
+    expect(screen.queryByLabelText("Detected question highlights")).toBeNull();
+    expect((await screen.findByRole("presentation")).parentElement).toHaveStyle(
+      { aspectRatio: "800000 / 600000" },
+    );
+  });
+
   it("keeps the correct-detection path to one obvious start action", async () => {
     const user = userEvent.setup();
     const props = renderWorkspace();

@@ -465,10 +465,11 @@ describe("Gate 3 runtime boundaries", () => {
         { timeout: 3_000 },
       ),
     ).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      "/fixtures/claros-biology-short-answer.pdf",
+      "/api/v2/assignments",
       "/api/v2/assignments/asgn_runtime",
-    );
+    ]);
   });
 
   async function openTutor() {
@@ -848,6 +849,8 @@ describe("Gate 3 runtime boundaries", () => {
       text: "My idea",
     };
     await user.type(editor, original.text);
+    // The optional voice pack may be unavailable without affecting a draft save.
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
     fetchMock.mockImplementationOnce(async () => {
       state = { ...state, assignment_version: 4 };
       return Response.json({ version: 4, candidate: original });

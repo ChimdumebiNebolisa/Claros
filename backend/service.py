@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, TypeVar, cast
 from urllib.parse import quote
@@ -82,6 +82,7 @@ from backend.document import (
     DocumentEngineError,
     PreflightLimits,
     QuestionEvidence,
+    extract_physical_ir,
     parse_physical_ir,
     resolve_placement,
 )
@@ -90,9 +91,11 @@ from backend.document.errors import document_error
 from backend.document.models import CanonicalBox, PhysicalDocumentIR
 from backend.document.preflight import validate_question_count
 from backend.document_execution import (
+    AnalysisResult,
     DocumentExecutionFailure,
     DocumentExecutionTimeout,
     DocumentProcessExecutor,
+    ground_questions,
 )
 from backend.domain import (
     AssignmentManifest,
@@ -187,7 +190,6 @@ from backend.semantic.errors import SemanticProviderOutage
 from backend.semantic.models import SemanticMappingOutput, SemanticQuestionOutput
 from backend.semantic.validation import validate_mapping
 from backend.storage import (
-    GCSObjectStore,
     GenerationConflict,
     LocalObjectStore,
     ManifestRepository,
@@ -215,6 +217,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _SAMPLES = {
     "biology-short-answer": (_ROOT / "public" / "fixtures" / "claros-biology-short-answer.pdf")
 }
+_BIOLOGY_SAMPLE_SHA256 = "ccba948e849e849b80f4ce8f9d218e726b93a2efbb9eb730aabd5187e743b8d6"
 _SAFE_EXPORT_FAILURES = {
     "export_interrupted": "PDF preparation was interrupted. Retry to finish the same copy.",
     "invalid_export": "The completed PDF could not be validated safely.",
@@ -453,7 +456,16 @@ class AssignmentApplicationService:
 
         try:
             analysis_timeout = budget.remaining(self._document_timeout_seconds)
-            if self.semantic_mapper is not None:
+            # Only the pinned, public fixture may be parsed in-process. Uploaded
+            # files and changed fixtures always use the isolated worker.
+            if (
+                sample_id == "biology-short-answer"
+                and hashlib.sha256(source_bytes).hexdigest() == _BIOLOGY_SAMPLE_SHA256
+            ):
+                async with asyncio.timeout(analysis_timeout):
+                    analysis = await asyncio.to_thread(_biology_sample, source_bytes, limits)
+                questions = analysis.questions
+            elif self.semantic_mapper is not None:
                 analysis = await self.document_executor.analyze(
                     source_bytes,
                     limits=limits,
@@ -2157,6 +2169,8 @@ class AssignmentApplicationService:
 def build_assignment_service(settings: Settings) -> AssignmentApplicationService:
     store: ObjectStore
     if settings.storage_backend == "gcs":
+        from backend.storage.gcs import GCSObjectStore
+
         store = GCSObjectStore(cast(str, settings.gcs_bucket))
     elif settings.storage_backend == "r2":
         store = R2ObjectStore()
@@ -2373,6 +2387,16 @@ def _renumber_questions(questions: tuple[QuestionState, ...]) -> tuple[QuestionS
         question.model_copy(update={"index": index, "display_identifier": str(index)})
         for index, question in enumerate(questions, start=1)
     )
+
+
+@lru_cache(maxsize=1)
+def _biology_sample(source: bytes, limits: PreflightLimits) -> AnalysisResult:
+    """Reuse only immutable evidence and blank questions, never an assignment."""
+    physical_ir = extract_physical_ir(source, limits=limits)
+    grounded = ground_questions(physical_ir, limits=limits)
+    mapping = _offline_mapping(physical_ir, grounded)
+    questions = _questions_from_semantic_mapping(physical_ir, mapping, limits=limits)
+    return AnalysisResult(physical_ir=physical_ir, questions=questions)
 
 
 def _offline_mapping(

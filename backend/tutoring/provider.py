@@ -53,11 +53,17 @@ def _strict_schema(schema: dict) -> dict:
 
 
 def request_for(
-    stage: str, schema: type[BaseModel], instructions: str, data: dict, *, spoken_help: bool = False
+    stage: str,
+    schema: type[BaseModel],
+    instructions: str,
+    data: dict,
+    *,
+    spoken_help: bool = False,
+    voice_turn: bool = False,
 ) -> dict:
     request = {
         "model": MODEL,
-        "service_tier": "default",
+        "service_tier": "priority" if voice_turn else "default",
         "instructions": instructions,
         "input": encode(data),
         "text": {
@@ -114,7 +120,9 @@ class OpenAIProvider:
             _IN_FLIGHT.release()
         if result.usage is not None:
             self.last_usage = (result.usage.input_tokens, result.usage.output_tokens)
-        if result.model != MODEL or result.service_tier != "default":
+        # A priority request can be served at standard speed and price. Never
+        # opt a typed turn into the premium tier or retry a downgraded turn.
+        if result.model != MODEL or result.service_tier not in {"default", request["service_tier"]}:
             raise ValueError("Unexpected model or service tier")
         if result.status != "completed" or result.error is not None:
             raise IncompleteReply("Incomplete model response")

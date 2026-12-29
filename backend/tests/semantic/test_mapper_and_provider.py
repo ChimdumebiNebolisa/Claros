@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,7 +11,12 @@ from openai import AuthenticationError
 
 from backend.semantic.errors import SemanticFailure, SemanticProviderOutage
 from backend.semantic.mapper import SemanticMapper
-from backend.semantic.models import RephraseInput, RephraseOutput, SemanticMappingInput
+from backend.semantic.models import (
+    RephraseInput,
+    RephraseOutput,
+    SemanticMappingInput,
+    SemanticMappingOutput,
+)
 from backend.semantic.prompt import build_mapping_input
 from backend.semantic.provider import (
     FakeSemanticProvider,
@@ -30,13 +36,22 @@ class RecordingResponses:
         return self.response
 
 
+@pytest.fixture
+def compact_mapping(valid_mapping):
+    value = valid_mapping.model_dump()
+    first, second = value["questions"]
+    first.update(prompt_block_ids=("b2", "b3"), context_block_ids=("b1",))
+    second.update(prompt_block_ids=("b5", "b6"), context_block_ids=("b1",))
+    return SemanticMappingOutput.model_validate(value)
+
+
 @pytest.mark.asyncio
 async def test_responses_parse_is_bounded_stateless_and_sanitized(
-    semantic_ir, valid_mapping
+    semantic_ir, valid_mapping, compact_mapping
 ) -> None:
     responses = RecordingResponses(
         SimpleNamespace(
-            output_parsed=valid_mapping,
+            output_parsed=compact_mapping,
             output_text="raw provider text must not leave the adapter",
             output=[],
             status="completed",
@@ -61,6 +76,50 @@ async def test_responses_parse_is_bounded_stateless_and_sanitized(
     assert call["max_output_tokens"] == 2_048
     assert call["truncation"] == "disabled"
     assert call["text_format"].__name__ == "SemanticMappingOutput"
+    assert len(responses.parse_calls) == 1
+    data = json.loads(call["input"][-1]["content"].split("WORKSHEET_DATA\n")[1])
+    assert data["document_id"] == semantic_ir.document_id
+    assert [b["id"] for b in data["blocks"]] == [f"b{i}" for i in range(1, 8)]
+    assert data["blocks"][1]["relation_hints"] == [
+        {"kind": "immediately_follows", "other_block_id": "b1"},
+        {"kind": "immediately_precedes", "other_block_id": "b3"},
+    ]
+    assert "blk_" not in json.dumps(call["input"])
+    assert len(compact_mapping.model_dump_json()) < len(valid_mapping.model_dump_json())
+
+
+@pytest.mark.asyncio
+async def test_mapping_text_response_expands_before_exact_reconstruction(
+    semantic_ir, compact_mapping
+) -> None:
+    responses = RecordingResponses(SimpleNamespace(output_text=compact_mapping.model_dump_json()))
+    provider = OpenAIResponsesSemanticProvider(SimpleNamespace(responses=responses))
+    result = await SemanticMapper(provider, "test").map_document(semantic_ir)
+    assert result.questions[0].exact_prompt == "1. Why do plants need sunlight?"
+    assert result.questions[1].exact_context == "Answer each question in one sentence."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("alias", ["b8", "b02", "B2", "2", "b2 ", "canonical"])
+async def test_mapping_id_must_match_supplied_alias_exactly(
+    semantic_ir, compact_mapping, alias, raw
+) -> None:
+    payload = compact_mapping.model_dump()
+    if alias == "canonical":
+        alias = semantic_ir.pages[0].blocks[1].id
+    payload["questions"][0]["prompt_block_ids"] = (alias, "b3")
+    mapping = SemanticMappingOutput.model_validate(payload)
+    response = (
+        SimpleNamespace(output_text=mapping.model_dump_json())
+        if raw
+        else SimpleNamespace(output_parsed=mapping)
+    )
+    provider = OpenAIResponsesSemanticProvider(
+        SimpleNamespace(responses=RecordingResponses(response))
+    )
+    with pytest.raises(SemanticFailure, match="semantic_unknown_id"):
+        await SemanticMapper(provider, "test").map_document(semantic_ir)
 
 
 @pytest.mark.asyncio

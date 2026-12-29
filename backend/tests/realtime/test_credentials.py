@@ -263,7 +263,7 @@ async def test_openai_provider_uses_server_header_and_projects_a_minimal_respons
         "type": "transcription",
         "audio": {
             "input": {
-                "transcription": {"model": "gpt-live-transcribe"},
+                "transcription": {"model": "gpt-live-transcribe", "delay": "minimal"},
                 "noise_reduction": {"type": "near_field"},
                 "turn_detection": None,
             }

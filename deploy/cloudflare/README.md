@@ -77,18 +77,30 @@ only after confirming authorized provider access and reviewing available usage.
 Run the browser and HTTP workflow with synthetic worksheets, including a
 container restart, a secure owner cookie and actual text and voice.
 
-The container has a 60-second timeout after its Durable Object becomes inactive.
+The container has a five-minute timeout after its Durable Object becomes inactive.
 The API allows two concurrent requests and FastAPI retains its 120-second
 request timeout. The Worker starts the backend on demand without a daily
 runtime or worksheet start cap. It ignores old runtime and upload counters.
 Request and upload rate limits still apply. The Worker counts up to 120
 guidance or tutoring requests combined, 120 spoken replies, 16 rephrases,
 24 exports and 12 transcription sessions per UTC day across all visitors.
-The transcription limit is 14 on December 29, 2026 UTC only.
+The transcription limit is 16 on December 29, 2026 UTC only.
 Refusals before dispatch leave daily action allowances intact. Once forwarded,
 an action counts even if the browser loses its response.
 Monitor allocated Container time, Worker and read/write usage, and OpenAI
 usage separately. Published usage allowances are shared by the account.
+
+The pinned public biology PDF reuses its blank, grounded question analysis
+inside one running container. Each start still creates a private assignment.
+Uploaded documents use isolated extraction and validated block mapping.
+The browser can display the selected bytes during processing. After analysis
+it reuses them only if the source digest matches the server's record.
+
+Spoken tutor planning and assessment request Fast mode (`priority`) on the
+existing model. The provider can serve those requests at standard speed.
+Typed turns use standard processing. The separate speech budget applies to
+Marin generation only. The browser may play an exact, digest-verified Marin
+line for fixed controls after checking that the release is current.
 
 For an incident, redeploy with the checked-in API-disabled config to keep the
 landing page available. For rollback, retain the Worker version and its matching

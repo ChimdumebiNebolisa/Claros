@@ -157,7 +157,7 @@ describe("transcription-only adapter", () => {
     });
     vi.advanceTimersByTime(350);
     expect(channel.send).toHaveBeenCalledOnce();
-    expect(track.enabled).toBe(false);
+    expect(track.enabled).toBe(true);
     transport.destroy();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -178,7 +178,7 @@ describe("transcription-only adapter", () => {
     expect(channel.send).not.toHaveBeenCalled();
     input(0, 25);
     expect(channel.send).toHaveBeenCalledOnce();
-    expect(track.enabled).toBe(false);
+    expect(track.enabled).toBe(true);
     expect(events.some((event) => event.type === "final")).toBe(false);
     emit("input_audio_buffer.committed", { item_id: "first" });
     emit("conversation.item.input_audio_transcription.completed", {
@@ -200,6 +200,190 @@ describe("transcription-only adapter", () => {
     expect(events.filter((event) => event.type === "speech")).toHaveLength(2);
     transport.destroy();
   });
+  it("ends a longer punctuated clause after 450ms of observed silence", async () => {
+    const input = microphone();
+    const { start, transport, emit, channel } = harness();
+    await start();
+    input(0.04, 2200);
+    emit("conversation.item.input_audio_transcription.delta", {
+      item_id: "one",
+      delta: "Why does this happen?",
+    });
+    input(0, 425);
+    expect(channel.send).not.toHaveBeenCalled();
+    input(0, 25);
+    expect(channel.send).toHaveBeenCalledOnce();
+    transport.destroy();
+  });
+  it.each([false, true])(
+    "joins a spoken correction when the earlier transcript arrives after its pause: %s",
+    async (afterPause) => {
+      const input = microphone();
+      const { start, transport, events, track, emit, channel } = harness();
+      await start();
+      input(0.04, 500);
+      input(0, 1150);
+      emit("input_audio_buffer.committed", { item_id: "one" });
+      expect(track.enabled).toBe(true);
+      input(0.04, 350);
+      expect(events.slice(-2)).toEqual([
+        { type: "state", state: "listening" },
+        { type: "speech" },
+      ]);
+      if (afterPause) input(0, 1400);
+      expect(channel.send).toHaveBeenCalledOnce();
+      emit("conversation.item.input_audio_transcription.completed", {
+        item_id: "one",
+        transcript: "I meant six",
+      });
+      expect(events.some((e) => e.type === "final")).toBe(false);
+      if (!afterPause) input(0, 1150);
+      expect(channel.send).toHaveBeenCalledTimes(2);
+      expect(events.at(-1)).toMatchObject({
+        state: "transcribing",
+        automatic: true,
+      });
+      emit("input_audio_buffer.committed", { item_id: "two" });
+      emit("conversation.item.input_audio_transcription.completed", {
+        item_id: "one",
+        transcript: "duplicate",
+      });
+      emit("conversation.item.input_audio_transcription.completed", {
+        item_id: "two",
+        transcript: "point five.",
+      });
+      expect(events.filter((e) => e.type === "final")).toEqual([
+        {
+          type: "final",
+          automatic: true,
+          text: "I meant six point five.",
+          uncertain: false,
+        },
+      ]);
+      expect(transport.idle).toBe(true);
+      expect(track.enabled).toBe(true);
+      transport.destroy();
+    },
+  );
+  it("holds a final during microphone onset until a brief noise spike clears", async () => {
+    const input = microphone();
+    const { start, transport, events, emit, channel } = harness();
+    await start();
+    input(0.04, 500);
+    input(0, 1150);
+    emit("input_audio_buffer.committed", { item_id: "one" });
+    input(0.04, 50);
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "one",
+      transcript: "First.",
+    });
+    expect(events.some((e) => e.type === "final")).toBe(false);
+    input(0, 100);
+    expect(events.at(-1)).toMatchObject({ type: "final", text: "First." });
+    expect(channel.send).toHaveBeenCalledOnce();
+    transport.destroy();
+  });
+  it("uses item IDs to separate late text from a correction without a local meter", async () => {
+    const { start, transport, events, emit, channel } = harness();
+    await start();
+    const delta = (id: string) =>
+      emit("conversation.item.input_audio_transcription.delta", {
+        item_id: id,
+        delta: "words",
+      });
+    delta("one");
+    vi.advanceTimersByTime(1350);
+    emit("input_audio_buffer.committed", { item_id: "one" });
+    delta("one");
+    expect(events.filter((e) => e.type === "speech")).toHaveLength(1);
+    delta("two");
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "one",
+      transcript: "I think",
+    });
+    vi.advanceTimersByTime(1350);
+    emit("input_audio_buffer.committed", { item_id: "two" });
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "two",
+      transcript: " differently.",
+    });
+    delta("one");
+    vi.advanceTimersByTime(1350);
+    expect(channel.send).toHaveBeenCalledTimes(2);
+    expect(events.at(-1)).toMatchObject({
+      type: "final",
+      text: "I think differently.",
+      automatic: true,
+    });
+    transport.destroy();
+  });
+  it("retains uncertainty and turns a manual stop during overlap into one editable result", async () => {
+    const input = microphone();
+    const { start, transport, events, track, emit, channel } = harness();
+    await start();
+    input(0.04, 500);
+    input(0, 1150);
+    emit("input_audio_buffer.committed", { item_id: "one" });
+    input(0.04, 250);
+    transport.finish();
+    expect(track.enabled).toBe(false);
+    expect(events.at(-1)).toEqual({ type: "state", state: "transcribing" });
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "one",
+      transcript: "First…",
+    });
+    expect(channel.send).toHaveBeenCalledTimes(2);
+    emit("input_audio_buffer.committed", { item_id: "two" });
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "two",
+      transcript: "second.",
+    });
+    expect(events.filter((e) => e.type === "final")).toEqual([
+      { type: "final", text: "First… second.", uncertain: true },
+    ]);
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+  it("does not resume or submit an automatic transcript during pause or after revocation", async () => {
+    const input = microphone();
+    const { start, transport, events, track, emit, status } = harness();
+    await start();
+    input(0.04, 500);
+    input(0, 1150);
+    transport.pause(true);
+    emit("input_audio_buffer.committed", { item_id: "one" });
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "one",
+      transcript: "Wait.",
+    });
+    expect(track.enabled).toBe(false);
+    expect(events.at(-1)).toMatchObject({ state: "paused" });
+    status.context_epoch = "different";
+    await transport.pause(false);
+    expect(events.at(-1)).toMatchObject({ state: "stale" });
+    expect(events.some((e) => e.type === "final")).toBe(false);
+  });
+  it.each(["cancel", "timeout"])(
+    "discards overlapping capture on %s",
+    async (action) => {
+      const input = microphone();
+      const { start, transport, events, track, emit, channel } = harness();
+      await start();
+      input(0.04, 500);
+      input(0, 1150);
+      emit("input_audio_buffer.committed", { item_id: "one" });
+      input(0.04, 300);
+      if (action === "cancel") transport.destroy();
+      else input(0, 14700);
+      emit("conversation.item.input_audio_transcription.completed", {
+        item_id: "one",
+        transcript: "Late words",
+      });
+      expect(channel.send).toHaveBeenCalledOnce();
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(events.some((e) => e.type === "final")).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
   it("reports a capacity refusal and releases the microphone", async () => {
     const { transport, fetch, events, track } = harness();
     const message = "Try again after midnight UTC.";
@@ -233,7 +417,7 @@ describe("transcription-only adapter", () => {
       vi.advanceTimersByTime(900);
       expect(track.enabled).toBe(true);
       vi.advanceTimersByTime(500);
-      expect(track.enabled).toBe(false);
+      expect(track.enabled).toBe(true);
       emit("input_audio_buffer.committed", { item_id: id });
       const completed = { item_id: id, transcript: "one two" };
       emit("conversation.item.input_audio_transcription.completed", completed);

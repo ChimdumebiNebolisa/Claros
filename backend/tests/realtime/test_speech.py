@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from threading import Event
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -24,6 +25,7 @@ class Socket:
         self.sent = []
         self.events = [{"type": "session.created", "session": {"model": speech.MODEL}}]
         self.closed = False
+        self.close_code = None
 
     async def send(self, message):
         msg = json.loads(message)
@@ -67,6 +69,7 @@ class Socket:
 
     async def close(self):
         self.closed = True
+        self.close_code = 1000
 
 
 @pytest.fixture
@@ -182,6 +185,87 @@ async def test_fail_closed_and_no_retry(app):
     assert (
         next(iter(json.loads(renderer.budget.store.read(KEY).data).values()))["charge"] == RESERVE
     )
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_configure_overlaps_reservation_without_sending_script(app, monkeypatch, allowed):
+    renderer = app.state.assignment_service.tutor.speech
+    ws = app.state.socket
+    configured = asyncio.Event()
+    release = Event()
+    update = renderer.budget.update
+    configure = speech.configure
+
+    def claim(key, result=None):
+        if result is None:
+            assert release.wait(5)
+            if not allowed:
+                return False
+        return update(key, result)
+
+    async def record_setup(socket):
+        await configure(socket)
+        configured.set()
+
+    monkeypatch.setattr(renderer.budget, "update", claim)
+    monkeypatch.setattr(speech, "configure", record_setup)
+    current = AsyncMock(return_value=True)
+    stream = renderer.stream("owner", "event", "PrivateMarker", current)
+    pending = asyncio.create_task(anext(stream))
+    try:
+        await asyncio.wait_for(configured.wait(), 2)
+        assert [msg["type"] for msg in ws.sent] == ["session.update"]
+        assert "PrivateMarker" not in str(ws.sent)
+        current.assert_not_called()
+    finally:
+        release.set()
+    assert await pending == (b'"AQI="\n' if allowed else b"false\n")
+    assert [chunk async for chunk in stream] == ([b"true\n"] if allowed else [])
+    await renderer.close()
+    assert current.await_count == (2 if allowed else 0)
+    assert sum(msg["type"] == "response.create" for msg in ws.sent) == int(allowed)
+    assert ws.closed and not renderer.active and not renderer.idle
+
+
+async def test_cancel_during_setup_keeps_claim_and_closes_socket(app, monkeypatch):
+    renderer = app.state.assignment_service.tutor.speech
+    ws = app.state.socket
+    setup = asyncio.Event()
+
+    async def blocked(socket):
+        setup.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(speech, "configure", blocked)
+    stream = renderer.stream("owner", "event", "Never send", AsyncMock())
+    pending = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(setup.wait(), 2)
+    async with asyncio.timeout(2):
+        while not renderer.claimed:
+            await asyncio.sleep(0.01)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    await renderer.close()
+    assert ws.closed and not ws.sent and not renderer.active and not renderer.cleanup
+    row = next(iter(json.loads(renderer.budget.store.read(KEY).data).values()))
+    assert row["charge"] == RESERVE and row["status"] == "canceled"
+    replay = renderer.stream("owner", "event", "Never send", AsyncMock())
+    assert [part async for part in replay] == [b"false\n"]
+    speech.connect.assert_called_once()
+
+
+async def test_idle_socket_closed_by_provider_is_replaced_before_dispatch(app):
+    renderer = app.state.assignment_service.tutor.speech
+    first, second = app.state.socket, Socket()
+    speech.connect.side_effect = [first, second]
+    for i, ws in enumerate((first, second)):
+        stream = renderer.stream("a", str(i), "hello", AsyncMock(return_value=True))
+        assert [chunk async for chunk in stream] == [b'"AQI="\n', b"true\n"]
+        assert [msg["type"] for msg in ws.sent] == ["session.update", "response.create"]
+        await ws.close()
+    await renderer.close()
+    assert speech.connect.call_count == 2
 
 
 def test_warm_budget_skips_reads_but_always_claims_durably(tmp_path):

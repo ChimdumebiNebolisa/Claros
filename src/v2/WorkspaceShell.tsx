@@ -63,14 +63,13 @@ import {
   WorksheetReview,
 } from "./features/completion";
 import { IntakeFlow } from "./features/intake";
+import {
+  readPreview,
+  type WorksheetPreview,
+} from "./features/question-setup/readPreview";
 import { StatusNotice } from "./components/StatusNotice";
 const DocumentCrop = lazy(() => import("./document/DocumentCrop"));
 const WorksheetDialog = lazy(() => import("./document/WorksheetDialog"));
-const CheckingWorksheetPreview = lazy(() =>
-  import("./features/question-setup/CheckingWorksheetPreview").then(
-    (module) => ({ default: module.CheckingWorksheetPreview }),
-  ),
-);
 const QuestionSetupWorkspace = lazy(() =>
   import("./features/question-setup/QuestionSetupWorkspace").then((module) => ({
     default: module.QuestionSetupWorkspace,
@@ -197,8 +196,8 @@ export default function WorkspaceShell({
   const [endRequested, setEndRequested] = useState(false);
   const [exportPollAttempt, setExportPollAttempt] = useState(0);
   const [analysisPreview, setAnalysisPreview] = useState<{
-    url: string;
-    filename: string;
+    source: WorksheetPreview;
+    assignmentId?: string;
   }>();
 
   const fixtureScenario = useMemo(() => {
@@ -209,13 +208,6 @@ export default function WorkspaceShell({
   const usesRealApi = !fixtureScenario;
   const runtimeSearch = "";
   const routeKey = `${usesRealApi ? "api" : "fixture"}:${mode}:${assignmentId ?? ""}:${exportId ?? ""}:${fixtureScenario ?? ""}:${exportPollAttempt}`;
-
-  useEffect(
-    () => () => {
-      if (analysisPreview) URL.revokeObjectURL(analysisPreview.url);
-    },
-    [analysisPreview],
-  );
 
   useEffect(() => {
     const current = actor.getSnapshot();
@@ -535,7 +527,9 @@ export default function WorkspaceShell({
   const hasWorksheet = Boolean(assignment);
   const isQuestionSetup =
     snapshot.matches("questionCheck") || snapshot.matches("questionEditing");
-  const usesWideTask = isQuestionSetup || Boolean(analysisPreview);
+  const usesWideTask =
+    isQuestionSetup ||
+    (snapshot.matches("checking") && Boolean(analysisPreview));
   const showsSourcePane =
     hasWorksheet &&
     (snapshot.matches("worksheetReview") ||
@@ -649,11 +643,7 @@ export default function WorkspaceShell({
     setValidationMessage(undefined);
     persistedCandidateRef.current = null;
     actor.send({ type: "START_ANALYSIS" });
-    setAnalysisPreview(
-      input.file
-        ? { url: URL.createObjectURL(input.file), filename: input.file.name }
-        : undefined,
-    );
+    setAnalysisPreview(undefined);
     if (!usesRealApi) {
       setAutoAdvance(true);
       return;
@@ -661,6 +651,16 @@ export default function WorkspaceShell({
     analysisPollControllerRef.current?.abort();
     const analysisController = new AbortController();
     analysisPollControllerRef.current = analysisController;
+    // Render in parallel with analysis. A late preview never delays question setup.
+    void readPreview(input, analysisController.signal).then((preview) => {
+      if (
+        preview &&
+        !analysisController.signal.aborted &&
+        analysisPollControllerRef.current === analysisController
+      ) {
+        setAnalysisPreview({ source: preview });
+      }
+    });
     try {
       let payload = await createAssignment(input);
       if (analysisController.signal.aborted) return;
@@ -699,6 +699,11 @@ export default function WorkspaceShell({
         });
         return;
       }
+      setAnalysisPreview((preview) =>
+        preview && preview.source.sha256 === payload.source.sha256
+          ? { ...preview, assignmentId: payload.assignment_id }
+          : undefined,
+      );
       const { restored, questionSetup, canonicalAssignment } =
         await loadWorksheetSnapshot(payload, analysisController.signal);
       if (analysisController.signal.aborted) return;
@@ -718,16 +723,17 @@ export default function WorkspaceShell({
         candidate: restored.candidate,
         drafts: restored.drafts,
       });
-      setAnalysisPreview(undefined);
     } catch (error) {
       if (isAbortError(error)) return;
       actor.send({
         type: "ANALYSIS_FAILED",
         error: toRecoverableError(error),
       });
-      setAnalysisPreview(undefined);
     } finally {
       if (analysisPollControllerRef.current === analysisController) {
+        if (actor.getSnapshot().matches("rejected"))
+          setAnalysisPreview(undefined);
+        analysisController.abort();
         analysisPollControllerRef.current = null;
       }
     }
@@ -1537,6 +1543,7 @@ export default function WorkspaceShell({
     });
     const questionSetup = mapQuestionSetup(response);
     actor.send({ type: "QUESTION_SETUP_ACCEPTED", questionSetup });
+    setAnalysisPreview(undefined);
     navigate(`/app/${current.assignment.id}${runtimeSearch}`);
   };
 
@@ -1571,31 +1578,24 @@ export default function WorkspaceShell({
       );
     }
     if (snapshot.matches("checking")) {
+      const progress = (
+        <IntakeFlow
+          state={{ kind: "checking", message: "Checking your worksheet…" }}
+          onFileSelected={(file) => void startAnalysis({ file })}
+          onValidationError={() => undefined}
+          onTrySample={() =>
+            void startAnalysis({ sampleId: "biology-short-answer" })
+          }
+        />
+      );
+      if (!analysisPreview) return progress;
       return (
-        <div className={analysisPreview ? "v2-checking-layout" : undefined}>
-          <IntakeFlow
-            state={{ kind: "checking", message: "Checking your worksheet…" }}
-            onFileSelected={(file) => void startAnalysis({ file })}
-            onValidationError={() => undefined}
-            onTrySample={() =>
-              void startAnalysis({ sampleId: "biology-short-answer" })
-            }
+        <Suspense fallback={progress}>
+          <QuestionSetupWorkspace
+            checking={progress}
+            preview={analysisPreview.source}
           />
-          {analysisPreview ? (
-            <Suspense
-              fallback={
-                <div className="v2-document-loading" role="status">
-                  Opening worksheet preview…
-                </div>
-              }
-            >
-              <CheckingWorksheetPreview
-                sourceUrl={analysisPreview.url}
-                filename={analysisPreview.filename}
-              />
-            </Suspense>
-          ) : null}
-        </div>
+        </Suspense>
       );
     }
     if (snapshot.matches("rejected")) {
@@ -1663,6 +1663,11 @@ export default function WorkspaceShell({
           <QuestionSetupWorkspace
             assignment={assignment}
             setup={context.questionSetup}
+            preview={
+              analysisPreview?.assignmentId === assignment.id
+                ? analysisPreview.source
+                : undefined
+            }
             editing={snapshot.matches("questionEditing")}
             errorMessage={context.error?.message}
             onEnterEdit={() => actor.send({ type: "EDIT_QUESTIONS" })}

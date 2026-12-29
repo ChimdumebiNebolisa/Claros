@@ -43,10 +43,13 @@ def _settings(storage_root: Path) -> Settings:
     )
 
 
-def _create_sample(client: TestClient) -> dict[str, object]:
+def _create_sample(client: TestClient, *, upload: bool = False) -> dict[str, object]:
     response = client.post(
         "/api/v2/assignments",
-        data={"sample_id": "biology-short-answer"},
+        data=None if upload else {"sample_id": "biology-short-answer"},
+        files={"file": (SAMPLE_PDF.name, SAMPLE_PDF.read_bytes(), "application/pdf")}
+        if upload
+        else None,
         headers=MUTATION_HEADERS,
     )
     assert response.status_code == 201, response.text
@@ -70,6 +73,43 @@ def _create_sample(client: TestClient) -> dict[str, object]:
     refreshed = client.get(f"/api/v2/assignments/{payload['assignment_id']}")
     assert refreshed.status_code == 200, refreshed.text
     return refreshed.json()
+
+
+def test_official_sample_reuses_only_the_analysis_across_owners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path / "objects")
+    provider = FakeSemanticProvider(mapping_results=())
+    service = AssignmentApplicationService(
+        settings=settings,
+        store=LocalObjectStore(settings.local_storage_path),
+        semantic_mapper=SemanticMapper(provider, "test"),
+    )
+
+    async def unexpected_analysis(*args, **kwargs):
+        pytest.fail("the official sample should not start a document worker")
+
+    monkeypatch.setattr(service.document_executor, "analyze", unexpected_analysis)
+    app = create_app(settings=settings, assignment_service=service)
+    with TestClient(app) as client:
+        first = _create_sample(client)
+    with TestClient(app) as other:
+        second = _create_sample(other)
+        assert first["assignment_id"] != second["assignment_id"]
+        assert other.get(f"/api/v2/assignments/{first['assignment_id']}/source").status_code == 404
+        assert first["questions"] == second["questions"]
+        assert not provider.mapping_calls
+        manifest = service.manifests.load(second["assignment_id"]).manifest
+        assert manifest.physical_ir is not None
+        assert (
+            service.store.read(manifest.physical_ir.key).data
+            == extract_physical_ir(SAMPLE_PDF.read_bytes()).canonical_bytes()
+        )
+        assert [q.instruction for q in manifest.questions] == [
+            "Use evidence from the lesson in one or two sentences.",
+            "Describe the role of sunlight in your own words.",
+            "Give one clear connection to another living thing.",
+        ]
 
 
 def test_typed_confirmation_partial_export_and_restart(tmp_path: Path) -> None:
@@ -330,7 +370,7 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
     )
 
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
-        assignment = _create_sample(client)
+        assignment = _create_sample(client, upload=True)
         assignment_id = str(assignment["assignment_id"])
         first_question = assignment["questions"][0]
         second_question = assignment["questions"][1]
@@ -524,7 +564,7 @@ def test_semantic_outage_recovers_grounded_questions_for_typed_answers(
         semantic_mapper=SemanticMapper(provider, "test"),
     )
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
-        assignment = _create_sample(client)
+        assignment = _create_sample(client, upload=True)
         question_id = assignment["questions"][0]["question_id"]
         candidate = client.post(
             f"/api/v2/assignments/{assignment['assignment_id']}/questions/{question_id}/candidates",
@@ -560,7 +600,7 @@ def test_invalid_semantic_responses_cannot_trigger_offline_grounding(
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
         response = client.post(
             "/api/v2/assignments",
-            data={"sample_id": "biology-short-answer"},
+            files={"file": (SAMPLE_PDF.name, SAMPLE_PDF.read_bytes(), "application/pdf")},
             headers=MUTATION_HEADERS,
         )
     payload = response.json()
@@ -585,7 +625,7 @@ def test_semantic_provider_failure_preserves_safe_assignment_state_and_logs(
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
         response = client.post(
             "/api/v2/assignments",
-            data={"sample_id": "biology-short-answer"},
+            files={"file": (SAMPLE_PDF.name, SAMPLE_PDF.read_bytes(), "application/pdf")},
             headers=MUTATION_HEADERS,
         )
 

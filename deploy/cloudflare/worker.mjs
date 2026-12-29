@@ -3,7 +3,7 @@ import { apiError, dailyCapacityError, DAY_MS, route, voiceLimit } from "./route
 import { mutateObject, objectKey, readObject, STORAGE_HOST } from "./r2.mjs";
 
 const PORT = 8080;
-const IDLE_MS = 60_000;
+const IDLE_MS = 300_000;
 const IN_FLIGHT_LIMIT = 2;
 const REQUEST_TIMEOUT_SECONDS = 120;
 
@@ -147,7 +147,7 @@ export class ClarosContainer extends DurableObject {
     if (this.ready) return;
 
     const port = container.getTcpPort(PORT);
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    for (let attempt = 0; attempt < 72; attempt += 1) {
       try {
         const response = await port.fetch("http://container/health", { signal: AbortSignal.timeout(1000) });
         await response.body?.cancel();
@@ -158,7 +158,7 @@ export class ClarosContainer extends DurableObject {
       } catch {
         // The container has started but Uvicorn may still be loading.
       }
-      await scheduler.wait(500);
+      await scheduler.wait(attempt < 15 ? 100 : 500);
     }
     throw new Error("Container readiness timed out");
   }

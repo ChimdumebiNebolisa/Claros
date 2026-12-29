@@ -1,5 +1,7 @@
 """Durable object storage and manifest persistence for Claros V2."""
 
+from typing import TYPE_CHECKING
+
 from backend.storage.base import (
     ObjectMetadata,
     ObjectStore,
@@ -16,7 +18,6 @@ from backend.storage.errors import (
     RangeNotSatisfiable,
     StorageError,
 )
-from backend.storage.gcs import GCSObjectStore
 from backend.storage.keys import (
     assignment_manifest_object_key,
     assignment_prefix,
@@ -37,6 +38,18 @@ from backend.storage.manifests import (
 )
 from backend.storage.r2 import R2ObjectStore
 from backend.storage.ranges import ByteRange, parse_byte_range
+
+if TYPE_CHECKING:
+    from backend.storage.gcs import GCSObjectStore
+
+
+def __getattr__(name: str) -> object:
+    if name == "GCSObjectStore":
+        from backend.storage.gcs import GCSObjectStore
+
+        return GCSObjectStore
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "MANIFEST_CONTENT_TYPE",
