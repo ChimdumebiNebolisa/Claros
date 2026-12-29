@@ -1,4 +1,5 @@
-import { Eye } from "lucide-react";
+import "./answering.css";
+import { ChevronRight, ExternalLink, Eye, FileText } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -495,6 +496,7 @@ export default function WorkspaceShell({
       snapshot.matches("exporting") ||
       snapshot.matches("exportFailed") ||
       snapshot.matches("exportComplete"));
+  const answering = snapshot.matches("conversation");
   const conversationIsVisible =
     snapshot.matches("conversation") ||
     snapshot.matches("exactReview") ||
@@ -507,7 +509,8 @@ export default function WorkspaceShell({
       color="link-gray"
       size="sm"
       className="min-h-11"
-      iconLeading={Eye}
+      iconLeading={answering ? FileText : Eye}
+      iconTrailing={answering ? ExternalLink : undefined}
       onPress={() => setWorksheetOpen(true)}
     >
       View original worksheet
@@ -2065,7 +2068,7 @@ export default function WorkspaceShell({
           : `Question ${question?.index ?? 1} of ${assignment.questions.length}`;
 
   return (
-    <main className="v2-app-shell">
+    <main className="v2-app-shell" data-answering={answering || undefined}>
       <header className="v2-topbar">
         <Brand />
         <span className="v2-topbar-title">
@@ -2074,12 +2077,23 @@ export default function WorkspaceShell({
         <span className="v2-topbar-progress" role="status">
           {progress}
           {question && conversationIsVisible && assignment ? (
-            <progress
-              aria-hidden="true"
-              max={assignment.questions.length}
-              value={question.index}
-              className="v2-question-progress"
-            />
+            answering && assignment.questions.length <= 10 ? (
+              <span className="answer-progress" aria-hidden="true">
+                {assignment.questions.map((item) => (
+                  <span
+                    key={item.id}
+                    data-reached={item.index <= question.index}
+                  />
+                ))}
+              </span>
+            ) : (
+              <progress
+                aria-hidden="true"
+                max={assignment.questions.length}
+                value={question.index}
+                className="v2-question-progress"
+              />
+            )
           ) : null}
         </span>
         {assignment &&
@@ -2092,6 +2106,7 @@ export default function WorkspaceShell({
             onClick={() => actor.send({ type: "OPEN_WORKSHEET_REVIEW" })}
           >
             Review answers
+            {answering && <ChevronRight size={18} aria-hidden="true" />}
           </Link>
         ) : null}
       </header>
@@ -2132,7 +2147,13 @@ export default function WorkspaceShell({
               <p role="status">{tutor.speechError}</p>
             ) : null}
             {tutor.session && !snapshot.matches("confirming") ? (
-              <div className="mt-5 border-t border-[var(--claros-line)] pt-2 text-sm">
+              <div
+                className={
+                  answering
+                    ? "answer-end"
+                    : "mt-5 border-t border-[var(--claros-line)] pt-2 text-sm"
+                }
+              >
                 {endRequested ? (
                   <>
                     <p>

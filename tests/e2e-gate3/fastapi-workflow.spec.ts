@@ -283,6 +283,7 @@ test("built FastAPI app preserves an authenticated partial export across restart
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(original).toBeFocused();
+    await page.getByRole("button", { name: "Type", exact: true }).click();
     const message = page.getByRole("textbox", { name: "Message Claros" });
     await message.fill("Can you hear me?");
     await page.getByRole("button", { name: "Send to Claros" }).click();
@@ -311,6 +312,7 @@ test("built FastAPI app preserves an authenticated partial export across restart
     );
     await other.goto(page.url());
     await newEpoch;
+    await other.getByRole("button", { name: "Type", exact: true }).click();
     await expect(
       other.getByRole("textbox", { name: "Message Claros" }),
     ).toHaveValue("");

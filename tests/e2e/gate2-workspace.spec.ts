@@ -18,6 +18,10 @@ async function openWorkspace(page: Page, search = "?replay=controls") {
       });
     });
   const created = await createSample(page);
+  // Let the first activation finish before reloading into the replay harness.
+  const activated = page.waitForResponse(
+    (r) => r.url().endsWith("/tutor-context") && r.ok(),
+  );
   await page.getByRole("button", { name: "Looks right. Start" }).click();
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
   await expect
@@ -30,6 +34,7 @@ async function openWorkspace(page: Page, search = "?replay=controls") {
       }, created.assignment_id),
     )
     .toBe(true);
+  await activated;
   await page.goto(`/app/${created.assignment_id}${search}`);
   await expect(
     page.getByRole("heading", { level: 1, name: questionOne }),
@@ -48,6 +53,8 @@ async function enterReview(page: Page, answer: string) {
 
 async function sendMessage(page: Page, message: string) {
   const editor = page.getByRole("textbox", { name: "Message Claros" });
+  if (!(await editor.isVisible()))
+    await page.getByRole("button", { name: "Type", exact: true }).click();
   await editor.fill(message);
   await page.getByRole("button", { name: "Send to Claros" }).click();
 }
@@ -85,7 +92,7 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
   await expect(page.getByLabel("Conversation with Claros")).toContainText(
     "voice transcript",
   );
-  await page.getByText("Conversation transcript").click();
+  await page.getByText("Show conversation transcript").click();
   await expect(page.getByLabel("Conversation transcript")).toContainText(
     "Can you hear me?",
   );

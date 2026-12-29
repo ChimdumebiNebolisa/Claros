@@ -1,5 +1,7 @@
 import {
   CircleStop,
+  Keyboard,
+  Square,
   Mic,
   MicOff,
   RefreshCw,
@@ -16,6 +18,9 @@ export type VoiceStateControlProps = {
   muted?: boolean;
   inAnswer?: boolean;
   prominent?: boolean;
+  caption?: React.ReactNode;
+  typing?: boolean;
+  onType?: () => void;
   onPause?: () => void;
   onCancelCapture?: () => void;
   onStart?: () => void;
@@ -63,6 +68,9 @@ export function VoiceStateControl({
   muted = false,
   inAnswer = false,
   prominent = false,
+  caption,
+  typing,
+  onType,
   onStart,
   onStop,
   onPause,
@@ -82,14 +90,115 @@ export function VoiceStateControl({
       : state;
   const isActive = state === "listening" || state === "speaking";
 
+  if (prominent) {
+    const active = captureState === "active";
+    const pending = state === "permission" || state === "transcribing";
+    const retry =
+      label === "disconnected" || label === "microphone_unavailable";
+    const button = pending
+      ? "Cancel microphone"
+      : active
+        ? "Stop listening"
+        : retry
+          ? "Retry voice"
+          : "Start speaking";
+    const press = pending
+      ? onCancelCapture
+      : active
+        ? onStop
+        : retry
+          ? onRetry
+          : onStart;
+    const status = state === "ready" && active ? "listening" : label;
+    return (
+      <div aria-label="Voice controls">
+        <div className="answer-status" role="status">
+          <strong>
+            {status === "ready"
+              ? "Claros is ready to listen"
+              : voiceLabels[status]}
+          </strong>
+          {active && !["paused", "listening"].includes(status) && (
+            <span> · Mic on</span>
+          )}
+        </div>
+        {caption}
+        <div className="answer-controls">
+          <Button
+            color="tertiary"
+            className="answer-side"
+            aria-label="Type"
+            aria-expanded={typing}
+            onPress={onType}
+          >
+            <Keyboard aria-hidden="true" size={21} />
+            Type
+          </Button>
+          <Button
+            color="tertiary"
+            className="answer-mic"
+            aria-label={button}
+            isDisabled={!press || (!active && !pending && !voiceAvailable)}
+            onPress={press}
+          >
+            {active || pending ? (
+              <Square size={24} fill="currentColor" aria-hidden="true" />
+            ) : retry ? (
+              <RefreshCw size={26} aria-hidden="true" />
+            ) : (
+              <Mic size={30} aria-hidden="true" />
+            )}
+          </Button>
+          <Button
+            color="tertiary"
+            className="answer-side"
+            onPress={onToggleMute}
+            aria-label={muted ? "Unmute spoken output" : "Mute spoken output"}
+          >
+            {muted ? (
+              <VolumeX size={21} aria-hidden="true" />
+            ) : (
+              <Volume2 size={21} aria-hidden="true" />
+            )}
+            {muted ? "Unmute" : "Mute"}
+          </Button>
+        </div>
+        <div className="answer-live-actions">
+          {(state === "speaking" || state === "thinking") && (
+            <Button
+              color="secondary"
+              iconLeading={CircleStop}
+              onPress={onInterrupt}
+            >
+              Interrupt Claros
+            </Button>
+          )}
+          {active && onPause && (
+            <Button color="tertiary" onPress={onPause}>
+              {state === "paused" ? "Resume microphone" : "Pause microphone"}
+            </Button>
+          )}
+          {active && !pending && onCancelCapture && (
+            <Button color="tertiary" onPress={onCancelCapture}>
+              Cancel microphone
+            </Button>
+          )}
+          {(isFailure || retry) && (
+            <Button color="tertiary" onPress={onContinueByTyping}>
+              Continue by typing
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={
-        prominent
-          ? "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-5 sm:py-4"
-          : inAnswer
-            ? "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--claros-line)] px-3 py-2 sm:px-5"
-            : "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
+        inAnswer
+          ? "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--claros-line)] px-3 py-2 sm:px-5"
+          : "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--claros-line)] px-4 py-3"
       }
       aria-label="Voice controls"
     >
@@ -103,15 +212,9 @@ export function VoiceStateControl({
           data-answer-voice={inAnswer || undefined}
           aria-hidden="true"
         >
-          {prominent ? (
-            <Mic size={16} />
-          ) : (
-            <>
-              <span />
-              <span />
-              <span />
-            </>
-          )}
+          <span />
+          <span />
+          <span />
         </span>
         <span className="min-w-0">
           <strong className="block break-words text-sm font-semibold text-[var(--claros-ink)]">
@@ -135,8 +238,8 @@ export function VoiceStateControl({
         !["transcribing", "permission"].includes(state) &&
         captureState !== "active" ? (
           <Button
-            color={prominent ? "primary" : inAnswer ? "secondary" : "tertiary"}
-            size={prominent ? "md" : "sm"}
+            color={inAnswer ? "secondary" : "tertiary"}
+            size="sm"
             iconLeading={Mic}
             onPress={onStart}
             isDisabled={!onStart || !voiceAvailable}
@@ -168,7 +271,7 @@ export function VoiceStateControl({
             {state === "paused" ? "Resume microphone" : "Pause microphone"}
           </Button>
         ) : null}
-        {state === "speaking" || (prominent && state === "thinking") ? (
+        {state === "speaking" ? (
           <Button
             color="secondary"
             size="sm"

@@ -484,6 +484,7 @@ describe("Gate 3 runtime boundaries", () => {
       name: "What is the runtime question?",
     });
     await waitFor(() => expect(apiMocks.activateTutor).toHaveBeenCalled());
+    await user.click(button("Type"));
     return {
       user,
       fetchMock,

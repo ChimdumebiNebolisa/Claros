@@ -141,9 +141,13 @@ test("sample selection creates a real assignment and opens one conversation", as
       name: "Why do plants need sunlight?",
     }),
   ).toBeInViewport({ ratio: 1 });
-  await expect(
-    page.getByRole("textbox", { name: "Message Claros" }),
-  ).toBeVisible();
+  const type = page.getByRole("button", { name: "Type", exact: true });
+  const message = page.getByRole("textbox", { name: "Message Claros" });
+  await expect(message).toBeHidden();
+  await type.press("Enter");
+  await expect(message).toBeFocused();
+  await type.press("Space");
+  await expect(message).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeInViewport({ ratio: 1 });

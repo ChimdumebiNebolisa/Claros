@@ -1,5 +1,11 @@
-import { ArrowRight, Send, WandSparkles } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, PencilLine, Send } from "lucide-react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/v2/ui/Button";
 import { Textarea } from "@/v2/ui/Textarea";
 import type {
@@ -64,46 +70,31 @@ function ConversationTurn({ turn }: { turn: ConversationTurnType }) {
   );
 }
 
-function ConversationHistory({
-  turns,
-  announce,
-}: {
-  turns: readonly ConversationTurnType[];
-  announce: boolean;
-}) {
-  const latestReply = turns.filter((turn) => turn.speaker === "claros").at(-1);
-  return (
-    <div
-      className={turns.length ? "py-3 sm:py-4" : "sr-only"}
-      role="region"
-      aria-label="Conversation with Claros"
-    >
-      <ol
-        className="m-0 list-none p-0"
-        aria-live={announce ? "polite" : "off"}
-        aria-atomic="true"
-      >
-        {latestReply ? <ConversationTurn turn={latestReply} /> : null}
-      </ol>
-      {turns.length ? <ConversationTranscript turns={turns} /> : null}
-    </div>
-  );
-}
-
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- Keyboard users can focus and scroll the overflow region. */
 function ConversationTranscript({
   turns,
+  centered,
 }: {
+  centered?: boolean;
   turns: readonly ConversationTurnType[];
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <details
       onToggle={(event) => setExpanded(event.currentTarget.open)}
-      className="mt-2 text-sm text-[var(--claros-muted)]"
+      className={
+        centered ? "answer-history" : "mt-2 text-sm text-[var(--claros-muted)]"
+      }
     >
       <summary className="min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-[var(--claros-blue)]">
-        Conversation transcript
+        {centered ? (
+          <>
+            <ChevronDown size={15} aria-hidden="true" />
+            {expanded ? "Hide" : "Show"} conversation transcript
+          </>
+        ) : (
+          "Conversation transcript"
+        )}
       </summary>
       {expanded ? (
         <div
@@ -113,6 +104,7 @@ function ConversationTranscript({
           className="max-h-[min(12rem,35dvh)] overflow-y-auto rounded-lg border border-[var(--claros-line)] bg-white p-3 focus-visible:outline-2 focus-visible:outline-[var(--claros-blue)]"
         >
           <ol className="m-0 flex list-none flex-col gap-3 p-0">
+            {!turns.length && <li>Your conversation will appear here.</li>}
             {turns.map((turn) => (
               <ConversationTurn key={turn.id} turn={turn} />
             ))}
@@ -131,7 +123,7 @@ export function ConversationWorkspace({
   message,
   candidateText,
   voiceState,
-  voiceAvailable,
+  voiceAvailable = true,
   captureState,
   muted,
   onMessageChange,
@@ -159,6 +151,28 @@ export function ConversationWorkspace({
   const candidateHelpId = useId();
   const candidateId = useId();
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const [typing, setTyping] = useState(false);
+  const showMessage = typing || Boolean(message);
+  useLayoutEffect(() => {
+    if (typing) messageRef.current?.focus();
+  }, [typing]);
+  const latestReply = turns.filter((turn) => turn.speaker === "claros").at(-1);
+  const captionHint = !voiceAvailable
+    ? "You can still type your message or edit your answer."
+    : {
+        listening: "Pause for a reply. Speak again to interrupt.",
+        thinking: "Checking this turn.",
+        permission: "Allow microphone access or keep typing.",
+        captured: "Check your words before sending.",
+        paused: "Resume when you’re ready.",
+        disconnected: "Retry voice or keep typing.",
+        microphone_unavailable: "Retry voice or keep typing.",
+        unavailable: "You can still type your message or edit your answer.",
+        transcribing: "Turning your speech into text.",
+        interrupted: "You can continue when ready.",
+        speaking: "Interrupt at any time.",
+        ready: "Say your answer or ask for help with this question.",
+      }[voiceState];
   const hasMessage = /\S/u.test(message);
   const hasCandidate = /\S/u.test(candidateText);
   const announceTutor = Boolean(
@@ -189,10 +203,7 @@ export function ConversationWorkspace({
   }
 
   return (
-    <section
-      className="grid w-full min-w-0 max-w-[780px] gap-5 sm:gap-6"
-      aria-label="Conversation workspace"
-    >
+    <section className="answer-column" aria-label="Conversation workspace">
       <QuestionHeader
         question={question}
         totalQuestions={totalQuestions}
@@ -200,44 +211,53 @@ export function ConversationWorkspace({
       />
       {paused ? (
         <section aria-label="Paused conversation">
-          <ConversationHistory turns={turns} announce={true} />
+          <p className="answer-caption">{latestReply?.text}</p>
+          <ConversationTranscript turns={turns} centered />
           <Button onPress={onResume}>Resume worksheet</Button>
         </section>
       ) : (
         <>
-          <section aria-label="Ask Claros" className="min-w-0">
-            <p className="mb-3 text-sm leading-5 text-[var(--claros-muted)]">
-              OpenAI may process messages, worksheet details and drafts for
-              help, and audio for transcription. This tab keeps your transcript
-              in memory. Claros saves answers and academic guidance with the
-              worksheet. After you start speaking, pause for a reply. The
-              microphone stays on until you stop it. Claros uses an AI-generated
-              voice.
-            </p>
-            <div className="rounded-xl bg-[var(--claros-blue-mist)]">
-              <VoiceStateControl
-                prominent
-                voiceAvailable={voiceAvailable}
-                onPause={onPause}
-                onCancelCapture={onCancelCapture}
-                state={voiceState}
-                captureState={captureState}
-                muted={muted}
-                onStart={onStart}
-                onStop={onStop}
-                onRetry={onRetry}
-                onContinueByTyping={() => {
-                  onContinueByTyping?.();
-                  messageRef.current?.focus();
-                }}
-                onInterrupt={onInterrupt}
-                onToggleMute={onToggleMute}
-              />
-            </div>
-            {liveCaptions}
-            {additionalControls}
-            <ConversationHistory turns={turns} announce={announceTutor} />
-            <div className="mt-3 flex items-end gap-2">
+          <section aria-label="Ask Claros" className="answer-panel">
+            <VoiceStateControl
+              prominent
+              typing={showMessage}
+              onType={() => {
+                if (message) messageRef.current?.focus();
+                else setTyping(!typing);
+              }}
+              caption={
+                <div
+                  className="answer-caption"
+                  role="region"
+                  aria-label="Conversation with Claros"
+                >
+                  <p
+                    aria-live={announceTutor ? "polite" : "off"}
+                    aria-atomic="true"
+                  >
+                    {latestReply?.text ?? captionHint}
+                  </p>
+                  {liveCaptions}
+                </div>
+              }
+              voiceAvailable={voiceAvailable}
+              onPause={onPause}
+              onCancelCapture={onCancelCapture}
+              state={voiceState}
+              captureState={captureState}
+              muted={muted}
+              onStart={onStart}
+              onStop={onStop}
+              onRetry={onRetry}
+              onContinueByTyping={() => {
+                onContinueByTyping?.();
+                setTyping(true);
+                messageRef.current?.focus();
+              }}
+              onInterrupt={onInterrupt}
+              onToggleMute={onToggleMute}
+            />
+            <div hidden={!showMessage} className="answer-message">
               <p id={messageHelpId} className="sr-only">
                 Dictate an answer, ask for help, request a revision, or type
                 what you want to say.
@@ -248,6 +268,7 @@ export function ConversationWorkspace({
                 aria-label="Message Claros"
                 aria-describedby={messageHelpId}
                 value={message}
+                onFocus={() => setTyping(true)}
                 onChange={onMessageChange}
                 textAreaRef={messageRef}
                 rows={1}
@@ -273,12 +294,10 @@ export function ConversationWorkspace({
                 aria-keyshortcuts="Control+Enter Meta+Enter"
               />
             </div>
+            <ConversationTranscript turns={turns} centered />
           </section>
-
-          <section
-            className="border-t border-[var(--claros-line)] pt-5"
-            aria-label="Your answer"
-          >
+          {additionalControls}
+          <section className="answer-editor" aria-label="Your answer">
             <label
               htmlFor={candidateId}
               className="text-base font-semibold text-[var(--claros-ink)]"
@@ -299,26 +318,47 @@ export function ConversationWorkspace({
               placeholder="Type an answer"
               className="mt-2 min-h-11 bg-white text-base placeholder:text-[var(--claros-muted)]"
             />
-            {hasCandidate ? (
-              <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <Button
-                  color="secondary"
-                  iconLeading={WandSparkles}
-                  onPress={onMakeClearer}
-                >
-                  Make it clearer
-                </Button>
-                <Button
-                  color="primary"
-                  iconTrailing={ArrowRight}
-                  onPress={onReview}
-                >
-                  Review answer
-                </Button>
-              </div>
-            ) : null}
+            <div className="answer-actions">
+              <span>
+                {voiceAvailable
+                  ? "Edit or continue speaking."
+                  : "Edit your answer here."}
+              </span>
+              {hasCandidate && (
+                <>
+                  <Button
+                    color="secondary"
+                    iconLeading={PencilLine}
+                    onPress={onMakeClearer}
+                  >
+                    Make it clearer
+                  </Button>
+                  <Button
+                    color="primary"
+                    className="answer-review"
+                    iconTrailing={ChevronRight}
+                    onPress={onReview}
+                  >
+                    Review answer
+                  </Button>
+                </>
+              )}
+            </div>
           </section>
-          {readback}
+          <div className="answer-options">
+            {readback}
+            <details>
+              <summary>Voice and privacy</summary>
+              <p>
+                OpenAI may process messages, worksheet details and drafts for
+                help, and audio for transcription. This tab keeps your
+                transcript in memory. Claros saves answers and academic guidance
+                with the worksheet. After you start speaking, pause for a reply.
+                The microphone stays on until you stop it. Claros uses an
+                AI-generated voice.
+              </p>
+            </details>
+          </div>
         </>
       )}
     </section>
