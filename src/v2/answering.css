@@ -1,3 +1,15 @@
+@keyframes claros-thinking {
+  0%,
+  60%,
+  100% {
+    opacity: 0.45;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 .v2-app-shell[data-answering] {
   color-scheme: dark;
   --claros-canvas: #0c1525;
@@ -209,6 +221,33 @@
     border: 1px solid #715649;
     content: "";
     pointer-events: none;
+  }
+  & .answer-mic--thinking::before {
+    border-color: var(--claros-blue);
+  }
+  & .answer-thinking-dots {
+    position: absolute;
+    bottom: 15%;
+    display: flex;
+    gap: 4px;
+    pointer-events: none;
+  }
+  & .answer-thinking-dots span {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .answer-thinking-dots span {
+      animation: claros-thinking 1.1s ease-in-out 4;
+    }
+    & .answer-thinking-dots span:nth-child(2) {
+      animation-delay: 0.14s;
+    }
+    & .answer-thinking-dots span:nth-child(3) {
+      animation-delay: 0.28s;
+    }
   }
   & .answer-mic:is(:hover, :focus-visible),
   & .answer-review:hover {

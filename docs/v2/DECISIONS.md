@@ -451,8 +451,10 @@ supersedes the GCP release path. It records no deployment of these changes.
 
 - One named Durable Object starts the container for admitted API requests.
   Static requests and public health checks leave it asleep. The demo allows
-  two concurrent requests and three ten-minute runtime windows per UTC day.
-  FastAPI has a 120-second request budget.
+  two concurrent requests. FastAPI has a 120-second request budget.
+- As of 2026-12-29 the Worker starts the backend on demand throughout the
+  day. It no longer caps daily runtime or worksheet starts. The 60-second
+  inactivity timeout, rate limits and separate daily action caps remain.
 - The container reaches R2 through a private outbound HTTP intercept. Each
   object key has a Durable Object that serializes create-only writes,
   conditional replacements and deletes. A fresh generation on every write

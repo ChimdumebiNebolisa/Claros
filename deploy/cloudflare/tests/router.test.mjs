@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { backendWindow, dailyCapacityError, route, worksheetLimit } from "../router.mjs";
+import { dailyCapacityError, route } from "../router.mjs";
 
 const origin = "https://useclaros.tech";
 const request = (path, options) => new Request(origin + path, options);
@@ -117,39 +117,8 @@ test("admitted requests forward origin and owner session to a single backend", a
   assert.equal(seen[0].headers.get("Origin"), origin);
 });
 
-test("the durable budget reserves three ten-minute windows per UTC day", () => {
-  const now = 10_000;
-  const a = backendWindow(undefined, now);
-  assert.deepEqual(a, { day: 0, windows: 1, endsAt: 610_000 });
-  assert.equal(backendWindow(a, 50_000), a);
-  const b = backendWindow(a, a.endsAt);
-  const c = backendWindow(b, b.endsAt);
-  assert.equal(backendWindow(c, c.endsAt - 1), c);
-  assert.equal(backendWindow(c, c.endsAt), null);
-  assert.equal(backendWindow(c, 86_399_000), null);
-  assert.equal(backendWindow(c, 86_400_000).windows, 1);
-});
-
-test("the six additional voice testing windows and starts expire at UTC midnight", () => {
-  const day = Date.UTC(2026, 11, 29);
-  assert.equal(worksheetLimit(day - 1), 8);
-  assert.equal(worksheetLimit(day), 14);
-  assert.equal(worksheetLimit(day + 86_400_000), 8);
-  let window;
-  for (let count = 1; count <= 9; count++) {
-    window = backendWindow(window, window?.endsAt ?? day);
-    assert.equal(window.windows, count);
-  }
-  assert.equal(backendWindow(window, window.endsAt), null);
-  for (const adjacent of [day - 86_400_000, day + 86_400_000]) {
-    for (let i = 0; i < 3; i++) window = backendWindow(window, adjacent + i * 600_000);
-    assert.equal(backendWindow(window, window.endsAt), null);
-  }
-});
-
-test("daily exhaustion retries at UTC midnight even when no final window fits", async () => {
+test("daily action exhaustion retries at UTC midnight", async () => {
   const midnight = Date.UTC(2026, 11, 18);
-  assert.equal(backendWindow(undefined, midnight - 599_999), null);
   for (const [remainingMs, seconds] of [[43_200_000, "43200"], [599_999, "600"], [1, "1"]]) {
     const response = dailyCapacityError("Daily capacity reached.", midnight - remainingMs);
     assert.equal(response.status, 429);
@@ -206,8 +175,12 @@ function simulatedContainer(t) {
     },
   };
   const ctx = { storage, container, exports: { PrivateStorage: () => ({}) } };
-  const worker = new ClarosContainer(ctx, { CLAROS_PUBLIC_ORIGIN: origin });
-  worker.runtimeEnvironment = () => ({});
+  const worker = new ClarosContainer(ctx, {
+    CLAROS_PUBLIC_ORIGIN: origin,
+    CLAROS_OPENAI_API_KEY: "fixture",
+    CLAROS_COOKIE_SECRET: "fixture",
+    CLAROS_REVIEW_TOKEN_SECRET: "fixture",
+  });
   const post = (path = "/api/v2/assignments") => worker.fetch(request(path, { method: "POST" }));
   return { records, calls, post, worker, container, storage, clock };
 }
@@ -224,89 +197,127 @@ test("two extra transcription sessions apply only on the approved UTC date", asy
   }
 });
 
-test("exhausted runtime and exhausted actions never spend each other's remaining allowance", async t => {
-  const { records, calls, post, container } = simulatedContainer(t);
-  records.set("backend-window", { day: 0, windows: 3, endsAt: 90_000 });
-  for (const path of ["assignments", "assignments", "realtime/client-secret", "assignments/a/exports",
-    "assignments/a/questions/q/tutor-turns", "assignments/a/questions/q/tutor-speech"]) {
-    assert.equal((await post("/api/v2/" + path)).status, 429);
+test("legacy capacity records do not block worksheets or restart a running backend", async t => {
+  const { records, clock, post, container, storage, worker } = simulatedContainer(t);
+  records.set("upload-budget", { day: 0, count: 14 });
+  records.set("backend-window", { day: 0, windows: 9, endsAt: clock.now + 1 });
+  const read = t.mock.method(storage, "get");
+  const start = t.mock.method(container, "start");
+  const stop = t.mock.method(container, "destroy");
+  const idle = t.mock.method(container, "setInactivityTimeout");
+  for (let i = 0; i < 16; i++) {
+    assert.equal((await post()).status, 200);
+    clock.now += 600_000;
   }
-  assert.equal(records.size, 1);
-  records.delete("backend-window");
-  records.set("upload-budget", { day: 0, count: 8 });
-  assert.equal((await post()).status, 429);
-  assert.equal(records.has("backend-window"), false);
-  assert.equal(container.running, false);
-  assert.equal(calls.length, 0);
+  clock.now = 86_399_999;
+  assert.equal((await worker.fetch(request("/api/v2/assignments/a"))).status, 200);
+  clock.now += 1;
+  assert.equal((await post()).status, 200);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(start.mock.callCount(), 1);
+  assert.equal(stop.mock.callCount(), 0);
+  assert.equal(idle.mock.calls[0].arguments[0], 60_000);
+  const { env } = start.mock.calls[0].arguments[0];
+  assert.equal("CLAROS_CONTAINER_DEADLINE_MS" in env, false);
+  assert.equal(env.CLAROS_REQUEST_TIMEOUT_SECONDS, "120");
+  container.running = false;
+  assert.equal((await post()).status, 200);
+  assert.equal(start.mock.callCount(), 2);
 });
 
-test("a closing window refuses slow work without rolling over or blocking shorter calls", async t => {
-  const { records, clock, post, calls, container, worker } = simulatedContainer(t);
-  const window = { day: 0, windows: 2, endsAt: clock.now + 120_000 };
-  records.set("backend-window", window);
-  for (const path of ["/api/v2/assignments", "/api/v2/assignments/a/exports"]) {
+test("the remaining daily action caps apply before cold start and reset at midnight", async t => {
+  const { records, post, container, clock } = simulatedContainer(t);
+  const actions = [
+    ["/api/v2/realtime/client-secret", "voice-budget", 12],
+    ["/api/v2/assignments/a/exports", "export-budget", 24],
+    ["/api/v2/assignments/a/questions/q/rephrase", "rephrase-budget", 16],
+    ["/api/v2/assignments/a/questions/q/tutor-speech", "speech-budget", 120],
+    ["/api/v2/assignments/a/questions/q/tutor-turns", "guidance-budget", 120],
+    ["/api/v2/assignments/a/questions/q/guidance", "guidance-budget", 120],
+  ];
+  clock.now = 86_399_999;
+  for (const [path, key, count] of actions) {
+    records.set(key, { day: 0, count });
     const blocked = await post(path);
     assert.equal(blocked.status, 429);
-    assert.equal(blocked.headers.get("Retry-After"), "120");
+    assert.equal(blocked.headers.get("Retry-After"), "1");
+    assert.equal(container.running, false);
   }
-  assert.equal(container.running, false);
-  assert.equal(records.size, 1);
-  assert.equal((await post("/api/v2/assignments/a/questions/q/tutor-turns")).status, 200);
-  assert.equal(records.get("guidance-budget").count, 1);
-  clock.now = window.endsAt - 1;
-  assert.equal((await worker.fetch(request("/api/v2/assignments/a"))).status, 429);
-  assert.equal((await post("/api/v2/assignments/a/questions/q/confirm")).status, 429);
-  assert.equal(records.get("backend-window"), window);
-  assert.equal(calls.length, 1);
-  clock.now = window.endsAt;
   assert.equal((await post()).status, 200);
-  assert.equal(records.get("backend-window").windows, 3);
-  assert.equal(records.get("upload-budget").count, 1);
+  clock.now++;
+  for (const [path] of actions) assert.equal((await post(path)).status, 200);
+  assert.deepEqual(records.get("guidance-budget"), { day: 1, count: 2 });
 });
 
-test("expiry during startup or a quota write cancels the action before dispatch", async t => {
-  const { records, calls, post, container, storage, clock } = simulatedContainer(t);
-  records.set("upload-budget", { day: 0, count: 5 });
-  records.set("backend-window", { day: 0, windows: 1, endsAt: clock.now + 130_000 });
-  const fetch = container.fetch;
-  container.fetch = async req => {
-    if (req === "http://container/health") clock.now += 6000;
-    return fetch.call(container, req);
+test("concurrent worksheets share startup and retain the two-request limit", async t => {
+  const { post, container, calls } = simulatedContainer(t);
+  const start = t.mock.method(container, "start");
+  const [a, b, c] = await Promise.all([post(), post(), post()]);
+  assert.deepEqual([a.status, b.status, c.status], [200, 200, 429]);
+  assert.equal((await c.json()).error.code, "backend_busy");
+  assert.equal(start.mock.callCount(), 1);
+  assert.equal(calls.length, 2);
+});
+
+test("only one concurrent action can take the final daily slot", async t => {
+  const { post, records, calls } = simulatedContainer(t);
+  records.set("voice-budget", { day: 0, count: 11 });
+  const path = "/api/v2/realtime/client-secret";
+  const responses = await Promise.all([post(path), post(path)]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 429]);
+  assert.deepEqual(records.get("voice-budget"), { day: 0, count: 12 });
+  assert.equal(calls.length, 1);
+});
+
+test("actions count on the dispatch day across startup and storage waits", async t => {
+  const { post, clock, container, storage, records } = simulatedContainer(t);
+  clock.now = 86_399_999;
+  const start = container.start;
+  container.start = options => {
+    clock.now++;
+    start.call(container, options);
   };
-  assert.equal((await post()).status, 429);
-  assert.equal(records.get("upload-budget").count, 5);
+  const path = "/api/v2/assignments/a/exports";
+  assert.equal((await post(path)).status, 200);
+  assert.deepEqual(records.get("export-budget"), { day: 1, count: 1 });
+  clock.now = 2 * 86_400_000 - 1;
   const put = storage.put;
   storage.put = async (key, value) => {
-    if (key === "guidance-budget") clock.now += 95_000;
+    clock.now++;
     await put(key, value);
   };
-  assert.equal((await post("/api/v2/assignments/a/questions/q/tutor-turns")).status, 429);
-  assert.equal(records.get("guidance-budget").count, 0);
-  assert.equal(calls.length, 0);
+  assert.equal((await post(path)).status, 200);
+  assert.deepEqual(records.get("export-budget"), { day: 2, count: 1 });
 });
 
-test("concurrent uploads share startup and only one takes the last daily start", async t => {
-  const { records, calls, post } = simulatedContainer(t);
-  records.set("upload-budget", { day: 0, count: 7 });
-  const responses = await Promise.all([post(), post()]);
-  assert.deepEqual(responses.map(res => res.status).sort(), [200, 429]);
-  assert.equal(records.get("upload-budget").count, 8);
-  assert.equal(records.get("backend-window").windows, 1);
-  assert.equal(calls.length, 1);
+test("cancellation before dispatch returns a reserved action and stops uploads", async t => {
+  const { storage, calls, records, worker } = simulatedContainer(t);
+  const controller = new AbortController();
+  const put = storage.put;
+  storage.put = async (key, value) => {
+    await put(key, value);
+    controller.abort();
+  };
+  for (const path of ["/api/v2/assignments/a/exports", "/api/v2/assignments"]) {
+    const req = request(path, { method: "POST", signal: controller.signal });
+    assert.equal((await worker.fetch(req)).status, 503);
+  }
+  assert.equal(records.get("export-budget").count, 0);
+  assert.equal(calls.length, 0);
 });
 
 test("startup failures cost no action, but a lost response after dispatch still counts", async t => {
   const { records, post, container } = simulatedContainer(t);
   const start = container.start;
+  const path = "/api/v2/assignments/a/exports";
   container.start = () => { throw new Error("startup failed"); };
-  assert.equal((await post()).status, 503);
-  assert.equal(records.has("upload-budget"), false);
+  assert.equal((await post(path)).status, 503);
+  assert.equal(records.has("export-budget"), false);
   container.start = start;
   container.fetch = async req => {
     if (req === "http://container/health") return new Response(null);
     throw new Error("response lost");
   };
-  assert.equal((await post()).status, 503);
-  assert.equal(records.get("upload-budget").count, 1);
-  assert.equal(records.get("backend-window").windows, 1);
+  assert.equal((await post(path)).status, 503);
+  assert.equal(records.get("export-budget").count, 1);
 });

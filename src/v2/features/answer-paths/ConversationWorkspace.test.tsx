@@ -8,6 +8,101 @@ import { QuestionHeader } from "./QuestionHeader";
 
 afterEach(cleanup);
 
+it("keeps the mic usable while thinking and shows the checked reply while voice loads", () => {
+  const props = {
+    question: {
+      id: "q",
+      index: 0,
+      prompt: "Why do plants need sunlight?",
+      instruction: "",
+      pageNumber: 1,
+      placement: "inline" as const,
+    },
+    totalQuestions: 1,
+    turns: [
+      { id: "1", speaker: "claros" as const, text: "How?", questionId: "q" },
+    ],
+    message: "",
+    candidateText: "",
+    captureState: "active" as const,
+    onMessageChange: vi.fn(),
+    onSendMessage: vi.fn(),
+    onCandidateChange: vi.fn(),
+    onMakeClearer: vi.fn(),
+    onReview: vi.fn(),
+    onStop: vi.fn(),
+    onInterrupt: vi.fn(),
+  };
+  const { rerender } = render(
+    <ConversationWorkspace
+      {...props}
+      voiceState="thinking"
+      voiceAvailable={false}
+    />,
+  );
+  const status = () => screen.getByRole("status");
+  const caption = screen.getByRole("region", {
+    name: "Conversation with Claros",
+  });
+  const mic = screen.getByRole("button", { name: "Stop listening" });
+  expect(status()).toHaveTextContent("Claros is thinking · Mic on");
+  expect(caption).toHaveTextContent("You can keep talking.");
+  expect(mic).toBeEnabled();
+  expect(mic).toHaveClass("answer-mic--thinking");
+  screen.getByRole("button", { name: "Interrupt Claros" }).click();
+  expect(props.onInterrupt).toHaveBeenCalledOnce();
+
+  const cancelPlayback = vi.fn();
+  rerender(
+    <ConversationWorkspace
+      {...props}
+      voiceState="ready"
+      onCancelPlayback={cancelPlayback}
+    />,
+  );
+  expect(status()).toHaveTextContent("Getting ready to speak · Mic on");
+  expect(caption).toHaveTextContent("How?");
+  expect(mic).toHaveClass("answer-mic--thinking");
+  screen.getByRole("button", { name: "Cancel playback" }).click();
+  expect(cancelPlayback).toHaveBeenCalledOnce();
+  for (const state of [
+    "speaking",
+    "interrupted",
+    "disconnected",
+    "transcribing",
+  ] as const) {
+    rerender(
+      <ConversationWorkspace
+        {...props}
+        voiceState={state}
+        onCancelPlayback={cancelPlayback}
+      />,
+    );
+    expect(status()).not.toHaveTextContent("Getting ready to speak");
+    expect(mic).not.toHaveClass("answer-mic--thinking");
+  }
+  expect(status()).toHaveTextContent(/^Transcribing$/);
+  rerender(
+    <ConversationWorkspace
+      {...props}
+      voiceState="ready"
+      onCancelPlayback={cancelPlayback}
+      muted
+    />,
+  );
+  expect(status()).toHaveTextContent(/^Listening$/);
+  rerender(
+    <ConversationWorkspace
+      {...props}
+      voiceState="ready"
+      onCancelPlayback={cancelPlayback}
+      captureState="suspended"
+    />,
+  );
+  expect(status()).toHaveTextContent(/^Microphone paused$/);
+  expect(mic).not.toHaveClass("answer-mic--thinking");
+});
+
 it("separates an extracted direction and removes a stray item number from the heading", () => {
   render(
     <QuestionHeader

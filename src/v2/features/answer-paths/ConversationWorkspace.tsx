@@ -51,6 +51,7 @@ export type ConversationWorkspaceProps = {
   | "onRetry"
   | "onContinueByTyping"
   | "onInterrupt"
+  | "onCancelPlayback"
   | "onToggleMute"
 >;
 
@@ -123,6 +124,7 @@ export function ConversationWorkspace({
   message,
   candidateText,
   voiceState,
+  onCancelPlayback,
   voiceAvailable = true,
   captureState,
   muted,
@@ -157,22 +159,26 @@ export function ConversationWorkspace({
     if (typing) messageRef.current?.focus();
   }, [typing]);
   const latestReply = turns.filter((turn) => turn.speaker === "claros").at(-1);
-  const captionHint = !voiceAvailable
-    ? "You can still type your message or edit your answer."
-    : {
-        listening: "Pause for a reply. Speak again to interrupt.",
-        thinking: "Checking this turn.",
-        permission: "Allow microphone access or keep typing.",
-        captured: "Check your words before sending.",
-        paused: "Resume when you’re ready.",
-        disconnected: "Retry voice or keep typing.",
-        microphone_unavailable: "Retry voice or keep typing.",
-        unavailable: "You can still type your message or edit your answer.",
-        transcribing: "Turning your speech into text.",
-        interrupted: "You can continue when ready.",
-        speaking: "Interrupt at any time.",
-        ready: "Say your answer or ask for help with this question.",
-      }[voiceState];
+  const captionHint =
+    !voiceAvailable && captureState !== "active"
+      ? "You can still type your message or edit your answer."
+      : {
+          listening: "Pause for a reply. Speak again to interrupt.",
+          thinking:
+            captureState === "active"
+              ? "You can keep talking."
+              : "Checking this turn.",
+          permission: "Allow microphone access or keep typing.",
+          captured: "Check your words before sending.",
+          paused: "Resume when you’re ready.",
+          disconnected: "Retry voice or keep typing.",
+          microphone_unavailable: "Retry voice or keep typing.",
+          unavailable: "You can still type your message or edit your answer.",
+          transcribing: "Turning your speech into text.",
+          interrupted: "You can continue when ready.",
+          speaking: "Interrupt at any time.",
+          ready: "Say your answer or ask for help with this question.",
+        }[voiceState];
   const hasMessage = /\S/u.test(message);
   const hasCandidate = /\S/u.test(candidateText);
   const announceTutor = Boolean(
@@ -220,6 +226,7 @@ export function ConversationWorkspace({
           <section aria-label="Ask Claros" className="answer-panel">
             <VoiceStateControl
               prominent
+              onCancelPlayback={onCancelPlayback}
               typing={showMessage}
               onType={() => {
                 if (message) messageRef.current?.focus();
@@ -235,7 +242,9 @@ export function ConversationWorkspace({
                     aria-live={announceTutor ? "polite" : "off"}
                     aria-atomic="true"
                   >
-                    {latestReply?.text ?? captionHint}
+                    {voiceState === "thinking" && captureState !== "suspended"
+                      ? captionHint
+                      : (latestReply?.text ?? captionHint)}
                   </p>
                   {liveCaptions}
                 </div>

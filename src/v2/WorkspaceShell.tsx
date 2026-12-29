@@ -1708,11 +1708,6 @@ export default function WorkspaceShell({
             onResume={() => tutor.setPaused(false)}
             additionalControls={
               <>
-                {tutor.preparing ? (
-                  <Button color="secondary" onPress={tutor.stop}>
-                    Cancel playback
-                  </Button>
-                ) : null}
                 {activeAnswer ? (
                   <div className="my-3 border-l-2 border-[var(--claros-line)] pl-3">
                     <p className="text-sm font-semibold">
@@ -1784,6 +1779,7 @@ export default function WorkspaceShell({
             message={guidedDraft}
             candidateText={context.candidate?.text ?? ""}
             voiceState={context.voiceState}
+            onCancelPlayback={tutor.preparing ? tutor.stop : undefined}
             captureState={context.captureState}
             muted={context.muted}
             onMessageChange={(value) => {

@@ -2,7 +2,7 @@
 
 Use the built-in biology sample or your own synthetic worksheet. The demonstration supports selectable-text short-answer PDFs up to 10 MiB, eight pages, and forty questions with readable source context. You can inspect and correct question selections before answering. You can type throughout the workflow and deny microphone permission. Preview and approve the exact wording before adding an answer. Export creates a separate PDF.
 
-The public demo shares three ten-minute processing windows per day. Daily limits reset at midnight UTC. The home page may still be available after the worksheet service reaches its limit. Save approved answers while the session is available.
+You can open a worksheet at any time of day. If requests or uploads arrive too quickly, wait briefly and retry. Voice sessions, spoken replies, tutoring, rephrasing and exports have separate daily limits shared by all visitors. They reset at midnight UTC. Spoken replies also use a separate spending allowance that carries across days.
 
 Claros stores a worksheet, its derived working data, and any exported PDF for the session. Session links require the original browser session and have a limited access window of up to 24 hours. The private R2 bucket has a two-day expiration rule. Cleanup runs asynchronously, so copies can remain after the access window closes. Avoid uploading student records, personal identifiers, or sensitive documents.
 

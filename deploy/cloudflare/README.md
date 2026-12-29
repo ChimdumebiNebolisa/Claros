@@ -78,13 +78,13 @@ Run the browser and HTTP workflow with synthetic worksheets, including a
 container restart, a secure owner cookie and actual text and voice.
 
 The container has a 60-second timeout after its Durable Object becomes inactive.
-The API allows two concurrent requests and three
-ten-minute runtime windows per UTC day. Worker admission and application limits
-also cover requests, uploads, exports, rephrases and Realtime credentials.
-The Worker checks the remaining window before waking the backend and again
-after startup. It reserves 125 seconds for upload or export, 35 seconds for
-voice setup and tutor turns, and 25 seconds for shorter requests. A closing
-window returns HTTP 429 with a retry delay. No window rolls over early.
+The API allows two concurrent requests and FastAPI retains its 120-second
+request timeout. The Worker starts the backend on demand without a daily
+runtime or worksheet start cap. It ignores old runtime and upload counters.
+Request and upload rate limits still apply. The Worker counts up to 120
+guidance or tutoring requests combined, 120 spoken replies, 16 rephrases,
+24 exports and 12 transcription sessions per UTC day across all visitors.
+The transcription limit is 14 on December 29, 2026 UTC only.
 Refusals before dispatch leave daily action allowances intact. Once forwarded,
 an action counts even if the browser loses its response.
 Monitor allocated Container time, Worker and read/write usage, and OpenAI

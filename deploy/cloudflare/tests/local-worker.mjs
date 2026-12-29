@@ -17,13 +17,12 @@ export class LocalClarosContainer extends ClarosContainer {
     if (this.ctx.container.running) await this.ctx.container.destroy();
   }
 
-  runtimeEnvironment(endsAt) {
+  runtimeEnvironment() {
     return {
       CLAROS_ENVIRONMENT: "test",
       CLAROS_PUBLIC_ORIGIN: this.env.CLAROS_PUBLIC_ORIGIN,
       CLAROS_STORAGE_BACKEND: "r2",
       CLAROS_PDF_ENGINE: "openpdf",
-      CLAROS_CONTAINER_DEADLINE_MS: String(endsAt),
     };
   }
 }

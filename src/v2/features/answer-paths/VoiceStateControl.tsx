@@ -18,6 +18,7 @@ export type VoiceStateControlProps = {
   muted?: boolean;
   inAnswer?: boolean;
   prominent?: boolean;
+  onCancelPlayback?: () => void;
   caption?: React.ReactNode;
   typing?: boolean;
   onType?: () => void;
@@ -68,6 +69,7 @@ export function VoiceStateControl({
   muted = false,
   inAnswer = false,
   prominent = false,
+  onCancelPlayback,
   caption,
   typing,
   onType,
@@ -115,17 +117,25 @@ export function VoiceStateControl({
       : state === "ready" && active
         ? "listening"
         : label;
+    const loadingVoice =
+      onCancelPlayback &&
+      !muted &&
+      (status === "ready" || status === "listening");
+    const thinking = status === "thinking" || loadingVoice;
     return (
       <div aria-label="Voice controls">
         <div className="answer-status" role="status">
           <strong>
-            {status === "ready"
-              ? "Claros is ready to listen"
-              : voiceLabels[status]}
+            {loadingVoice
+              ? "Getting ready to speak"
+              : status === "ready"
+                ? "Claros is ready to listen"
+                : voiceLabels[status]}
           </strong>
-          {active && !["paused", "listening"].includes(status) && (
-            <span> · Mic on</span>
-          )}
+          {captureState === "active" &&
+            !pending &&
+            !isFailure &&
+            (loadingVoice || status !== "listening") && <span> · Mic on</span>}
           {suspended && (state === "speaking" || state === "thinking") && (
             <span> · {voiceLabels[state]}</span>
           )}
@@ -144,7 +154,9 @@ export function VoiceStateControl({
           </Button>
           <Button
             color="tertiary"
-            className="answer-mic"
+            className={
+              thinking ? "answer-mic answer-mic--thinking" : "answer-mic"
+            }
             aria-label={button}
             isDisabled={!press || (!active && !pending && !voiceAvailable)}
             onPress={press}
@@ -155,6 +167,13 @@ export function VoiceStateControl({
               <RefreshCw size={26} aria-hidden="true" />
             ) : (
               <Mic size={30} aria-hidden="true" />
+            )}
+            {thinking && (
+              <span className="answer-thinking-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
             )}
           </Button>
           <Button
@@ -172,13 +191,15 @@ export function VoiceStateControl({
           </Button>
         </div>
         <div className="answer-live-actions">
-          {(state === "speaking" || state === "thinking") && (
+          {(state === "speaking" ||
+            state === "thinking" ||
+            onCancelPlayback) && (
             <Button
               color="secondary"
               iconLeading={CircleStop}
-              onPress={onInterrupt}
+              onPress={onCancelPlayback ?? onInterrupt}
             >
-              Interrupt Claros
+              {onCancelPlayback ? "Cancel playback" : "Interrupt Claros"}
             </Button>
           )}
           {active && onPause && (

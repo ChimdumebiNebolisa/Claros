@@ -4,7 +4,7 @@ Claros helps students who find typing difficult put their own answers into short
 
 **[Try Claros in your browser](https://useclaros.tech/app)** and select **Try the biology sample**. Use fictional worksheets only. Worksheet text and drafts may go to OpenAI, and starting voice sends audio to OpenAI Realtime. See [how the demo handles your data](docs/PUBLIC_DEMO_GUIDE.md).
 
-The demo shares three ten-minute processing windows across all visitors each day. The homepage can still load when worksheet processing is unavailable. If you reach the limit, [run Claros locally](#run-locally) or try again after midnight UTC.
+You can start worksheets throughout the day. Request and upload rate limits still apply. The demo shares daily limits for voice, tutoring, rephrasing and PDF exports across visitors. Those limits reset at midnight UTC.
 
 ![Claros landing page on desktop](docs/images/claros-home.png)
 
