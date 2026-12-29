@@ -74,8 +74,9 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         for (const sample of samples) energy += sample * sample;
         voicedFrames =
           energy / samples.length > 0.012 ** 2 ? voicedFrames + 1 : 0;
-        if (voicedFrames >= 3) activity();
-      }, 50);
+        // Require sustained input, but interrupt before waiting for network ASR.
+        if (voicedFrames >= 4) activity();
+      }, 25);
     } catch {
       // A partial transcript can still trigger endpointing.
     }

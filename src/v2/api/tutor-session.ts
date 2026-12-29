@@ -121,13 +121,84 @@ export class TutorSession {
     if (!active?.question_id || !(pending || reviewToken))
       return this.switching;
     return this.enqueue(async () => {
-      const next = await cancelTutor(this.id, active.question_id!, {
-        assignment_version: version,
-        context_epoch: active.context_epoch,
-        turn_id: pending?.turn.turn_id ?? null,
-        review_token: reviewToken,
-      });
-      if (next.context_epoch !== active.context_epoch) return this.reject();
+      const q = active.question_id!;
+      const cancel = (turn_id: string | null) =>
+        cancelTutor(this.id, q, {
+          assignment_version: version,
+          context_epoch: active.context_epoch,
+          turn_id,
+          review_token: reviewToken,
+        });
+      let next: TutorState;
+      try {
+        next = await cancel(pending?.turn.turn_id ?? null);
+      } catch (error) {
+        const turn = pending?.turn;
+        if (
+          !(error instanceof ClarosApiError) ||
+          error.status !== 409 ||
+          error.detail.code !== "tutor_context_conflict" ||
+          reviewToken ||
+          turn?.modality !== "voice_final"
+        )
+          throw error;
+
+        next = await tutorState(this.id);
+        if (
+          next.assignment_version !== version ||
+          next.question_id !== q ||
+          next.context_epoch !== active.context_epoch ||
+          next.policy !== active.policy ||
+          next.tutor_revision < active.tutor_revision
+        )
+          return this.reject();
+        if (next.pending_turn_id === turn.turn_id) {
+          // The request arrived between the cancel and the state check.
+          next = await cancel(turn.turn_id);
+        } else if (
+          !next.pending_turn_id &&
+          next.tutor_revision === turn.expected_tutor_revision &&
+          next.latest_turn_id === active.latest_turn_id
+        ) {
+          // Cancel arrived first. Advance the unchanged context revision so
+          // a delayed request cannot reserve the turn after we move on.
+          next = await cancel(null);
+        } else {
+          if (next.pending_turn_id || next.latest_turn_id !== turn.turn_id)
+            return this.reject();
+          // Already committed. Recover only the learner receipt, never the reply.
+          const replay = await submitTutorTurn(
+            this.id,
+            q,
+            turn,
+            new AbortController().signal,
+          );
+          if (
+            replay.status !== "duplicate" ||
+            !["committed", "unrecoverable"].includes(
+              replay.reconciliation ?? "",
+            ) ||
+            replay.turn_id !== turn.turn_id ||
+            replay.latest_turn_id !== turn.turn_id ||
+            replay.context_epoch !== next.context_epoch ||
+            replay.question_id !== q ||
+            replay.assignment_version !== version ||
+            replay.policy !== next.policy ||
+            replay.tutor_revision !== next.tutor_revision ||
+            replay.pending_turn_id ||
+            !replay.event_id ||
+            !replay.receipt
+          )
+            return this.reject();
+          this.remember(replay, turn.final_text);
+        }
+      }
+      if (
+        next.context_epoch !== active.context_epoch ||
+        next.question_id !== q ||
+        next.assignment_version !== version
+      )
+        return this.reject();
       this.adopt(next);
     });
   }

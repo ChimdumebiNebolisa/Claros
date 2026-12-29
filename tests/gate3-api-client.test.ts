@@ -147,6 +147,109 @@ describe("Gate 3 generated API mapping", () => {
     }
   });
 
+  it.each([
+    "committed",
+    "in transit",
+    "other tab",
+    "changed worksheet",
+    "other turn",
+  ])(
+    "handles a voice interruption racing the server response (%s)",
+    async (outcome) => {
+      const state = {
+        assignment_version: 3,
+        question_id: "q_1",
+        context_epoch: "ctx",
+        tutor_revision: 1,
+        policy: "active",
+        pending_turn_id: null,
+        latest_turn_id: "",
+      };
+      const requests: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (path: string, init: RequestInit) => {
+          if (path.endsWith("/cancel")) {
+            if (
+              outcome === "in transit" &&
+              JSON.parse(String(init.body)).turn_id === null
+            ) {
+              state.tutor_revision++;
+              return Response.json(state);
+            }
+            if (outcome === "other tab") state.context_epoch = "new";
+            if (outcome === "changed worksheet") state.assignment_version++;
+            if (outcome === "other turn") state.latest_turn_id = "other";
+            return Response.json(
+              { error: { code: "tutor_context_conflict" } },
+              { status: 409 },
+            );
+          }
+          if (!path.endsWith("tutor-turns")) return Response.json(state);
+          requests.push(String(init.body));
+          state.latest_turn_id = JSON.parse(String(init.body)).turn_id;
+          if (requests.length === 1) {
+            if (outcome === "in transit") state.latest_turn_id = "";
+            else state.tutor_revision += 2;
+            return new Promise<Response>((_, reject) => {
+              init.signal!.addEventListener("abort", () =>
+                reject(new DOMException("Canceled", "AbortError")),
+              );
+            });
+          }
+          const duplicate = outcome === "committed" && requests.length === 2;
+          if (!duplicate) state.tutor_revision += 2;
+          return Response.json({
+            ...state,
+            turn_id: state.latest_turn_id,
+            status: duplicate ? "duplicate" : "released",
+            reconciliation: "committed",
+            event_id: "e1",
+            receipt: "b".repeat(64),
+            action: "respond",
+            released_text: duplicate ? "Interrupted" : "Next reply",
+          });
+        }),
+      );
+      try {
+        const session = new TutorSession("asgn_1", vi.fn());
+        const first = expect(
+          session.send(3, "q_1", "Wait", "voice_final", "none"),
+        ).rejects.toMatchObject({ name: "AbortError" });
+        await vi.waitFor(() => expect(requests).toHaveLength(1));
+        const cancel = session.cancel(3);
+        if (outcome === "in transit") {
+          await cancel;
+          await session.send(3, "q_1", "I mean", "voice_final", "none");
+          expect(JSON.parse(requests[1])).toMatchObject({
+            expected_tutor_revision: 2,
+            verified_student_history: [],
+          });
+        } else if (outcome === "committed") {
+          await cancel;
+          expect(requests[1]).toBe(requests[0]);
+          const next = await session.send(
+            3,
+            "q_1",
+            "I mean",
+            "voice_final",
+            "none",
+          );
+          expect(next.released_text).toBe("Next reply");
+          expect(JSON.parse(requests[2]).verified_student_history).toEqual([
+            { event_id: "e1", receipt: "b".repeat(64), text: "Wait" },
+          ]);
+        } else {
+          await expect(cancel).rejects.toBeDefined();
+          expect(requests).toHaveLength(1);
+        }
+        await first;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("RT01 RT08 reconciles a truncated success with exactly one identical ID and no repeated release", async () => {
     const requests: string[] = [];
     const state = {

@@ -25,6 +25,17 @@ test("landing content reflows and keeps the paper artwork in proportion", async 
   for (const [width, height] of viewports) {
     await test.step(width + " × " + height, async () => {
       await page.setViewportSize({ width, height });
+      // WebKit can update media queries before painting the new viewport.
+      await page.waitForFunction(
+        ([w, h]) => innerWidth === w && innerHeight === h,
+        [width, height],
+      );
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       await expect(page.locator("header nav")).toBeVisible({
         visible: width >= 768,
       });

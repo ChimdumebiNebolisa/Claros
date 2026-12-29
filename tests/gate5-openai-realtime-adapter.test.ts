@@ -112,6 +112,40 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 describe("transcription-only adapter", () => {
+  it("interrupts on sustained microphone audio before transcription, ignoring a short spike", async () => {
+    let level = 0;
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        createAnalyser() {
+          return {
+            getFloatTimeDomainData: (samples: Float32Array) =>
+              samples.fill(level),
+          };
+        }
+        createMediaStreamSource() {
+          return { connect: vi.fn() };
+        }
+        close = vi.fn(async () => {});
+      },
+    );
+    const { start, events, transport, track, channel } = harness();
+    await start();
+    level = 0.04;
+    vi.advanceTimersByTime(50);
+    level = 0;
+    vi.advanceTimersByTime(200);
+    expect(events).not.toContainEqual({ type: "speech" });
+    level = 0.04;
+    vi.advanceTimersByTime(100);
+    expect(events).toContainEqual({ type: "speech" });
+    vi.advanceTimersByTime(500);
+    expect(events.filter((e) => e.type === "speech")).toHaveLength(1);
+    expect(track.enabled).toBe(true);
+    expect(channel.send).not.toHaveBeenCalled();
+    transport.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("reports a capacity refusal and releases the microphone", async () => {
     const { transport, fetch, events, track } = harness();
     const message = "Try again after midnight UTC.";
