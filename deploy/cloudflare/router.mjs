@@ -117,12 +117,20 @@ export function dailyCapacityError(message, now = Date.now()) {
   return apiError(429, "demo_capacity", `${message} Try again after midnight UTC.`, secondsToMidnight);
 }
 
+// One-time replacement capacity for verification and the owner's retry.
+function additionalStarts(now) {
+  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 2 : 0;
+}
+
+export function worksheetLimit(now) {
+  return 8 + additionalStarts(now);
+}
+
 export function backendWindow(previous, now) {
   const day = Math.floor(now / DAY_MS);
   if (previous?.endsAt > now) return previous;
   const windows = previous?.day === day ? previous.windows : 0;
-  // Two one-time windows for verification and the owner's retry on Dec 29 UTC.
-  const limit = day === Date.UTC(2026, 11, 29) / DAY_MS ? DAILY_WINDOWS + 2 : DAILY_WINDOWS;
+  const limit = DAILY_WINDOWS + additionalStarts(now);
   if (windows >= limit || (day + 1) * DAY_MS - now < WINDOW_MS) return null;
   return { day, windows: windows + 1, endsAt: now + WINDOW_MS };
 }

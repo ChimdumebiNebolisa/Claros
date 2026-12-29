@@ -1,5 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { apiError, backendWindow, dailyCapacityError, route } from "./router.mjs";
+import { apiError, backendWindow, dailyCapacityError, route, worksheetLimit } from "./router.mjs";
 import { mutateObject, objectKey, readObject, STORAGE_HOST } from "./r2.mjs";
 
 const PORT = 8080;
@@ -92,8 +92,9 @@ export class ClarosContainer extends DurableObject {
   async admitMutation(request) {
     if (request.method !== "POST") return true;
     const path = new URL(request.url).pathname;
+    const now = Date.now();
     let budget;
-    if (path === "/api/v2/assignments") budget = ["upload-budget", 8];
+    if (path === "/api/v2/assignments") budget = ["upload-budget", worksheetLimit(now)];
     else if (path.endsWith("/tutor-speech")) budget = ["speech-budget", 120];
     else if (path === "/api/v2/realtime/client-secret") budget = ["voice-budget", 12];
     else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/(?:guidance|tutor-turns)$/u.test(path)) {
@@ -105,7 +106,7 @@ export class ClarosContainer extends DurableObject {
     else if (/^\/api\/v2\/assignments\/[^/]+\/exports$/u.test(path)) budget = ["export-budget", 24];
     else return true;
     const [key, limit] = budget;
-    const day = Math.floor(Date.now() / 86_400_000);
+    const day = Math.floor(now / 86_400_000);
     return this.ctx.storage.transaction(async (transaction) => {
       const previous = await transaction.get(key);
       const count = previous?.day === day ? previous.count : 0;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { backendWindow, dailyCapacityError, route } from "../router.mjs";
+import { backendWindow, dailyCapacityError, route, worksheetLimit } from "../router.mjs";
 
 const origin = "https://useclaros.tech";
 const request = (path, options) => new Request(origin + path, options);
@@ -131,6 +131,9 @@ test("the durable budget reserves three ten-minute windows per UTC day", () => {
 
 test("the two additional voice testing windows expire at UTC midnight", () => {
   const day = Date.UTC(2026, 11, 29);
+  assert.equal(worksheetLimit(day - 1), 8);
+  assert.equal(worksheetLimit(day), 10);
+  assert.equal(worksheetLimit(day + 86_400_000), 8);
   let window;
   for (let count = 1; count <= 5; count++) {
     window = backendWindow(window, window?.endsAt ?? day);
