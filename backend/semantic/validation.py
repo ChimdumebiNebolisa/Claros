@@ -165,7 +165,9 @@ def _validate_question_shape(
     _assert_source_order(question.context_block_ids, positions)
     if set(question.prompt_block_ids) & set(question.context_block_ids):
         semantic_failure("semantic_overlapping")
-    if any(blocks[block_id].kind != "text" for block_id in question.prompt_block_ids):
+    if any(blocks[block_id].kind != "text" for block_id in question.prompt_block_ids) or any(
+        blocks[block_id].kind not in {"text", "image"} for block_id in question.context_block_ids
+    ):
         semantic_failure("semantic_unsupported")
     if question.question_type != "short_answer":
         semantic_failure("semantic_unsupported")
@@ -202,17 +204,6 @@ def _assert_overlap_rules(
         context_position = positions[block_id]
         if any(context_position >= positions[owner.prompt_block_ids[0]] for owner in owners):
             semantic_failure("semantic_overlapping")
-
-
-def _reconstruct_context(
-    ir: PhysicalDocumentIR,
-    question: SemanticQuestionOutput,
-    blocks: dict[str, PhysicalBlock],
-) -> str | None:
-    text_ids = tuple(
-        block_id for block_id in question.context_block_ids if blocks[block_id].kind == "text"
-    )
-    return ir.reconstruct_text(text_ids) if text_ids else None
 
 
 def validate_mapping(
@@ -274,11 +265,12 @@ def validate_mapping(
     validated: list[ValidatedQuestion] = []
     for question in output.questions:
         first_block = blocks[question.prompt_block_ids[0]]
+        context, _ = ir.reconstruct_context(question.context_block_ids)
         validated.append(
             ValidatedQuestion(
                 question_key=question.question_key,
                 exact_prompt=ir.reconstruct_text(question.prompt_block_ids),
-                exact_context=_reconstruct_context(ir, question, blocks),
+                exact_context=context,
                 prompt_block_ids=question.prompt_block_ids,
                 context_block_ids=question.context_block_ids,
                 page_number=first_block.page_index + 1,

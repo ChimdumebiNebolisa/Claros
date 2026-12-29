@@ -154,3 +154,16 @@ secret may be stored in `localStorage` or `sessionStorage`.
 #### Scenario: Authorized assignment reloads
 - **WHEN** the browser revisits an assignment with its valid owner session
 - **THEN** Claros restores current version, confirmed answers, candidate state, and the active or next incomplete question
+
+### Requirement: Preserve worksheet identity during setup
+
+The workspace SHALL bind each setup result to the assignment version and
+keep every selection and preview scoped to its current page and question.
+
+#### Scenario: A setup read fails after a successful upload
+- **WHEN** the student retries setup after a temporary read failure
+- **THEN** the workspace requests the same assignment without a second upload
+
+#### Scenario: A student changes page during correction
+- **WHEN** a previous page has a selection or a pending preview
+- **THEN** changing pages clears the selection and ignores old results

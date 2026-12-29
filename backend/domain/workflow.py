@@ -301,6 +301,41 @@ def replace_candidate(
     return updated, candidate
 
 
+def clear_draft(
+    manifest: AssignmentManifest,
+    *,
+    question_id: str,
+    assignment_version: int,
+    candidate_id: str,
+    candidate_version: int,
+    now: datetime | None = None,
+) -> AssignmentManifest:
+    """Discard only the named current draft, retaining approved export wording."""
+
+    require_active(manifest, now=now)
+    require_current_version(manifest, assignment_version)
+    if manifest.status != AssignmentStatus.READY:
+        raise InvalidCandidate("The worksheet is not ready for an answer.")
+    require_question_setup_verified(manifest)
+    index, question = _find_question(manifest, question_id)
+    _require_candidate(question, candidate_id, candidate_version)
+    if question.confirmed_answer and not question.revision:
+        # Keep the explicit choice to retain the approved wording at export.
+        updated, _ = begin_revision(
+            manifest, question_id=question_id, assignment_version=assignment_version, now=now
+        )
+        return updated
+    cleared = question.model_copy(
+        update={
+            "current_candidate": None,
+            "review_tokens": _invalidate_reviews(question.review_tokens, _current_time(now)),
+        }
+    )
+    return _replace_question(manifest, index, cleared).model_copy(
+        update={"version": manifest.version + 1}
+    )
+
+
 def record_rephrase(
     manifest: AssignmentManifest,
     *,

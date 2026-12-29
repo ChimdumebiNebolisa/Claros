@@ -119,9 +119,11 @@ class OpenAIProvider:
         # Resolve the SDK's lazy resource imports at service startup, before a turn deadline.
         _ = self._client.responses
         self.last_usage: tuple[int, int] | None = None
+        self.last_service_tier: str | None = None
 
     async def complete(self, *, stage: str, request: dict, timeout: float) -> str:
         self.last_usage = None
+        self.last_service_tier = None
         # The SDK's debug request options can contain learner evidence.
         if logging.getLogger("openai._base_client").isEnabledFor(logging.DEBUG):
             raise ValueError("Verbose provider diagnostics are incompatible with tutoring")
@@ -141,6 +143,7 @@ class OpenAIProvider:
         # opt a typed turn into the premium tier or retry a downgraded turn.
         if result.model != MODEL or result.service_tier not in {"default", request["service_tier"]}:
             raise ValueError("Unexpected model or service tier")
+        self.last_service_tier = result.service_tier
         if result.status != "completed" or result.error is not None:
             raise IncompleteReply("Incomplete model response")
         messages = [part for part in result.output if part.type != "reasoning"]

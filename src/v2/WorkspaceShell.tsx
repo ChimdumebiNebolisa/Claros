@@ -16,6 +16,7 @@ import { Brand } from "./Brand";
 import {
   beginRevision,
   ClarosApiError,
+  clearDraft,
   confirmAnswer as confirmAnswerRequest,
   createAssignment,
   createCandidate as createCandidateRequest,
@@ -93,15 +94,28 @@ const isAbortError = (error: unknown) =>
   "name" in error &&
   error.name === "AbortError";
 
+const canRetrySetup = (error: unknown): error is ClarosApiError =>
+  error instanceof ClarosApiError &&
+  error.detail.recoverable &&
+  ([0, 408, 429].includes(error.status) || error.status >= 500);
+
 async function loadWorksheetSnapshot(
   payload: ApiAssignment,
   signal: AbortSignal,
 ) {
-  const setup = await getQuestionSetup(payload.assignment_id, signal);
+  const setup =
+    payload.initial_setup?.version === payload.version
+      ? payload.initial_setup
+      : await getQuestionSetup(payload.assignment_id, signal);
+  signal.throwIfAborted();
   // A different tab may have edited an answer between the two reads.
   if (payload.version !== setup.version) {
-    payload = await getAssignment(payload.assignment_id, signal);
-    if (payload.version !== setup.version) {
+    const refreshed = await getAssignment(payload.assignment_id, signal);
+    if (
+      refreshed.version !== setup.version ||
+      refreshed.assignment_id !== payload.assignment_id ||
+      refreshed.source.sha256 !== payload.source.sha256
+    ) {
       throw new ClarosApiError(
         {
           code: "assignment_version_conflict",
@@ -112,6 +126,7 @@ async function loadWorksheetSnapshot(
         409,
       );
     }
+    payload = refreshed;
   }
   const restored = mapAssignment(payload);
   const questionSetup = mapQuestionSetup(setup);
@@ -199,6 +214,7 @@ export default function WorkspaceShell({
     source: WorksheetPreview;
     assignmentId?: string;
   }>();
+  const [failedSetup, setFailedSetup] = useState<ApiAssignment>();
 
   const fixtureScenario = useMemo(() => {
     if (!import.meta.env.DEV) return null;
@@ -591,6 +607,47 @@ export default function WorkspaceShell({
     (text) => setGuidedDraft((draft) => (draft ? draft + " " + text : text)),
     (text) => spokenTurn.current?.(text) ?? false,
   );
+  const pendingClear = useRef<Promise<void> | null>(null);
+  const { session, failure } = tutor;
+  const clearSavedDraft = useCallback(() => {
+    if (pendingClear.current) return pendingClear.current;
+    const current = actor.getSnapshot().context;
+    const worksheet = current.assignment;
+    const item = worksheet?.questions[current.activeQuestionIndex];
+    if (!worksheet || !item || !session) return;
+    const draft = current.drafts[item.id];
+    const saved = draft?.acknowledgedCandidate;
+    if (!saved || !draft.dirty || draft.text.trim()) return;
+
+    pendingClear.current = (async () => {
+      const active = await session.activate(worksheet.version, item.id);
+      const version = await clearDraft(worksheet.id, item.id, {
+        assignment_version: worksheet.version,
+        context_epoch: active.context_epoch,
+        candidate_id: saved.id,
+        candidate_version: saved.version,
+      });
+      if (persistedCandidateRef.current?.candidate.id === saved.id)
+        persistedCandidateRef.current = null;
+      actor.send({
+        type: "DRAFT_CLEARED",
+        assignmentId: worksheet.id,
+        questionId: item.id,
+        candidateId: saved.id,
+        version,
+      });
+    })().finally(() => {
+      pendingClear.current = null;
+    });
+    return pendingClear.current;
+  }, [actor, session]);
+  const activeDraft = question && context.drafts[question.id];
+  useEffect(() => {
+    // Include saves acknowledged after the student emptied the field.
+    if (answering && activeDraft?.dirty && !activeDraft.text.trim())
+      void clearSavedDraft()?.catch(failure);
+  }, [answering, activeDraft, clearSavedDraft, failure]);
+
   const beginVoice = tutor.micControls.onStart;
   const retryVoice = tutor.micControls.onRetry;
   const stopVoice = tutor.micControls.onStop;
@@ -639,11 +696,14 @@ export default function WorkspaceShell({
     [],
   );
 
-  const startAnalysis = async (input: { file?: File; sampleId?: string }) => {
+  const startAnalysis = async (
+    input: { file?: File; sampleId?: string } | { retry: ApiAssignment },
+  ) => {
     setValidationMessage(undefined);
+    setFailedSetup(undefined);
     persistedCandidateRef.current = null;
     actor.send({ type: "START_ANALYSIS" });
-    setAnalysisPreview(undefined);
+    if (!("retry" in input)) setAnalysisPreview(undefined);
     if (!usesRealApi) {
       setAutoAdvance(true);
       return;
@@ -651,19 +711,27 @@ export default function WorkspaceShell({
     analysisPollControllerRef.current?.abort();
     const analysisController = new AbortController();
     analysisPollControllerRef.current = analysisController;
+    const { signal } = analysisController;
+    let ready: ApiAssignment | undefined;
     // Render in parallel with analysis. A late preview never delays question setup.
-    void readPreview(input, analysisController.signal).then((preview) => {
-      if (
-        preview &&
-        !analysisController.signal.aborted &&
-        analysisPollControllerRef.current === analysisController
-      ) {
-        setAnalysisPreview({ source: preview });
-      }
-    });
+    if (!("retry" in input)) {
+      void readPreview(input, signal).then((preview) => {
+        if (
+          preview &&
+          !signal.aborted &&
+          (!ready || preview.sha256 === ready.source.sha256)
+        ) {
+          setAnalysisPreview({
+            source: preview,
+            assignmentId: ready?.assignment_id,
+          });
+        }
+      });
+    }
     try {
-      let payload = await createAssignment(input);
-      if (analysisController.signal.aborted) return;
+      let payload =
+        "retry" in input ? input.retry : await createAssignment(input);
+      if (signal.aborted) return;
       for (
         let pollAttempt = 0;
         payload.status === "analyzing";
@@ -680,11 +748,9 @@ export default function WorkspaceShell({
           });
           return;
         }
-        await waitForPoll(analysisController.signal);
-        payload = await getAssignment(
-          payload.assignment_id,
-          analysisController.signal,
-        );
+        await waitForPoll(signal);
+        payload = await getAssignment(payload.assignment_id, signal);
+        if (signal.aborted) return;
       }
       if (payload.status !== "ready") {
         actor.send({
@@ -699,14 +765,25 @@ export default function WorkspaceShell({
         });
         return;
       }
+      ready = payload;
       setAnalysisPreview((preview) =>
         preview && preview.source.sha256 === payload.source.sha256
           ? { ...preview, assignmentId: payload.assignment_id }
           : undefined,
       );
+      // Only a failed read is safe to repeat. Never replay the upload.
       const { restored, questionSetup, canonicalAssignment } =
-        await loadWorksheetSnapshot(payload, analysisController.signal);
-      if (analysisController.signal.aborted) return;
+        await loadWorksheetSnapshot(payload, signal).catch((error: unknown) => {
+          if (
+            signal.aborted ||
+            "retry" in input ||
+            !canRetrySetup(error) ||
+            error.status === 429
+          )
+            throw error;
+          return loadWorksheetSnapshot(payload, signal);
+        });
+      if (signal.aborted) return;
       persistedCandidateRef.current = restored.candidate
         ? {
             assignmentId: canonicalAssignment.id,
@@ -724,14 +801,16 @@ export default function WorkspaceShell({
         drafts: restored.drafts,
       });
     } catch (error) {
-      if (isAbortError(error)) return;
+      if (signal.aborted || isAbortError(error)) return;
+      if (ready && canRetrySetup(error)) setFailedSetup(ready);
+      else setAnalysisPreview(undefined);
       actor.send({
         type: "ANALYSIS_FAILED",
         error: toRecoverableError(error),
       });
     } finally {
       if (analysisPollControllerRef.current === analysisController) {
-        if (actor.getSnapshot().matches("rejected"))
+        if (!ready && actor.getSnapshot().matches("rejected"))
           setAnalysisPreview(undefined);
         analysisController.abort();
         analysisPollControllerRef.current = null;
@@ -891,6 +970,7 @@ export default function WorkspaceShell({
     tutor.cancel();
     mutationPendingRef.current = true;
     try {
+      if (pendingClear.current) await pendingClear.current;
       const current = actor.getSnapshot().context;
       const assignment = current.assignment;
       const question = assignment?.questions[current.activeQuestionIndex];
@@ -1385,6 +1465,12 @@ export default function WorkspaceShell({
     let handedOff = false;
     try {
       let version = assignment.version;
+      const clearing = clearSavedDraft();
+      if (clearing) {
+        await clearing;
+        if (!valid()) return;
+        version = actor.getSnapshot().context.assignment!.version;
+      }
       if (
         context.candidate?.text.trim() &&
         context.drafts[question.id]?.dirty
@@ -1610,6 +1696,11 @@ export default function WorkspaceShell({
           }}
           onFileSelected={(file) => void startAnalysis({ file })}
           onValidationError={() => undefined}
+          onRetrySetup={
+            failedSetup
+              ? () => void startAnalysis({ retry: failedSetup })
+              : undefined
+          }
           onTrySample={() =>
             void startAnalysis({ sampleId: "biology-short-answer" })
           }

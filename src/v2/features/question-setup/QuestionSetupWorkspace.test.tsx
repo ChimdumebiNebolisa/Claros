@@ -1,7 +1,13 @@
 /** @vitest-environment jsdom */
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { QuestionSetup } from "../../domain/contracts";
@@ -123,6 +129,34 @@ const blocks = {
     },
   ],
 };
+
+const secondPage = {
+  ...blocks,
+  page_number: 2,
+  blocks: [
+    {
+      ...blocks.blocks[0],
+      block_id: "blk_second",
+      page_number: 2,
+      exact_text: "What happens when water cools?",
+    },
+  ],
+};
+
+function renderTwoPages() {
+  getQuestionBlocks.mockImplementation(async (_id, page) =>
+    page === 1 ? blocks : secondPage,
+  );
+  return renderWorkspace({
+    editing: true,
+    assignment: { ...assignment, pageCount: 2 },
+    setup: {
+      ...setup,
+      pages: [...setup.pages, { ...setup.pages[0], pageNumber: 2 }],
+      questions: [setup.questions[0], { ...setup.questions[1], pageNumber: 2 }],
+    },
+  });
+}
 
 function renderWorkspace(
   overrides: Partial<React.ComponentProps<typeof QuestionSetupWorkspace>> = {},
@@ -279,6 +313,100 @@ describe("QuestionSetupWorkspace", () => {
     });
   });
 
+  it("clears selection, drag and preview on page changes and allows keyboard selection on the new page", async () => {
+    const user = userEvent.setup();
+    const props = renderTwoPages();
+    previewQuestionSelection.mockResolvedValue({
+      version: 7,
+      page_number: 1,
+      block_ids: ["blk_prompt"],
+      exact_prompt: blocks.blocks[0].exact_text,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Add missed question" }),
+    );
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(
+      screen.getByRole("button", { name: "Check selected text" }),
+    );
+    expect(await screen.findByText(/Selected question · Page 1/)).toBeVisible();
+    const overlay = screen.getByLabelText("Select question text on worksheet");
+    Object.defineProperty(overlay, "setPointerCapture", { value: vi.fn() });
+    fireEvent.pointerDown(overlay, { pointerId: 1, clientX: 55, clientY: 215 });
+    expect(overlay.querySelector("span")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Next worksheet page" }),
+    );
+    expect(screen.queryByText(/Selected question/)).toBeNull();
+    expect(overlay.querySelector("span")).toBeNull();
+    expect(screen.getByText("0 selected")).toBeVisible();
+    const next = await screen.findByRole("checkbox", {
+      name: secondPage.blocks[0].exact_text,
+    });
+    next.focus();
+    await user.keyboard("[Space]");
+    expect(next).toBeChecked();
+    await user.click(
+      screen.getByRole("button", { name: "Previous worksheet page" }),
+    );
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Check selected text" }),
+    ).toBeDisabled();
+    expect(props.onMutate).not.toHaveBeenCalled();
+  });
+
+  it("ignores a delayed preview after a question jump and uses only the new page's block IDs", async () => {
+    const user = userEvent.setup();
+    const props = renderTwoPages();
+    let finish!: (result: object) => void;
+    previewQuestionSelection
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        version: 7,
+        page_number: 2,
+        block_ids: ["blk_second"],
+        exact_prompt: secondPage.blocks[0].exact_text,
+      });
+    await user.click(
+      screen.getByRole("button", { name: "Add missed question" }),
+    );
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(
+      screen.getByRole("button", { name: "Check selected text" }),
+    );
+    await user.click(screen.getByRole("button", { name: /How does sunlight/ }));
+    await user.click(
+      await screen.findByRole("checkbox", {
+        name: secondPage.blocks[0].exact_text,
+      }),
+    );
+    const check = screen.getByRole("button", { name: "Check selected text" });
+    expect(check).toBeEnabled();
+    await user.click(check);
+    await act(async () =>
+      finish({
+        version: 7,
+        page_number: 1,
+        block_ids: ["blk_prompt"],
+        exact_prompt: "Obsolete selection",
+      }),
+    );
+    expect(screen.queryByText("Obsolete selection")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add question" }));
+    expect(props.onMutate).toHaveBeenCalledWith({
+      kind: "add",
+      page_number: 2,
+      block_ids: ["blk_second"],
+    });
+    expect(props.onError).not.toHaveBeenCalled();
+  });
+
   it("replaces an existing question through canonical server block IDs", async () => {
     getQuestionBlocks.mockResolvedValue(blocks);
     previewQuestionSelection.mockResolvedValue({
@@ -303,12 +431,16 @@ describe("QuestionSetupWorkspace", () => {
     await user.click(
       screen.getByRole("button", { name: "Check selected text" }),
     );
-    expect(previewQuestionSelection).toHaveBeenCalledWith("asn_test", {
-      assignment_version: 7,
-      page_number: 1,
-      block_ids: ["blk_prompt"],
-      question_id: "q_one",
-    });
+    expect(previewQuestionSelection).toHaveBeenCalledWith(
+      "asn_test",
+      {
+        assignment_version: 7,
+        page_number: 1,
+        block_ids: ["blk_prompt"],
+        question_id: "q_one",
+      },
+      expect.any(AbortSignal),
+    );
     await user.click(screen.getByRole("button", { name: "Save question" }));
     expect(props.onMutate).toHaveBeenCalledWith({
       kind: "replace",

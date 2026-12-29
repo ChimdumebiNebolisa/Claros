@@ -11,7 +11,7 @@ const API_ROUTES = [
   [new RegExp(`^${ASSIGNMENT}/pages/[1-8]/(?:context|question-blocks)$`, "u"), ["GET"]],
   [new RegExp(`^${ASSIGNMENT}/question-setup$`, "u"), ["GET", "PATCH"]],
   [new RegExp(`^${ASSIGNMENT}/question-setup/selection-preview$`, "u"), ["POST"]],
-  [new RegExp(`^${QUESTION}/(?:candidates|guidance|rephrase|review|confirm)$`, "u"), ["POST"]],
+  [new RegExp(`^${QUESTION}/(?:candidates|clear-draft|guidance|rephrase|review|confirm)$`, "u"), ["POST"]],
   [new RegExp(`^${QUESTION}/answer$`, "u"), ["PATCH"]],
   [new RegExp(`^${ASSIGNMENT}/tutor-state$`, "u"), ["GET"]],
   [new RegExp(`^${ASSIGNMENT}/tutor-session/end$`, "u"), ["POST"]],
@@ -116,5 +116,5 @@ export function dailyCapacityError(message, now = Date.now()) {
 }
 
 export function voiceLimit(now) {
-  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 19 : 12;
+  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 23 : 12;
 }

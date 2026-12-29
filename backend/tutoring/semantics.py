@@ -43,6 +43,7 @@ class Task(_Record):
     prompt: str
     source: str | None = None
     directions: str | None = None
+    image_unavailable: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class Exposure(_Record):
@@ -391,6 +392,14 @@ def _compose(ctx: Context, text: str) -> Decision | None:
 
 
 def _source(text: str, task: Task) -> Decision | None:
+    if task.image_unavailable and re.fullmatch(
+        _POLITE + r"(?:(?:(?:can|could|would) you )?(?:read|describe|show|explain) "
+        r"(?:the|this|my) (?:image|picture|diagram|figure|chart|graph)(?: to me)?|"
+        r"what does (?:this|the) (?:image|picture|diagram|figure|chart|graph) show)[?.!]*",
+        text,
+        re.I,
+    ):
+        return _clarify("I can't see the worksheet image. What do you notice in it?")
     match = re.fullmatch(
         _POLITE + r"(?:(?:could|can|would) you )?(?:please )?(?:read|repeat|show) "
         r"(?:(?:the|this|my) )?(?P<part>question|directions|instructions|source|passage|"

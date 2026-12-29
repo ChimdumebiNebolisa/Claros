@@ -16,6 +16,7 @@ from backend.domain.models import (
 )
 from backend.domain.workflow import (
     begin_revision,
+    clear_draft,
     confirm_candidate,
     confirmed_answers_for_export,
     issue_review,
@@ -145,6 +146,48 @@ def test_candidate_change_invalidates_old_review(reviewed_manifest) -> None:
             token_secret=TOKEN_SECRET,
             now=NOW + timedelta(seconds=2),
         )
+
+
+def test_clearing_draft_invalidates_review_and_preserves_an_approved_answer(
+    reviewed_manifest,
+) -> None:
+    reviewed, candidate, _ = reviewed_manifest
+    cleared = clear_draft(
+        reviewed,
+        question_id="q_1",
+        assignment_version=reviewed.version,
+        candidate_id=candidate.candidate_id,
+        candidate_version=candidate.candidate_version,
+        now=NOW,
+    )
+    assert cleared.questions[0].current_candidate is None
+    assert cleared.questions[0].review_tokens[0].invalidated_at == NOW
+    assert cleared.questions[0].candidate_sequence == candidate.candidate_version
+
+    approved = _confirm(reviewed_manifest)
+    revised, replacement = replace_candidate(
+        approved.manifest,
+        question_id="q_1",
+        assignment_version=approved.manifest.version,
+        exact_text="An unapproved revision.",
+        origin=CandidateOrigin.STUDENT_EDITED,
+        interaction=StudentEditInteraction(
+            prior_candidate_id=candidate.candidate_id,
+            prior_candidate_version=candidate.candidate_version,
+        ),
+        now=NOW,
+    )
+    cleared = clear_draft(
+        revised,
+        question_id="q_1",
+        assignment_version=revised.version,
+        candidate_id=replacement.candidate_id,
+        candidate_version=replacement.candidate_version,
+        now=NOW,
+    )
+    assert cleared.questions[0].current_candidate is None
+    assert cleared.questions[0].revision is not None
+    assert confirmed_answers_for_export(cleared)[0].answer == approved.confirmed_answer
 
 
 def test_revision_retains_confirmed_answer_until_replacement_is_confirmed(

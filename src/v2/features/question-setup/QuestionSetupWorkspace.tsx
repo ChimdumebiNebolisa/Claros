@@ -10,7 +10,7 @@ import {
   ScanSearch,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPluginRegistration } from "@embedpdf/core";
 import { EmbedPDF } from "@embedpdf/core/react";
 import { usePdfiumEngine } from "@embedpdf/engines/react";
@@ -367,29 +367,59 @@ export function QuestionSetupWorkspace(
     Readonly<Record<number, ApiQuestionBlocks>>
   >({});
   const [preview, setPreview] = useState<ApiQuestionSelectionPreview>();
+  const previewRequest = useRef<AbortController | null>(null);
   const [drag, setDrag] = useState<DragBox>();
   const [pendingRemoveId, setPendingRemoveId] = useState<string>();
   const [pending, setPending] = useState(false);
   const liveRef = useRef<HTMLDivElement>(null);
   const dragMovedRef = useRef(false);
   const editingId = review?.editing ? review.assignment.id : undefined;
+  const version = review?.setup.version;
   const handleError = review?.onError;
-  const pageBlocks = blocksByPage[pageNumber]?.blocks ?? [];
+  const cached = blocksByPage[pageNumber];
+  const currentPage =
+    cached?.version === version &&
+    cached?.source_url === review?.setup.sourceUrl
+      ? cached
+      : undefined;
+  const pageBlocks = currentPage?.blocks ?? [];
+
+  useLayoutEffect(
+    () => () => previewRequest.current?.abort(),
+    [editingId, version],
+  );
 
   useEffect(() => {
-    if (!editingId || blocksByPage[pageNumber]) return;
+    if (!editingId || currentPage) return;
     const controller = new AbortController();
     void getQuestionBlocks(editingId, pageNumber, controller.signal)
-      .then((response) =>
-        setBlocksByPage((current) => ({ ...current, [pageNumber]: response })),
-      )
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        if (
+          response.version !== version ||
+          response.page_number !== pageNumber ||
+          response.source_url !== review?.setup.sourceUrl
+        ) {
+          throw new Error(
+            "This worksheet changed. Reload before choosing text.",
+          );
+        }
+        setBlocksByPage((current) => ({ ...current, [pageNumber]: response }));
+      })
       .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) {
+        if (!controller.signal.aborted) {
           handleError?.(error);
         }
       });
     return () => controller.abort();
-  }, [editingId, blocksByPage, handleError, pageNumber]);
+  }, [
+    editingId,
+    currentPage,
+    handleError,
+    pageNumber,
+    version,
+    review?.setup.sourceUrl,
+  ]);
 
   useEffect(() => {
     if (selectionIntent) liveRef.current?.focus({ preventScroll: true });
@@ -438,70 +468,121 @@ export function QuestionSetupWorkspace(
     setup.pages.find((item) => item.pageNumber === pageNumber) ??
     setup.pages[0];
 
+  const clearPreview = () => {
+    if (previewRequest.current) {
+      previewRequest.current.abort();
+      previewRequest.current = null;
+      setPending(false);
+    }
+    setPreview(undefined);
+  };
+
+  const clearSelection = () => {
+    clearPreview();
+    setSelectedBlockIds([]);
+    setDrag(undefined);
+    dragMovedRef.current = false;
+  };
+
+  const changePage = (next: number) => {
+    clearSelection();
+    setPageNumber(next);
+  };
+
   const chooseQuestion = (questionId: string) => {
     const question = setup.questions.find((item) => item.id === questionId);
     setSelectedQuestionId(questionId);
-    if (question) setPageNumber(question.pageNumber);
+    if (question) changePage(question.pageNumber);
+    if (
+      selectionIntent?.kind === "replace" &&
+      selectionIntent.questionId !== questionId
+    )
+      setSelectionIntent(undefined);
     setPendingRemoveId(undefined);
   };
 
   const beginSelection = (intent: SelectionIntent) => {
+    clearSelection();
     setSelectionIntent(intent);
-    setPreview(undefined);
-    setSelectedBlockIds([]);
     if (intent.kind === "replace") {
       const question = setup.questions.find(
         (item) => item.id === intent.questionId,
       );
-      if (question) setPageNumber(question.pageNumber);
+      if (question) {
+        setSelectedQuestionId(question.id);
+        setPageNumber(question.pageNumber);
+      }
     }
   };
 
   const cancelSelection = () => {
     setSelectionIntent(undefined);
-    setPreview(undefined);
-    setSelectedBlockIds([]);
-    setDrag(undefined);
+    clearSelection();
   };
 
   const toggleBlock = (blockId: string) => {
-    setPreview(undefined);
+    clearPreview();
     setSelectedBlockIds((current) =>
       current.includes(blockId)
         ? current.filter((item) => item !== blockId)
-        : [...current, blockId].sort(
-            (left, right) =>
-              pageBlocks.find((block) => block.block_id === left)!
-                .reading_order -
-              pageBlocks.find((block) => block.block_id === right)!
-                .reading_order,
-          ),
+        : pageBlocks
+            .filter(
+              (block) =>
+                block.block_id === blockId || current.includes(block.block_id),
+            )
+            .sort((left, right) => left.reading_order - right.reading_order)
+            .map((block) => block.block_id),
     );
   };
 
   const showSelectionPreview = async () => {
     if (!selectionIntent || selectedBlockIds.length === 0) return;
+    const controller = new AbortController();
+    previewRequest.current = controller;
     setPending(true);
     try {
-      const result = await previewQuestionSelection(assignment.id, {
-        assignment_version: setup.version,
-        page_number: pageNumber,
-        block_ids: [...selectedBlockIds],
-        question_id:
-          selectionIntent.kind === "replace"
-            ? selectionIntent.questionId
-            : null,
-      });
+      const result = await previewQuestionSelection(
+        assignment.id,
+        {
+          assignment_version: setup.version,
+          page_number: pageNumber,
+          block_ids: [...selectedBlockIds],
+          question_id:
+            selectionIntent.kind === "replace"
+              ? selectionIntent.questionId
+              : null,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (
+        result.page_number !== pageNumber ||
+        result.version !== setup.version ||
+        result.block_ids.length !== selectedBlockIds.length ||
+        result.block_ids.some((id, index) => id !== selectedBlockIds[index])
+      )
+        throw new Error(
+          "The selected text changed. Check your selection again.",
+        );
       setPreview(result);
     } catch (error) {
-      onError(error);
+      if (!controller.signal.aborted) onError(error);
     } finally {
-      setPending(false);
+      if (previewRequest.current === controller) {
+        previewRequest.current = null;
+        setPending(false);
+      }
     }
   };
 
   const saveSelection = async () => {
-    if (!selectionIntent || !preview) return;
+    if (
+      !selectionIntent ||
+      !preview ||
+      preview.page_number !== pageNumber ||
+      preview.version !== setup.version
+    )
+      return;
     setPending(true);
     try {
       await onMutate(
@@ -527,6 +608,7 @@ export function QuestionSetupWorkspace(
   };
 
   const runMutation = async (operation: ApiQuestionSetupOperation) => {
+    cancelSelection();
     setPending(true);
     try {
       await onMutate(operation);
@@ -612,7 +694,7 @@ export function QuestionSetupWorkspace(
       .sort((left, right) => left.reading_order - right.reading_order)
       .map((block) => block.block_id);
     setSelectedBlockIds(selected);
-    setPreview(undefined);
+    clearPreview();
     setDrag(undefined);
   };
 
@@ -795,7 +877,13 @@ export function QuestionSetupWorkspace(
 
         <div className={styles.footerActions}>
           {editing ? (
-            <Button color="secondary" onPress={onCancelEdit}>
+            <Button
+              color="secondary"
+              onPress={() => {
+                cancelSelection();
+                onCancelEdit();
+              }}
+            >
               Review changes
             </Button>
           ) : (
@@ -828,7 +916,7 @@ export function QuestionSetupWorkspace(
           <PageControls
             pageNumber={pageNumber}
             count={setup.pages.length}
-            onChange={setPageNumber}
+            onChange={changePage}
           />
         </div>
 
@@ -865,6 +953,7 @@ export function QuestionSetupWorkspace(
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={finishDrag}
+                onPointerCancel={() => setDrag(undefined)}
               >
                 {!selectionIntent
                   ? highlighted.flatMap((question) =>
@@ -976,10 +1065,7 @@ export function QuestionSetupWorkspace(
                 <strong>{preview.exact_prompt}</strong>
                 <p>This exact worksheet text will be used.</p>
                 <div>
-                  <Button
-                    color="secondary"
-                    onPress={() => setPreview(undefined)}
-                  >
+                  <Button color="secondary" onPress={clearPreview}>
                     Change selection
                   </Button>
                   <Button

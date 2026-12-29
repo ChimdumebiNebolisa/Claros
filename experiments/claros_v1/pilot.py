@@ -43,18 +43,31 @@ class Budgeted:
     async def meter(self, provider, stage, request, timeout, calls):
         # Reserve against one shared balance before yielding to the provider.
         # Each lane has a separate client and hence independent last_usage.
-        reserve = math.ceil((MAX_TOKENS * self.rates[0] + MAX_OUTPUT[stage] * self.rates[1]) * 1.10)
+        requested = request.get("service_tier", "default")
+        if requested not in {"default", "priority"}:
+            raise ValueError("Unpriced service tier")
+        maximum = MAX_TOKENS * self.rates[0] + MAX_OUTPUT[stage] * self.rates[1]
+        reserve = math.ceil(maximum * (2 if requested == "priority" else 1) * 1.10)
         if self.blocked or len(self.log) >= self.calls or reserve > self.remaining:
             self.blocked = True
             raise RuntimeError("Pilot cost or call ceiling")
         self.remaining -= reserve
-        entry = {"stage": stage, "reserved_cents": reserve / 1e6, "status": "error"}
+        entry = {
+            "stage": stage,
+            "requested_tier": requested,
+            "reserved_cents": reserve / 1e6,
+            "status": "error",
+        }
         started = time.monotonic()
         self.log.append(entry)
         if calls is not self.log:
             calls.append(entry)
         try:
             text = await provider.complete(stage=stage, request=request, timeout=timeout)
+            served = getattr(provider, "last_service_tier", None)
+            if served not in {None, "default", requested}:
+                raise RuntimeError("Service tier outside reservation")
+            entry["served_tier"] = served
             if usage := getattr(provider, "last_usage", None):
                 if (
                     not isinstance(usage, tuple)
@@ -66,6 +79,8 @@ class Budgeted:
                     raise RuntimeError("Provider metering outside reservation")
                 entry["input_tokens"], entry["output_tokens"] = usage
                 actual = usage[0] * self.rates[0] + usage[1] * self.rates[1]
+                if (served or requested) == "priority":
+                    actual *= 2
                 entry["estimated_cents"] = actual / 1e6
                 # Retain a 10% margin on every completed, metered call.
                 self.remaining += reserve - math.ceil(actual * 1.10)

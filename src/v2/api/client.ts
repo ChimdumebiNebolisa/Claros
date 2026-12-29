@@ -324,10 +324,11 @@ export const getQuestionBlocks = (
 export const previewQuestionSelection = (
   assignmentId: string,
   body: ApiSchemas["QuestionSelectionPreviewRequest"],
+  signal?: AbortSignal,
 ) =>
   requestJson<ApiQuestionSelectionPreview>(
     `/api/v2/assignments/${encodeURIComponent(assignmentId)}/question-setup/selection-preview`,
-    { method: "POST", body: JSON.stringify(body) },
+    { method: "POST", body: JSON.stringify(body), signal },
   );
 
 export const mutateQuestionSetup = (
@@ -338,6 +339,23 @@ export const mutateQuestionSetup = (
     `/api/v2/assignments/${encodeURIComponent(assignmentId)}/question-setup`,
     { method: "PATCH", body: JSON.stringify(body) },
   );
+
+export async function clearDraft(
+  assignmentId: string,
+  questionId: string,
+  body: ApiSchemas["ClearDraftRequest"],
+) {
+  const result = await requestJson<ApiSchemas["ClearDraftResponse"]>(
+    `${questionPath(assignmentId, questionId)}/clear-draft`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+  if (
+    result.question_id !== questionId ||
+    result.version !== body.assignment_version + 1
+  )
+    throw new ClarosApiError(fallbackError, 409);
+  return result.version;
+}
 
 export async function createCandidate(
   assignmentId: string,

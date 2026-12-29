@@ -27,6 +27,7 @@ type AssignmentUploadPanelProps = {
   onFileSelected: (file: File) => void;
   onValidationError: (error: UploadValidationError) => void;
   onTrySample: () => void;
+  onRetrySetup?: () => void;
   onStart?: () => void;
   onViewWorksheet?: () => void;
   onShowLimitations?: () => void;
@@ -254,7 +255,16 @@ export function AssignmentUploadPanel(props: AssignmentUploadPanelProps) {
   return (
     <section aria-label="Worksheet upload" className="grid gap-5">
       {state.kind === "error" ? (
-        <StatusNotice tone="error" title="This worksheet could not be opened">
+        <StatusNotice
+          tone="error"
+          title={
+            props.onRetrySetup
+              ? "Worksheet uploaded. Questions could not load."
+              : "This worksheet could not be opened"
+          }
+          actionLabel="Retry loading questions"
+          onAction={props.onRetrySetup}
+        >
           <p className="m-0">{state.message}</p>
         </StatusNotice>
       ) : null}

@@ -440,6 +440,34 @@ def test_rt19_blind_review_packet_and_unresolved_disagreement():
         )
 
 
+@pytest.mark.parametrize("stage", ["planner", "assessor"])
+@pytest.mark.parametrize("served", ["priority", "default", None])
+async def test_pilot_reserves_fast_rate_and_settles_actual_tier(stage, served):
+    class Meter:
+        last_usage = (100, 20)
+        last_service_tier = served
+
+        async def complete(self, **kwargs):
+            return "completed"
+
+    budget = Budgeted(Meter(), calls=3, cents=20, input_rate=75, output_rate=450)
+    before = budget.remaining
+    request = {"service_tier": "priority"}
+    await budget.complete(stage=stage, request=request, timeout=1)
+    assert before - budget.remaining == (18_150 if served == "default" else 36_300)
+    entry = budget.log[0]
+    assert entry["requested_tier"] == "priority" and entry["served_tier"] == served
+    assert entry["input_tokens"] == 100 and entry["output_tokens"] == 20
+    budget.provider.last_usage = None
+    before = budget.remaining
+    await budget.complete(stage=stage, request=request, timeout=1)
+    assert before - budget.remaining == round(entry["reserved_cents"] * 1e6)
+    budget.remaining = round(entry["reserved_cents"] * 1e6) - 1
+    with pytest.raises(RuntimeError, match="ceiling"):
+        await budget.complete(stage=stage, request=request, timeout=1)
+    assert len(budget.log) == 2
+
+
 async def test_rt20_full_reserve_on_timeouts_reconciliation_only_for_verifiable_usage():
     class Meter:
         last_usage = None

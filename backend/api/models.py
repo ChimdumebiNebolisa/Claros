@@ -159,6 +159,9 @@ class AssignmentResponse(TransportModel):
     placement_summary: PlacementSummary
     warnings: list[SafeWarning] = Field(default_factory=list, max_length=40)
     questions: list[QuestionProjection] = Field(default_factory=list, max_length=40)
+    initial_setup: QuestionSetupResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_status_projection(self) -> AssignmentResponse:
@@ -365,6 +368,18 @@ class CandidateRequest(TransportModel):
 class CandidateResponse(TransportModel):
     version: int = Field(ge=1)
     candidate: Candidate
+
+
+class ClearDraftRequest(TransportModel):
+    context_epoch: Identifier | None = None
+    assignment_version: int = Field(ge=1)
+    candidate_id: str = Field(min_length=1, max_length=96)
+    candidate_version: int = Field(ge=1)
+
+
+class ClearDraftResponse(TransportModel):
+    version: int = Field(ge=1)
+    question_id: Identifier
 
 
 class RephraseRequest(TransportModel):

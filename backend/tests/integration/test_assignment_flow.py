@@ -59,6 +59,9 @@ def _create_sample(client: TestClient, *, upload: bool = False) -> dict[str, obj
     payload = response.json()
     assert payload["status"] == "ready"
     assert payload["question_count"] == 3
+    setup = client.get(f"/api/v2/assignments/{payload['assignment_id']}/question-setup")
+    assert payload["initial_setup"] == setup.json()
+    assert payload["initial_setup"]["version"] == payload["version"]
     assert [item["prompt"] for item in payload["questions"]] == [
         "Why do plants need sunlight?",
         "How does sunlight help a plant make food?",
@@ -110,6 +113,39 @@ def test_official_sample_reuses_only_the_analysis_across_owners(
             "Describe the role of sunlight in your own words.",
             "Give one clear connection to another living thing.",
         ]
+
+
+def test_clear_draft_binds_the_last_saved_candidate_and_survives_reload(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "objects")
+    with TestClient(create_app(settings=settings)) as client:
+        worksheet = _create_sample(client)
+        base = f"/api/v2/assignments/{worksheet['assignment_id']}"
+        qid = worksheet["questions"][0]["question_id"]
+        path = f"{base}/questions/{qid}"
+        request = {
+            "assignment_version": worksheet["version"],
+            "text": "The first draft.",
+            "origin": "student_verbatim",
+            "interaction": {"kind": "direct_typed"},
+        }
+        saved = client.post(f"{path}/candidates", json=request, headers=MUTATION_HEADERS).json()
+        clear = {
+            "assignment_version": saved["version"],
+            "candidate_id": saved["candidate"]["candidate_id"],
+            "candidate_version": saved["candidate"]["candidate_version"],
+        }
+        for key in ("assignment_version", "candidate_version"):
+            stale = {**clear, key: clear[key] + 1}
+            result = client.post(f"{path}/clear-draft", json=stale, headers=MUTATION_HEADERS)
+            assert result.status_code == 409
+        cleared = client.post(f"{path}/clear-draft", json=clear, headers=MUTATION_HEADERS)
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json() == {"version": saved["version"] + 1, "question_id": qid}
+        reloaded = client.get(base).json()
+        assert reloaded["questions"][0]["candidate"] is None
+        replacement = {**request, "assignment_version": reloaded["version"], "text": "New draft."}
+        response = client.post(f"{path}/candidates", json=replacement, headers=MUTATION_HEADERS)
+        assert response.json()["candidate"]["candidate_version"] == clear["candidate_version"] + 1
 
 
 def test_typed_confirmation_partial_export_and_restart(tmp_path: Path) -> None:

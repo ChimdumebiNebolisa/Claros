@@ -67,6 +67,50 @@ def _harness(
     return settings, store, service, client
 
 
+@pytest.mark.parametrize("operation", ["create", "compare_and_swap"])
+@pytest.mark.parametrize("readable", [True, False])
+def test_analysis_keeps_referenced_objects_after_lost_manifest_acknowledgment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, readable: bool
+) -> None:
+    _, store, service, client = _harness(tmp_path)
+    write = getattr(store, operation)
+    read = store.read
+    committed = []
+
+    def lose_acknowledgment(key, *args, **kwargs):
+        result = write(key, *args, **kwargs)
+        if key.endswith("/manifest/assignment.json") and not committed:
+            committed.append(key.split("/")[1])
+            raise TimeoutError("write landed, acknowledgment lost")
+        return result
+
+    def read_back(key):
+        if committed and not readable:
+            raise TimeoutError("cannot determine write outcome")
+        return read(key)
+
+    with client, monkeypatch.context() as patch:
+        patch.setattr(store, operation, lose_acknowledgment)
+        patch.setattr(store, "read", read_back)
+        response = client.post(
+            "/api/v2/assignments",
+            data={"sample_id": "biology-short-answer"},
+            headers=MUTATION_HEADERS,
+        )
+    assert len(committed) == 1
+    manifest = service.manifests.load(committed[0]).manifest
+    assert store.read(manifest.source.key).metadata.generation == manifest.source.generation
+    if operation == "compare_and_swap" or readable:
+        assert manifest.physical_ir is not None
+        assert service._load_ir(manifest).source_sha256 == manifest.source.sha256
+    if readable:
+        assert response.status_code == 201, response.text
+        assert response.json()["assignment_id"] == committed[0]
+        assert response.json()["status"] == "ready"
+    else:
+        assert response.status_code == 503
+
+
 def _create_sample(client: TestClient) -> dict[str, Any]:
     response = client.post(
         "/api/v2/assignments",

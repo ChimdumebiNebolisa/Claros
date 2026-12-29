@@ -121,6 +121,13 @@ export type WorkspaceEvent =
   | { type: "INTERRUPT" }
   | { type: "CANDIDATE_CHANGED"; value: string }
   | {
+      type: "DRAFT_CLEARED";
+      assignmentId: string;
+      questionId: string;
+      candidateId: string;
+      version: number;
+    }
+  | {
       type: "CANDIDATE_PERSISTED";
       candidate: Candidate;
       version: number;
@@ -746,6 +753,29 @@ export const workspaceMachine = setup({
         voiceState: "captured" as const,
       };
     }),
+    acknowledgeDraftClear: assign(({ context, event }) => {
+      if (event.type !== "DRAFT_CLEARED") return {};
+      const draft = context.drafts[event.questionId];
+      if (
+        context.assignment?.id !== event.assignmentId ||
+        event.version !== context.assignment.version + 1 ||
+        draft?.acknowledgedCandidate?.id !== event.candidateId
+      )
+        return {};
+      // A newer local edit may already be in the editor. Keep it intact.
+      return {
+        ...pendingRevision(context, event.questionId, true),
+        assignment: { ...context.assignment, version: event.version },
+        drafts: {
+          ...context.drafts,
+          [event.questionId]: {
+            ...draft,
+            dirty: !!draft.text.trim(),
+            acknowledgedCandidate: undefined,
+          },
+        },
+      };
+    }),
     setPersistedCandidate: assign(({ context, event }) => {
       if (event.type !== "CANDIDATE_PERSISTED") return {};
       const questionId = event.questionId ?? event.candidate.questionId;
@@ -1221,6 +1251,7 @@ export const workspaceMachine = setup({
     LOAD_FIXTURE_SCENARIO: fixtureTransitions,
     REQUEST_FAILED: { actions: "setError" },
     CANDIDATE_PERSISTED: { actions: "setPersistedCandidate" },
+    DRAFT_CLEARED: { actions: "acknowledgeDraftClear" },
     REVIEW_READY: {
       guard: "receivedCurrentReview",
       target: ".exactReview",

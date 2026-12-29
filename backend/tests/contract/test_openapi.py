@@ -41,6 +41,7 @@ def test_openapi_has_the_complete_unique_operation_inventory() -> None:
         "preview_question_selection",
         "mutate_question_setup",
         "create_candidate",
+        "clear_draft",
         "check_guidance",
         "get_tutor_state",
         "activate_tutor_context",
@@ -106,6 +107,11 @@ def test_openapi_declares_etag_on_versioned_and_binary_success_responses() -> No
         ("/api/v2/assignments/{assignment_id}/question-setup", "patch", "200"),
         (
             "/api/v2/assignments/{assignment_id}/questions/{question_id}/candidates",
+            "post",
+            "200",
+        ),
+        (
+            "/api/v2/assignments/{assignment_id}/questions/{question_id}/clear-draft",
             "post",
             "200",
         ),

@@ -427,22 +427,23 @@ class TutorEngine:
         except ledger.Conflict:
             raise conflict(m) from None
         s._check_rate_limit(scope="tutor", subject=m.owner_hash, limit=30, window_seconds=60)
-        linked = [item for item in m.questions if item.context_block_ids]
-        sources = {}
-        if linked:
+        ir = None
+        if any(item.context_block_ids for item in m.questions):
             ir = await s._run_storage(partial(s._load_ir, m), version=m.version)
-            sources = {
-                item.question_id: ir.reconstruct_text(item.context_block_ids) for item in linked
-            }
-        tasks = tuple(
-            Task(
-                question_id=item.question_id,
-                prompt=item.exact_prompt,
-                directions=item.instruction,
-                source=sources.get(item.question_id),
+        tasks = []
+        for item in m.questions:
+            source, image_unavailable = (
+                ir.reconstruct_context(item.context_block_ids) if ir else (None, False)
             )
-            for item in m.questions
-        )
+            tasks.append(
+                Task(
+                    question_id=item.question_id,
+                    prompt=item.exact_prompt,
+                    directions=item.instruction,
+                    source=source,
+                    image_unavailable=image_unavailable,
+                )
+            )
         policy = t.policy
         for item in m.questions:
             for wording in (item.current_candidate, item.confirmed_answer):
@@ -458,7 +459,7 @@ class TutorEngine:
         ctx = ledger.context(
             t,
             body,
-            tasks,
+            tuple(tasks),
             history,
             q.current_candidate.exact_text if q.current_candidate else None,
             q.confirmed_answer.exact_text if q.confirmed_answer else None,

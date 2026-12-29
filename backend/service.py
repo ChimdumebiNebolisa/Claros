@@ -34,6 +34,8 @@ from backend.api.models import (
     CandidateOrigin,
     CandidateRequest,
     CandidateResponse,
+    ClearDraftRequest,
+    ClearDraftResponse,
     ConfirmedAnswer,
     ConfirmRequest,
     ConfirmResponse,
@@ -117,6 +119,7 @@ from backend.domain import (
     ReviewTokenStale,
     accept_question_setup,
     begin_revision,
+    clear_draft,
     complete_export,
     confirm_candidate,
     confirmed_answers_for_export,
@@ -540,7 +543,11 @@ class AssignmentApplicationService:
             if failed.manifest.status != DomainAssignmentStatus.ANALYSIS_FAILED:
                 raise error
             return self._assignment_response(failed.manifest, None), returned_cookie
-        return self._assignment_response(ready.manifest, analysis.physical_ir), returned_cookie
+        # Both projections share the committed version and the same immutable source.
+        # New clients can skip a second manifest and document read on first open.
+        result = self._assignment_response(ready.manifest, analysis.physical_ir)
+        setup = _question_setup_response(ready.manifest, analysis.physical_ir)
+        return result.model_copy(update={"initial_setup": setup}), returned_cookie
 
     async def get_assignment(
         self, *, assignment_id: str, owner_cookie: str | None
@@ -807,12 +814,7 @@ class AssignmentApplicationService:
                         current=current,
                     )
                     exact_prompt, block_ids, _regions, capability, context_ids = selection
-                    text_ids = tuple(
-                        block_id
-                        for block_id in context_ids
-                        if physical_ir.block_by_id(block_id).kind == "text"
-                    )
-                    instruction = physical_ir.reconstruct_text(text_ids) if text_ids else None
+                    instruction, _ = physical_ir.reconstruct_context(context_ids)
                     questions[question_index] = current.model_copy(
                         update={
                             "exact_prompt": exact_prompt,
@@ -939,6 +941,36 @@ class AssignmentApplicationService:
             version=saved.manifest.version,
             candidate=_candidate_response(question_id, candidate),
         )
+
+    async def clear_draft(
+        self,
+        *,
+        assignment_id: str,
+        question_id: str,
+        body: ClearDraftRequest,
+        owner_cookie: str | None,
+    ) -> ClearDraftResponse:
+        observed, _ = await self._run_storage(
+            partial(self._load_owned, assignment_id, owner_cookie)
+        )
+        check_document(observed.manifest, body.context_epoch, question_id)
+        try:
+            updated = clear_draft(
+                observed.manifest,
+                question_id=question_id,
+                assignment_version=body.assignment_version,
+                candidate_id=body.candidate_id,
+                candidate_version=body.candidate_version,
+                now=self._now(),
+            )
+        except DomainError as error:
+            raise _domain_api_error(error) from error
+        saved = await self._run_storage(
+            partial(self._save, observed, updated),
+            version=observed.manifest.version,
+            mutation=True,
+        )
+        return ClearDraftResponse(version=saved.manifest.version, question_id=question_id)
 
     async def request_rephrase(self, *, assignment_id, question_id, body, owner_cookie):
         observed, _ = await self._run_storage(
@@ -1495,7 +1527,9 @@ class AssignmentApplicationService:
             credential = await self.realtime_credential_issuer.issue(
                 safety_subject=session.owner_id,
             )
-            answer = await self.realtime_credential_issuer.exchange_offer(credential, body.offer_sdp)
+            answer = await self.realtime_credential_issuer.exchange_offer(
+                credential, body.offer_sdp
+            )
         except RealtimeError as error:
             raise ClarosError(
                 code=error.code,
@@ -1527,7 +1561,8 @@ class AssignmentApplicationService:
         if not question.context_block_ids:
             return ""
         ir = await self._run_storage(partial(self._load_ir, manifest), version=manifest.version)
-        return ir.reconstruct_text(question.context_block_ids)
+        source, _ = ir.reconstruct_context(question.context_block_ids)
+        return source or ""
 
     async def _run_storage(
         self,
@@ -1599,13 +1634,29 @@ class AssignmentApplicationService:
                 created_at=created_at,
                 expires_at=expires_at,
             )
-            return self.manifests.create(manifest)
         except Exception:
             with suppress(Exception):
                 self.store.delete(
                     source_metadata.key,
                     expected_generation=source_metadata.generation,
                 )
+            raise
+        return self._publish_analysis(manifest)
+
+    def _publish_analysis(
+        self, manifest: AssignmentManifest, observed: VersionedManifest | None = None
+    ) -> VersionedManifest:
+        try:
+            if observed is None:
+                return self.manifests.create(manifest)
+            return self._save(observed, manifest)
+        except (TimeoutError, GoogleDeadlineExceeded, StorageError):
+            # A lost acknowledgment may follow a committed write. Only adopt the
+            # exact expected manifest. Leave uncertain objects to bucket expiry.
+            with suppress(TimeoutError, GoogleDeadlineExceeded, StorageError):
+                current = self.manifests.load(manifest.assignment_id)
+                if current.manifest == manifest:
+                    return current
             raise
 
     def _finish_analysis(
@@ -1645,11 +1696,11 @@ class AssignmentApplicationService:
                     "failure_code": None,
                 }
             )
-            return self._save(observed, ready)
         except Exception:
             with suppress(Exception):
                 self.store.delete(ir_metadata.key, expected_generation=ir_metadata.generation)
             raise
+        return self._publish_analysis(ready, observed)
 
     async def _record_analysis_failure(
         self,

@@ -416,3 +416,23 @@ saved suggestion restores it as a student edit before fresh exact review.
 Status reads report an expired export lease without writing. Only an explicit
 retry can reclaim the same export identity. Back off and bound status reads.
 Check remaining container time before dispatch and count only admitted work.
+
+## Worksheet recovery and saved drafts
+
+A successful assignment creation may include the question setup projection
+from the same committed manifest and immutable analysis. Use it only at the
+matching version. Older responses still use the setup read. Retain the
+assignment ID and matching local preview on a transient read failure.
+A retry reads that assignment without uploading a second copy.
+
+Question context can contain image references. Preserve them for placement
+and source review. Reconstruct text only from validated text blocks. When a
+visual detail is unavailable, the tutor may explain that limitation and
+continue helping on other questions.
+
+Clear a saved draft explicitly with POST to the question's clear-draft
+endpoint. Bind the command to the acknowledged candidate and assignment
+version. Preserve any prior approval and require the usual explicit choice
+for an unfinished revision. Never turn an empty string into a candidate.
+On ambiguous storage writes, reread the manifest before cleanup. A failed
+read does not prove a referenced object is safe to delete.

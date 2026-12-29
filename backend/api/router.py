@@ -15,6 +15,8 @@ from backend.api.models import (
     BeginRevisionResponse,
     CandidateRequest,
     CandidateResponse,
+    ClearDraftRequest,
+    ClearDraftResponse,
     ConfirmRequest,
     ConfirmResponse,
     CreateExportRequest,
@@ -337,6 +339,30 @@ async def create_candidate(
     service: ServiceDependency,
 ) -> CandidateResponse:
     result = await service.create_candidate(
+        assignment_id=assignment_id,
+        question_id=question_id,
+        body=body,
+        owner_cookie=owner_cookie,
+    )
+    set_version_etag(response, result.version)
+    return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/clear-draft",
+    response_model=ClearDraftResponse,
+    operation_id="clear_draft",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def clear_draft(
+    assignment_id: str,
+    question_id: str,
+    body: ClearDraftRequest,
+    response: Response,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+) -> ClearDraftResponse:
+    result = await service.clear_draft(
         assignment_id=assignment_id,
         question_id=question_id,
         body=body,

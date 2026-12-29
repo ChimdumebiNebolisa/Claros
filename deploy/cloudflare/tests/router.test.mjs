@@ -185,10 +185,10 @@ function simulatedContainer(t) {
   return { records, calls, post, worker, container, storage, clock };
 }
 
-test("seven extra transcription sessions apply only on the approved UTC date", async t => {
+test("eleven extra transcription sessions apply only on the approved UTC date", async t => {
   const { post, clock } = simulatedContainer(t);
   const start = Date.UTC(2026, 11, 29);
-  for (const [day, limit] of [[start - 86_400_000, 12], [start, 19], [start + 86_400_000, 12]]) {
+  for (const [day, limit] of [[start - 86_400_000, 12], [start, 23], [start + 86_400_000, 12]]) {
     clock.now = day + 100_000;
     for (let i = 0; i < limit; i++) {
       assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
@@ -247,6 +247,29 @@ test("the remaining daily action caps apply before cold start and reset at midni
   clock.now++;
   for (const [path] of actions) assert.equal((await post(path)).status, 200);
   assert.deepEqual(records.get("guidance-budget"), { day: 1, count: 2 });
+});
+
+test("Make it clearer shares the tutoring pool, including its last request", async t => {
+  const { worker, records, calls, post, clock } = simulatedContainer(t);
+  const path = "/api/v2/assignments/a/questions/q/tutor-turns";
+  const rewrite = () => worker.fetch(request(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ explicit_intent: "rephrase" }),
+  }));
+  records.set("rephrase-budget", { day: 0, count: 16 });
+  records.set("guidance-budget", { day: 0, count: 119 });
+  assert.equal((await rewrite()).status, 200);
+  assert.equal((await calls[0].json()).explicit_intent, "rephrase");
+  assert.equal(records.get("guidance-budget").count, 120);
+  assert.equal(records.get("rephrase-budget").count, 16);
+  assert.equal((await post(path)).status, 429);
+  assert.equal((await rewrite()).status, 429);
+  assert.equal(calls.length, 1);
+  assert.equal(records.get("guidance-budget").count, 120);
+  clock.now = 86_400_000;
+  assert.equal((await rewrite()).status, 200);
+  assert.deepEqual(records.get("guidance-budget"), { day: 1, count: 1 });
 });
 
 test("concurrent worksheets share startup and retain the two-request limit", async t => {

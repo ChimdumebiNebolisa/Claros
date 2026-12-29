@@ -98,3 +98,13 @@ and confirmed.
 #### Scenario: Replacement is confirmed
 - **WHEN** the revised candidate passes a new exact review and confirmation
 - **THEN** it becomes the latest confirmed revision and the assignment version advances once
+
+### Requirement: Clearing a saved draft
+
+The service SHALL accept a version-bound clear for the current saved draft,
+invalidate obsolete review authority and preserve separately approved text.
+
+#### Scenario: Readback after deletion
+- **WHEN** a student clears a saved draft and asks to hear their draft
+- **THEN** the tutor reports no current draft, including after reload
+- **AND** a late save or transcript cannot restore the deleted text

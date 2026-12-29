@@ -8,6 +8,41 @@ import {
 import { workspaceMachine } from "../src/v2/domain/workspaceMachine";
 
 describe("Gate 3 server-owned workspace transitions", () => {
+  it("keeps a new edit when an earlier deletion finishes", () => {
+    const actor = createActor(workspaceMachine).start();
+    const questionId = fixtureAssignment.questions[0].id;
+    const draft = candidateFor(questionId, "Original", "student_verbatim", 1);
+    actor.send({ type: "START_ANALYSIS" });
+    actor.send({ type: "ANALYSIS_READY" });
+    actor.send({
+      type: "QUESTION_SETUP_ACCEPTED",
+      questionSetup: {
+        ...actor.getSnapshot().context.questionSetup!,
+        verified: true,
+        version: 6,
+      },
+    });
+    actor.send({ type: "CANDIDATE_PERSISTED", candidate: draft, version: 7 });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "" });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "New words" });
+    actor.send({
+      type: "DRAFT_CLEARED",
+      assignmentId: fixtureAssignment.id,
+      questionId,
+      candidateId: draft.id,
+      version: 8,
+    });
+    const context = actor.getSnapshot().context;
+    expect(context.assignment?.version).toBe(8);
+    expect(context.candidate?.text).toBe("New words");
+    expect(context.drafts[questionId]).toMatchObject({
+      text: "New words",
+      dirty: true,
+      acknowledgedCandidate: undefined,
+    });
+    actor.stop();
+  });
+
   it("hydrates the active draft and applies candidate persistence immediately", () => {
     const actor = createActor(workspaceMachine).start();
     const draft = candidateFor(

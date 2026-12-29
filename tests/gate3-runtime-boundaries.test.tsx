@@ -306,6 +306,10 @@ describe("Gate 3 runtime boundaries", () => {
       },
     );
     await user.click(screen.getByRole("button", { name: "Make it clearer" }));
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(1);
+    expect(apiMocks.submitTutorTurn.mock.calls[0][2]).toMatchObject({
+      explicit_intent: "rephrase",
+    });
     await user.click(
       await screen.findByRole("button", { name: "Use suggestion" }),
     );
@@ -609,6 +613,60 @@ describe("Gate 3 runtime boundaries", () => {
     await user.click(button("Use these words in my draft"));
     expect(editor).toHaveValue("My original words.");
     await user.click(button("Undo draft change"));
+    expect(editor).toHaveValue("");
+  });
+
+  it("waits for the saved draft to clear before sending readback", async () => {
+    const { user, editor, message, fetchMock } = await openTutor();
+    fetchMock.mockImplementationOnce(async () => {
+      state = { ...state, assignment_version: 4 };
+      return Response.json({
+        version: 4,
+        candidate: {
+          candidate_id: "saved",
+          candidate_version: 1,
+          question_id: "q_runtime",
+          origin: "student_verbatim",
+          text: "First draft",
+        },
+      });
+    });
+    await user.type(editor, "First draft");
+    await user.type(message, "Read my draft");
+    await user.click(button("Send to Claros"));
+    await waitFor(() =>
+      expect(apiMocks.submitTutorTurn).toHaveBeenCalledOnce(),
+    );
+    let finish!: () => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = () => {
+            state = { ...state, assignment_version: 5 };
+            resolve(Response.json({ question_id: "q_runtime", version: 5 }));
+          };
+        }),
+    );
+    await user.clear(editor);
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v2/assignments/asgn_runtime/questions/q_runtime/clear-draft",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining('"candidate_id":"saved"'),
+      }),
+    );
+    await user.type(message, "Read my draft");
+    await user.click(button("Send to Claros"));
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2),
+    );
+    expect(apiMocks.submitTutorTurn.mock.calls[1][2]).toMatchObject({
+      assignment_version: 5,
+      final_text: "Read my draft",
+    });
     expect(editor).toHaveValue("");
   });
 

@@ -22,6 +22,7 @@ export type IntakeFlowProps = {
   onFileSelected: (file: File) => void;
   onValidationError: (error: UploadValidationError) => void;
   onTrySample: () => void;
+  onRetrySetup?: () => void;
   onStart?: () => void;
   onViewWorksheet?: () => void;
   onShowLimitations?: () => void;

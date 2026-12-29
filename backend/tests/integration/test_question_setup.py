@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 
 from backend.document import (
     DocumentEngineError,
     PreflightLimits,
     QuestionEvidence,
+    extract_physical_ir,
     resolve_placement,
 )
 from backend.document_execution import AnalysisResult, DocumentProcessExecutor, ground_questions
 from backend.main import create_app
+from backend.semantic import FakeSemanticProvider, ProviderResult, SemanticMapper
 from backend.semantic.errors import SemanticFailure
+from backend.semantic.models import SemanticMappingOutput, SemanticQuestionOutput
 from backend.service import _offline_mapping
 from backend.tests.document.factories import BlockSpec, make_document
 from backend.tests.integration.test_assignment_flow import (
@@ -25,6 +32,7 @@ from backend.tests.integration.test_assignment_flow import (
     SAMPLE_PDF,
     _settings,
 )
+from backend.tests.integration.test_service_resilience import _confirm_question
 
 COMPLETED_SAMPLE_PDF = SAMPLE_PDF.with_name("claros-biology-short-answer-completed.pdf")
 
@@ -100,7 +108,14 @@ def test_preview_and_save_agree_at_question_limit_and_with_image_context(tmp_pat
     service = app.state.assignment_service
     service.document_executor.analyze = AsyncMock(return_value=AnalysisResult(ir, tuple(questions)))
     with TestClient(app) as client:
-        created = _create_unverified_sample(client)
+        uploaded = client.post(
+            "/api/v2/assignments",
+            files={"file": ("forty.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")},
+            headers=MUTATION_HEADERS,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        service.document_executor.analyze.assert_awaited_once()
+        created = uploaded.json()
         path = f"/api/v2/assignments/{created['assignment_id']}/question-setup"
         setup = _setup(client, created["assignment_id"])
         assert len(setup["questions"]) == 40
@@ -172,6 +187,103 @@ def _blocks(client: TestClient, assignment_id: str, page: int = 1) -> dict[str, 
     response = client.get(f"/api/v2/assignments/{assignment_id}/pages/{page}/question-blocks")
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize(("modality", "include_caption"), [("typed", True), ("voice_final", False)])
+def test_uploaded_image_context_preserves_answers_and_other_questions(
+    tmp_path: Path, modality: str, include_caption: bool
+) -> None:
+    data = BytesIO()
+    pdf = Canvas(data, pagesize=(612, 792), invariant=1)
+    pdf.drawString(54, 745, "Look at the figure.")
+    pdf.drawImage(ImageReader(Image.new("RGB", (20, 20), "blue")), 54, 645, 80, 80)
+    pdf.drawString(54, 612, "1. What color do you see?")
+    pdf.drawString(54, 450, "2. Why do leaves change color?")
+    pdf.save()
+    source = data.getvalue()
+    ir = extract_physical_ir(source)
+    caption, image, first, second = ir.pages[0].blocks
+    assert image.kind == "image"
+    context = (caption.id, image.id) if include_caption else (image.id,)
+    with pytest.raises(DocumentEngineError, match="unsafe_question_evidence"):
+        ir.reconstruct_text(context)
+    mapping = SemanticMappingOutput(
+        document_id=ir.document_id,
+        complete=True,
+        questions=tuple(
+            SemanticQuestionOutput(
+                question_key=key,
+                prompt_block_ids=(block.id,),
+                context_block_ids=ids,
+                question_type="short_answer",
+                grounding="grounded",
+                visual_context_dependency=bool(ids),
+            )
+            for key, block, ids in (("q_001", first, context), ("q_002", second, ()))
+        ),
+    )
+    provider = FakeSemanticProvider(mapping_results=(ProviderResult(parsed=mapping),))
+    app = create_app(settings=_settings(tmp_path / "objects"))
+    service = app.state.assignment_service
+    service.semantic_mapper = SemanticMapper(provider, "gpt-5.6-luna")
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v2/assignments",
+            files={"file": ("figure.pdf", source, "application/pdf")},
+            headers=MUTATION_HEADERS,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        assignment = uploaded.json()
+        assert assignment["status"] == "ready", assignment
+        aid = assignment["assignment_id"]
+        base = f"/api/v2/assignments/{aid}"
+        setup = _mutate(client, aid, assignment["version"], {"kind": "accept"})
+        linked = service.manifests.load(aid).manifest.questions[0]
+        assert linked.context_block_ids == context
+        assert linked.instruction == (caption.text if include_caption else None)
+        result = _confirm_question(
+            client,
+            assignment_id=aid,
+            question_id="q_001",
+            assignment_version=setup["version"],
+            exact_text="Blue.",
+        )
+        assert result["confirmed_answer"]["exact_text"] == "Blue."
+        exported = client.post(
+            base + "/exports",
+            json={"assignment_version": result["version"], "idempotency_key": "figure-export-01"},
+            headers=MUTATION_HEADERS,
+        )
+        assert exported.status_code == 201, exported.text
+        assert client.get(exported.json()["download_url"]).content.startswith(b"%PDF-")
+        for qid, text in (("q_001", "Describe the image."), ("q_002", "Can you hear me?")):
+            state = client.get(base + "/tutor-state").json()
+            path = f"{base}/questions/{qid}"
+            active = client.post(
+                path + "/tutor-context",
+                json={
+                    "expected_tutor_revision": state["tutor_revision"],
+                    "assignment_version": state["assignment_version"],
+                },
+                headers=MUTATION_HEADERS,
+            ).json()
+            reply = client.post(
+                path + "/tutor-turns",
+                json={
+                    "context_epoch": active["context_epoch"],
+                    "expected_tutor_revision": active["tutor_revision"],
+                    "assignment_version": active["assignment_version"],
+                    "turn_id": f"figure_{qid}",
+                    "modality": modality,
+                    "final_text": text,
+                },
+                headers=MUTATION_HEADERS,
+            )
+            assert reply.status_code == 200, reply.text
+            if qid == "q_001":
+                assert "can't see the worksheet image" in reply.json()["released_text"]
+            else:
+                assert reply.json()["status"] == "released"
 
 
 def test_fast_accept_preserves_detected_mapping_and_gates_answering(tmp_path: Path) -> None:

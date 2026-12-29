@@ -328,15 +328,33 @@ class PhysicalDocumentIR:
                     return block
         raise document_error("unsafe_question_evidence")
 
-    def reconstruct_text(self, block_ids: tuple[str, ...]) -> str:
+    def _ordered_blocks(self, block_ids: tuple[str, ...]) -> tuple[PhysicalBlock, ...]:
         if not block_ids or len(block_ids) != len(set(block_ids)):
             raise document_error("unsafe_question_evidence")
         blocks = tuple(self.block_by_id(block_id) for block_id in block_ids)
-        if any(block.kind != "text" for block in blocks):
-            raise document_error("unsafe_question_evidence")
         order = [(block.page_index, block.reading_order) for block in blocks]
         if order != sorted(order):
             raise document_error("unsafe_question_evidence")
+        return blocks
+
+    def reconstruct_context(self, block_ids: tuple[str, ...]) -> tuple[str | None, bool]:
+        """Return readable context and whether the worksheet also links an unseen image."""
+        if not block_ids:
+            return None, False
+        blocks = self._ordered_blocks(block_ids)
+        if any(block.kind not in {"text", "image"} for block in blocks):
+            raise document_error("unsafe_question_evidence")
+        text = tuple(block for block in blocks if block.kind == "text")
+        return self._join_text(text) if text else None, len(text) != len(blocks)
+
+    def reconstruct_text(self, block_ids: tuple[str, ...]) -> str:
+        blocks = self._ordered_blocks(block_ids)
+        if any(block.kind != "text" for block in blocks):
+            raise document_error("unsafe_question_evidence")
+        return self._join_text(blocks)
+
+    @staticmethod
+    def _join_text(blocks: tuple[PhysicalBlock, ...]) -> str:
         result: list[str] = []
         for index, block in enumerate(blocks):
             result.append(block.text or "")

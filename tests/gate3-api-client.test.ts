@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  clearDraft,
   confirmAnswer,
   mapAssignment,
   mapExportState,
@@ -80,6 +81,24 @@ function assignmentPayload(): ApiAssignment {
 }
 
 describe("Gate 3 generated API mapping", () => {
+  it.each([
+    { question_id: "q_other", version: 8 },
+    { question_id: "q_01", version: 9 },
+  ])("rejects a mismatched draft deletion receipt %o", async (receipt) => {
+    vi.stubGlobal("fetch", async () => Response.json(receipt));
+    try {
+      await expect(
+        clearDraft("asgn_test", "q_01", {
+          assignment_version: 7,
+          candidate_id: "saved",
+          candidate_version: 1,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["current", "stale", "muted", "offline", "canceled"])(
     "checks a live voice delivery once before display (%s)",
     async (mode) => {
