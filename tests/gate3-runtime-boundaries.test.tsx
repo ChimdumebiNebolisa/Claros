@@ -500,7 +500,7 @@ describe("Gate 3 runtime boundaries", () => {
     const emitState = (state: "listening" | "paused") =>
       emit({ type: "state", state });
     const adapter = {
-      connect: vi.fn((_capture: Capture) => emitState("listening")),
+      connect: vi.fn<(capture: Capture) => void>(() => emitState("listening")),
       destroy: vi.fn(),
       finish: vi.fn(),
       pause: (pause: boolean) => emitState(pause ? "paused" : "listening"),
