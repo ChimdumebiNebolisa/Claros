@@ -237,6 +237,7 @@ def _boundary_requests(state: dict[str, object]) -> tuple[BoundaryRequest, ...]:
                 "assignment_id": assignment_id,
                 "assignment_version": current_version,
                 "question_id": question_id,
+                "offer_sdp": "v=0",
                 "mode": "direct",
             },
             headers=MUTATION_HEADERS,

@@ -66,3 +66,34 @@ separately.
 Model-based ratings describe observed product behavior. They do not establish
 learning outcomes. A successful deterministic check proves that the release
 boundary honored a decision, not that a model made the right decision.
+
+## Conversational remediation
+
+[dialogue-cases.json](dialogue-cases.json) separates the reported sequence,
+garbled speech represented as text, and a deliberate answer from four held-out
+conversations in reading, mathematics, evidence reasoning, and a missing-source
+history question. Each case records the outcomes to look for. The exact
+reported inputs are fixtures, with no expected response strings.
+
+```powershell
+.venv/Scripts/python.exe -m experiments.tutoring.run_v21 --dialogue --split dev --arm candidate --repeat-id reported-contact-and-repair --repeat 2 --run --output output/evaluations/dialogue-dev.jsonl
+.venv/Scripts/python.exe -m experiments.tutoring.run_v21 --dialogue --split holdout --arm candidate --repeat-id cumulative-evidence --repeat 2 --run --output output/evaluations/dialogue-holdout.jsonl
+```
+
+Use the case criteria and the general gates above. A missed contact or repair
+request, false audio claim, materially wrong teaching, effective completion of
+the assignment, or an unintended draft or lost answer is a release blocker.
+For the small dialogue suite, report each critical case and the count of
+scenarios that adapted when needed. Inspect the exact exchange and every
+suspected leak independently of the automated evaluator. Treat an alternative
+that selects the decisive evidence or completes the reasoning as a disclosure.
+Keep the first holdout results, even if a later build changes the outcome.
+
+The live runner uses text over Realtime WebSocket and exercises the same
+guidance and intent checks as the app. Its tool outcomes are simulated. For
+UI or audio acceptance, build the FastAPI-served production frontend, use the
+sample worksheet or synthetic uploads, and exercise the actual WebRTC path.
+Record ASR finalization, model completion, checked release, the playback start
+event, and interruption separately. Browser replay with a synthetic input
+stream can exercise ASR and ordering. Physical microphone and speaker checks
+are separate because room noise, acoustics, and the system voice affect them.

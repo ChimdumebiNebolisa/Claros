@@ -32,6 +32,7 @@ export type RealtimeActionContext = {
   assignmentVersion: number;
   questionId: string;
   contextEpoch: number;
+  draftRevision?: number;
 };
 
 export type RealtimeApplicationState = RealtimeActionContext & {
@@ -78,6 +79,7 @@ export type RealtimeEvent =
       sourceTurnId?: string;
       sessionId?: string;
       input?: "typed" | "voice";
+      uncertain?: boolean;
     }
   | {
       id: string;
@@ -160,6 +162,10 @@ export type RealtimeConnectOptions = {
     speaker: "student" | "claros";
     text: string;
     questionId?: string;
+    sourceTurnId?: string;
+    sessionId?: string;
+    input?: "typed" | "voice";
+    uncertain?: boolean;
   }[];
   availableQuestions?: readonly {
     id: string;

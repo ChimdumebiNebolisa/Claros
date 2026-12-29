@@ -1,0 +1,130 @@
+"""Headless tests using real assignment authority and generation-checked storage."""
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.errors import ClarosError
+from backend.main import create_app
+from backend.tests.integration.test_assignment_flow import _create_sample, _settings
+from backend.tutoring.models import TutorActivation, TutorCancel, TutorTurn
+
+
+@pytest.fixture
+def worksheet(tmp_path):
+    settings = _settings(tmp_path / "store")
+    app = create_app(settings=settings)
+    with TestClient(app) as client:
+        a = _create_sample(client)
+        service = app.state.assignment_service
+        yield service, client.cookies.get(settings.owner_cookie_name), a
+
+
+def turn(state, text, tid="transport1", **extra):
+    return TutorTurn(
+        context_epoch=state.context_epoch,
+        turn_id=tid,
+        assignment_version=state.assignment_version,
+        expected_tutor_revision=state.tutor_revision,
+        final_text=text,
+        modality="typed",
+        **extra,
+    )
+
+
+async def activate(engine, cookie, a, index=0):
+    aid = a["assignment_id"]
+    state = await engine.state(aid, cookie)
+    return await engine.activate(
+        aid,
+        a["questions"][index]["question_id"],
+        TutorActivation(
+            assignment_version=state.assignment_version,
+            expected_tutor_revision=state.tutor_revision,
+        ),
+        cookie,
+    )
+
+
+async def test_direct_and_lost_response_on_restart(worksheet):
+    service, cookie, a = worksheet
+    state = await activate(service.tutor, cookie, a)
+    aid, qid = a["assignment_id"], state.question_id
+    request = turn(state, "My answer is not 2.5 kg.")
+    result = await service.tutor.turn(aid, qid, request, cookie)
+    assert result.candidate.text == "not 2.5 kg." and result.receipt
+    assert result.assignment_version == a["version"] + 1
+    fresh = create_app(settings=service.settings).state.assignment_service
+    duplicate = await fresh.tutor.turn(aid, qid, request, cookie)
+    assert duplicate.status == "duplicate" and duplicate.receipt == result.receipt
+    assert duplicate.reconciliation == "unrecoverable"
+    for changed in (
+        {"final_text": "different"},
+        {"explicit_intent": "help"},
+        {"modality": "voice_final"},
+    ):
+        with pytest.raises(ClarosError):
+            await fresh.tutor.turn(aid, qid, request.model_copy(update=changed), cookie)
+    with pytest.raises(ClarosError):
+        await fresh.tutor.turn(aid, a["questions"][1]["question_id"], request, cookie)
+    m = fresh.manifests.load(aid).manifest
+    assert m.questions[0].candidate_sequence == 1 and not m.questions[0].confirmed_answer
+    assert m.questions[1].current_candidate is None and len(m.tutor.events) == 1
+
+
+class Waiting:
+    def __init__(self):
+        self.calls = 0
+        self.started = asyncio.Event()
+
+    async def complete(self, **kwargs):
+        self.calls += 1
+        self.started.set()
+        await asyncio.sleep(30)
+
+
+@pytest.mark.parametrize("action", ["cancel", "navigate", "expire"])
+async def test_tab_race_and_pending_retry(worksheet, action):
+    service, cookie, a = worksheet
+    engine = service.tutor
+    provider = Waiting()
+    engine.provider = provider
+    state = await activate(engine, cookie, a)
+    aid, qid = a["assignment_id"], state.question_id
+    request = turn(state, "Could you give an example? syntheticPrivateMarker")
+    task = asyncio.create_task(engine.turn(aid, qid, request, cookie))
+    await asyncio.wait_for(provider.started.wait(), 4)
+    retry = await engine.turn(aid, qid, request, cookie)
+    assert (
+        retry.status == "duplicate" and retry.reconciliation == "reserved" and provider.calls == 1
+    )
+    if action == "cancel":
+        await engine.cancel(
+            aid,
+            qid,
+            TutorCancel(
+                assignment_version=a["version"],
+                context_epoch=state.context_epoch,
+                turn_id=request.turn_id,
+            ),
+            cookie,
+        )
+    elif action == "navigate":
+        other = await activate(engine, cookie, a, 1)
+        assert (
+            other.question_id == a["questions"][1]["question_id"]
+            and other.context_epoch != state.context_epoch
+        )
+    else:
+        fixed = service._now() + timedelta(seconds=11)
+        service._now = lambda: fixed
+        retry = await engine.turn(aid, qid, request, cookie)
+        assert retry.reconciliation == "expired"
+    out = await asyncio.wait_for(task, 4)
+    assert out.status == "stale" and not out.released_text
+    m = service.manifests.load(aid).manifest
+    assert "syntheticPrivateMarker" not in m.model_dump_json()
+    assert not any(q.current_candidate for q in m.questions)
+    assert m.tutor.pending is None and not m.tutor.exposures

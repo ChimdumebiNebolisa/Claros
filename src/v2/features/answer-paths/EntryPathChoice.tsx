@@ -93,7 +93,7 @@ export function EntryPathChoice({
             onPress={onViewWorksheet}
             className={styles.minimumTarget}
           >
-            View worksheet
+            View original worksheet
           </Button>
         ) : null}
       </div>

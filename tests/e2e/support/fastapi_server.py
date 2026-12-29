@@ -34,6 +34,7 @@ def main() -> None:
 
     settings = Settings(
         _env_file=None,
+        tutoring_enabled=False,
         environment="test",
         storage_backend="local",
         local_storage_path=storage_path,

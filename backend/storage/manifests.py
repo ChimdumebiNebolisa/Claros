@@ -12,6 +12,7 @@ from backend.domain.models import AssignmentManifest, AssignmentStatus
 from backend.storage.base import ObjectMetadata, ObjectStore
 from backend.storage.errors import ObjectIntegrityError
 from backend.storage.keys import assignment_manifest_object_key
+from backend.tutoring.models import MAX_BYTES
 
 MANIFEST_CONTENT_TYPE = "application/json; charset=utf-8"
 
@@ -60,6 +61,14 @@ class ManifestRepository:
 def serialize_manifest(manifest: AssignmentManifest) -> bytes:
     """Emit one canonical JSON encoding without ASCII substitution."""
 
+    if (
+        type(manifest.schema_version) is not int
+        or manifest.schema_version != 3
+        or type(manifest.tutor.writer_epoch) is not int
+        or manifest.tutor.writer_epoch != 1
+    ):
+        raise ValueError("Incompatible manifest writer")
+    manifest.tutor.validate_events()
     payload = json.dumps(
         manifest.model_dump(mode="json"),
         ensure_ascii=False,
@@ -76,6 +85,21 @@ def deserialize_manifest(payload: bytes) -> AssignmentManifest:
     try:
         decoded = payload.decode("utf-8")
         parsed = json.loads(decoded, object_pairs_hook=_reject_duplicate_keys)
+        if not isinstance(parsed, dict) or type(parsed.get("schema_version")) is not int:
+            raise ValueError("Invalid manifest schema")
+        if parsed["schema_version"] == 2:
+            if "tutor" in parsed:
+                raise ValueError("incompatible writer")
+            # Old journals cannot prove complete exposure across source revisions.
+            parsed.update(schema_version=3, tutor={"writer_epoch": 1, "legacy_unknown": True})
+        elif (
+            not isinstance(parsed, dict)
+            or parsed.get("schema_version") != 3
+            or not isinstance(parsed.get("tutor"), dict)
+            or type(parsed["tutor"].get("writer_epoch")) is not int
+            or parsed["tutor"].get("writer_epoch") != 1
+        ):
+            raise ValueError("missing writer capability")
         normalized = json.dumps(
             parsed,
             ensure_ascii=False,
@@ -104,6 +128,28 @@ def _versioned(manifest: AssignmentManifest, metadata: ObjectMetadata) -> Versio
 def _validate_manifest_transition(
     observed: AssignmentManifest, updated: AssignmentManifest
 ) -> None:
+    old, new = observed.tutor, updated.tutor
+    if (
+        updated.schema_version != 3
+        or new.writer_epoch != 1
+        or new.size() > MAX_BYTES
+        or old.legacy_unknown != new.legacy_unknown
+        or (old.ended and not new.ended)
+        or new.revision < old.revision
+        or (new != old and new.revision == old.revision)
+        or new.exposures[: len(old.exposures)] != old.exposures
+        or len(new.events) < len(old.events)
+        or new.events[: len(old.events) - int(old.pending is not None)]
+        != old.events[: len(old.events) - int(old.pending is not None)]
+        or (old.pending and new.events[len(old.events) - 1].request_mac != old.pending.request_mac)
+        or (
+            old.policy != "active"
+            and new.policy != old.policy
+            and new.policy != "excluded"
+            and not (old.policy == "scribe_only" and new.policy == "closed")
+        )
+    ):
+        raise ValueError("incompatible tutoring authority transition")
     if updated.assignment_id != observed.assignment_id:
         raise ValueError("manifest assignment_id is immutable")
     if updated.owner_hash != observed.owner_hash:

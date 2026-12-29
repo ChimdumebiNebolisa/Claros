@@ -52,17 +52,17 @@ saved.
 
 ### Requirement: Question-first responsive hierarchy
 The active question MUST precede source context in reading and DOM order and
-MUST remain the primary task at every viewport. Desktop MUST use a task-first
-workspace with a fixed supporting source pane and no required resizer. Tablet
-MUST stack source after task. Mobile MUST expose the full worksheet through a
-keyboard-accessible full-screen dialog while leaving the question first.
+MUST remain the primary task at every viewport. The answering workspace MUST
+use one task column with directions, current exchange, a bounded expandable
+transcript and the editable answer. The full original PDF MUST be available
+on demand in a keyboard-accessible dialog.
 
-#### Scenario: Desktop question is opened
-- **WHEN** the viewport is at least 1180 CSS pixels wide
-- **THEN** the exact question and task occupy the primary column and the actual source appears in a 400–440px supporting pane
+#### Scenario: Active question is opened
+- **WHEN** the student opens an active question
+- **THEN** the question workspace has no persistent PDF crop or reserved column and offers View original worksheet near the question
 
 #### Scenario: Mobile worksheet is opened
-- **WHEN** the student invokes `View worksheet` below 768 CSS pixels
+- **WHEN** the student invokes `View original worksheet` below 768 CSS pixels
 - **THEN** an accessible full-screen dialog renders the actual source, traps focus, and restores focus to the invoking control when closed
 
 ### Requirement: One persistent conversational workspace
@@ -75,7 +75,7 @@ bounded conversation, exact question binding, and current draft.
 
 #### Scenario: Unanswered question receives focus
 - **WHEN** an unanswered question receives focus
-- **THEN** conversation, typing, voice, the editable draft area, and `View worksheet` are understandable and keyboard reachable without onboarding or a path choice
+- **THEN** conversation, typing, voice, the editable draft area, and `View original worksheet` are understandable and keyboard reachable without onboarding or a path choice
 
 ### Requirement: Complete typed operation
 Typed input MUST complete the same conversation at every voice state,
@@ -141,6 +141,10 @@ institutional claims, or an HTML recreation presented as a worksheet.
 #### Scenario: Marketing page loads
 - **WHEN** a visitor opens `/`
 - **THEN** the prescribed Claros navigation and product promise appear without loading PDF or Realtime runtime bundles
+
+#### Scenario: A visitor follows a PDF support link
+- **WHEN** the visitor opens the accessibility fragment or follows the PDF support link from the workspace
+- **THEN** the corresponding target is brought into view and receives keyboard focus after the route renders
 
 ### Requirement: Same-browser restoration
 An unexpired anonymous assignment MUST restore through a server-managed signed

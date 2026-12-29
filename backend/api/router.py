@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, Header, Query, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 
 from backend.api.dependencies import OwnerCookieDependency, ServiceDependency, SettingsDependency
 from backend.api.errors import ClarosError
@@ -33,6 +34,15 @@ from backend.api.models import (
     RephraseResponse,
     ReviewRequest,
     ReviewResponse,
+    TutorTurnResult,
+)
+from backend.tutoring.models import (
+    EndSession,
+    TutorActivation,
+    TutorCancel,
+    TutorSpeech,
+    TutorState,
+    TutorTurn,
 )
 
 router = APIRouter(prefix="/api/v2")
@@ -578,4 +588,119 @@ async def issue_realtime_client_secret(
         owner_cookie=owner_cookie,
     )
     set_version_etag(response, result.version)
+    return result
+
+
+@router.get(
+    "/assignments/{assignment_id}/tutor-state",
+    response_model=TutorState,
+    operation_id="get_tutor_state",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def get_tutor_state(
+    assignment_id: str,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+    response: Response,
+) -> TutorState:
+    result = await service.tutor.state(assignment_id, owner_cookie)
+    set_version_etag(response, result.assignment_version)
+    return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/tutor-context",
+    response_model=TutorState,
+    operation_id="activate_tutor_context",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def activate_tutor_context(
+    assignment_id: str,
+    question_id: str,
+    body: TutorActivation,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+    response: Response,
+) -> TutorState:
+    result = await service.tutor.activate(assignment_id, question_id, body, owner_cookie)
+    set_version_etag(response, result.assignment_version)
+    return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/tutor-context/cancel",
+    response_model=TutorState,
+    operation_id="cancel_tutor_context",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def cancel_tutor_context(
+    assignment_id: str,
+    question_id: str,
+    body: TutorCancel,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+    response: Response,
+) -> TutorState:
+    result = await service.tutor.cancel(assignment_id, question_id, body, owner_cookie)
+    set_version_etag(response, result.assignment_version)
+    return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/tutor-turns",
+    response_model=TutorTurnResult,
+    operation_id="create_tutor_turn",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def create_tutor_turn(
+    assignment_id: str,
+    question_id: str,
+    body: TutorTurn,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+    response: Response,
+) -> TutorTurnResult:
+    result = await service.tutor.turn(assignment_id, question_id, body, owner_cookie)
+    set_version_etag(response, result.assignment_version)
+    return result
+
+
+@router.post(
+    "/assignments/{assignment_id}/questions/{question_id}/tutor-speech",
+    response_class=StreamingResponse,
+    operation_id="render_tutor_speech",
+    responses={
+        **error_responses,
+        200: {
+            "description": "NDJSON base64 PCM16LE mono 24 kHz strings, then completion boolean.",
+            "content": {"application/x-ndjson": {"schema": {"type": "string"}}},
+        },
+    },
+)
+async def render_tutor_speech(
+    assignment_id: str,
+    question_id: str,
+    body: TutorSpeech,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+) -> StreamingResponse:
+    stream = await service.tutor.render_speech(assignment_id, question_id, body, owner_cookie)
+    return StreamingResponse(stream, media_type="application/x-ndjson")
+
+
+@router.post(
+    "/assignments/{assignment_id}/tutor-session/end",
+    response_model=TutorState,
+    operation_id="end_tutor_session",
+    responses=versioned_responses(status.HTTP_200_OK),
+)
+async def end_tutor_session(
+    assignment_id: str,
+    body: EndSession,
+    owner_cookie: OwnerCookieDependency,
+    service: ServiceDependency,
+    response: Response,
+) -> TutorState:
+    result = await service.tutor.end(assignment_id, body, owner_cookie)
+    set_version_etag(response, result.assignment_version)
     return result

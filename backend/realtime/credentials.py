@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
+import httpx
 from anyio import fail_after
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -24,11 +24,6 @@ from backend.realtime.errors import (
     provider_unavailable_error,
 )
 from backend.realtime.models import RealtimeSessionContext
-from backend.realtime.policy import (
-    REALTIME_MODEL,
-    build_realtime_instructions,
-    realtime_tool_definitions,
-)
 
 CLIENT_SECRET_TTL_SECONDS = 60
 DEFAULT_PROVIDER_TIMEOUT_SECONDS = 8.0
@@ -45,133 +40,73 @@ class ExpirationRequest(CredentialModel):
 
 
 class TranscriptionRequest(CredentialModel):
-    model: Literal["gpt-4o-mini-transcribe"] = "gpt-4o-mini-transcribe"
+    model: Literal["gpt-live-transcribe"] = "gpt-live-transcribe"
 
 
 class NoiseReductionRequest(CredentialModel):
     type: Literal["near_field"] = "near_field"
 
 
-class TurnDetectionRequest(CredentialModel):
-    type: Literal["semantic_vad"] = "semantic_vad"
-    eagerness: Literal["auto"] = "auto"
-    create_response: Literal[False] = False
-    interrupt_response: Literal[True] = True
-
-
 class AudioInputRequest(CredentialModel):
     transcription: TranscriptionRequest = TranscriptionRequest()
     noise_reduction: NoiseReductionRequest = NoiseReductionRequest()
-    turn_detection: TurnDetectionRequest = TurnDetectionRequest()
-
-
-class AudioOutputRequest(CredentialModel):
-    voice: Literal["marin"] = "marin"
+    turn_detection: None = None
 
 
 class AudioRequest(CredentialModel):
     input: AudioInputRequest = AudioInputRequest()
-    output: AudioOutputRequest = AudioOutputRequest()
-
-
-class ReasoningRequest(CredentialModel):
-    effort: Literal["minimal", "low"]
-
-
-class FunctionToolRequest(CredentialModel):
-    type: Literal["function"] = "function"
-    name: Literal[
-        "create_draft_candidate",
-        "request_rephrase",
-        "enter_exact_review",
-        "navigate_question",
-    ]
-    description: str = Field(min_length=1, max_length=1_000)
-    parameters: dict[str, Any]
 
 
 class SessionRequest(CredentialModel):
-    type: Literal["realtime"] = "realtime"
-    model: Literal["gpt-realtime-2.1"] = REALTIME_MODEL
-    instructions: str = Field(min_length=1, max_length=16_000)
+    type: Literal["transcription"] = "transcription"
     audio: AudioRequest = AudioRequest()
-    output_modalities: tuple[Literal["text"], ...] = ("text",)
-    max_output_tokens: int = Field(default=600, ge=1, le=4_096)
-    reasoning: ReasoningRequest
-    tools: tuple[FunctionToolRequest, ...] = Field(min_length=4, max_length=4)
-    tool_choice: Literal["auto"] = "auto"
-    parallel_tool_calls: Literal[False] = False
-    tracing: None = None
-    truncation: Literal["auto"] = "auto"
 
 
 class ClientSecretRequest(CredentialModel):
     expires_after: ExpirationRequest = ExpirationRequest()
-    session: SessionRequest
-
-
-class EffectiveTool(CredentialModel):
-    type: Literal["function"]
-    name: Literal[
-        "create_draft_candidate",
-        "request_rephrase",
-        "enter_exact_review",
-        "navigate_question",
-    ]
+    session: SessionRequest = SessionRequest()
 
 
 class EffectiveTranscription(CredentialModel):
-    model: Literal["gpt-4o-mini-transcribe"]
+    model: Literal["gpt-live-transcribe"]
+    prompt: None = None
+    language: None = None
+    languages: None = None
 
 
 class EffectiveNoiseReduction(CredentialModel):
+    strength: float = Field(default=1.0, ge=1.0, le=1.0)
     type: Literal["near_field"]
 
 
-class EffectiveTurnDetection(CredentialModel):
-    type: Literal["semantic_vad"]
-    eagerness: Literal["auto"]
-    create_response: Literal[False]
-    interrupt_response: Literal[True]
+class InputFormat(CredentialModel):
+    type: Literal["audio/pcm"]
+    rate: Literal[24000]
 
 
 class EffectiveAudioInput(CredentialModel):
     transcription: EffectiveTranscription
     noise_reduction: EffectiveNoiseReduction
-    turn_detection: EffectiveTurnDetection
-
-
-class EffectiveAudioOutput(CredentialModel):
-    voice: Literal["marin"]
+    # Missing is different from explicit null. Omission could leave VAD enabled.
+    turn_detection: None
+    format: InputFormat | None = None
 
 
 class EffectiveAudio(CredentialModel):
     input: EffectiveAudioInput
-    output: EffectiveAudioOutput
-
-
-class EffectiveReasoning(CredentialModel):
-    effort: Literal["minimal", "low"]
 
 
 class EffectiveSession(CredentialModel):
     id: str = Field(min_length=8, max_length=128, pattern=r"^sess_[A-Za-z0-9_-]+$")
-    object: Literal["realtime.session"]
-    type: Literal["realtime"]
-    model: Literal["gpt-realtime-2.1"]
-    instructions: str = Field(min_length=1, max_length=16_000)
+    object: Literal["realtime.transcription_session"]
+    type: Literal["transcription"]
     audio: EffectiveAudio
-    output_modalities: tuple[Literal["text"], ...]
-    max_output_tokens: Literal[600]
-    reasoning: EffectiveReasoning
-    tool_choice: Literal["auto"]
-    tools: tuple[EffectiveTool, ...] = Field(min_length=4, max_length=4)
-    tracing: None
-    truncation: Literal["auto"]
+    expires_at: int | None = None
+    include: tuple[()] | None = None
 
 
 class ProviderCredentialResponse(CredentialModel):
-    value: str = Field(min_length=8, max_length=512, pattern=r"^ek_[A-Za-z0-9_-]+$")
+    value: str = Field(repr=False, min_length=8, max_length=512, pattern=r"^ek_[A-Za-z0-9_-]+$")
     expires_at: int = Field(ge=1)
     session: EffectiveSession
 
@@ -191,7 +126,7 @@ class IssuedRealtimeCredential:
     session_id: str
     client_secret: str = field(repr=False)
     expires_at: datetime
-    model: Literal["gpt-realtime-2.1"] = REALTIME_MODEL
+    model: Literal["gpt-live-transcribe"] = "gpt-live-transcribe"
     webrtc_url: str = WEBRTC_CALLS_URL
 
 
@@ -211,10 +146,32 @@ class RealtimeCredentialIssuer:
         self._now = now or _utc_now
         self._timeout_seconds = timeout_seconds
 
+    async def exchange_offer(self, credential: IssuedRealtimeCredential, offer: str) -> str:
+        """Bind one browser offer to the validated transcription session server-side."""
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+                response = await client.post(
+                    WEBRTC_CALLS_URL,
+                    content=offer.encode(),
+                    headers={
+                        "Authorization": f"Bearer {credential.client_secret}",
+                        "Content-Type": "application/sdp",
+                    },
+                )
+        except httpx.TimeoutException:
+            raise provider_timeout_error() from None
+        except httpx.HTTPError:
+            raise provider_unavailable_error() from None
+        if not response.is_success:
+            raise provider_rejected_error()
+        if not response.content.startswith(b"v=0") or len(response.content) > 65536:
+            raise provider_response_error()
+        return response.text
+
     async def issue(
         self,
         *,
-        context: RealtimeSessionContext,
+        context: RealtimeSessionContext | None = None,
         safety_subject: str,
     ) -> IssuedRealtimeCredential:
         request = build_client_secret_request(context)
@@ -251,19 +208,18 @@ class RealtimeCredentialIssuer:
                 canonical_response,
                 strict=True,
             )
-        except (TypeError, ValueError, ValidationError) as error:
-            raise provider_response_error() from error
-        _validate_effective_session(request, response)
+        except (TypeError, ValueError, ValidationError):
+            raise provider_response_error() from None
 
         current = _aware_utc(self._now())
         try:
             expires_at = datetime.fromtimestamp(response.expires_at, tz=UTC)
-        except (OverflowError, OSError, ValueError) as error:
-            raise provider_response_error() from error
+        except (OverflowError, OSError, ValueError):
+            raise provider_response_error() from None
         remaining = (expires_at - current).total_seconds()
         if remaining <= 5:
             raise credential_expired_error()
-        if remaining > request.expires_after.seconds + 60:
+        if remaining > request.expires_after.seconds + 5:
             raise provider_response_error()
         return IssuedRealtimeCredential(
             session_id=response.session.id,
@@ -272,45 +228,12 @@ class RealtimeCredentialIssuer:
         )
 
 
-def build_client_secret_request(context: RealtimeSessionContext) -> ClientSecretRequest:
-    try:
-        tools = tuple(
-            FunctionToolRequest.model_validate(tool, strict=True)
-            for tool in realtime_tool_definitions()
-        )
-        return ClientSecretRequest(
-            session=SessionRequest(
-                instructions=build_realtime_instructions(context),
-                reasoning=ReasoningRequest(effort="low"),
-                tools=tools,
-            )
-        )
-    except (TypeError, ValueError, ValidationError) as error:
-        raise configuration_error() from error
-
-
-def _validate_effective_session(
-    request: ClientSecretRequest,
-    response: ProviderCredentialResponse,
-) -> None:
-    expected_tools = tuple(tool.name for tool in request.session.tools)
-    actual_tools = tuple(tool.name for tool in response.session.tools)
-    if (
-        not hmac.compare_digest(
-            response.session.instructions.encode("utf-8"),
-            request.session.instructions.encode("utf-8"),
-        )
-        or actual_tools != expected_tools
-        or response.session.output_modalities != request.session.output_modalities
-        or response.session.audio.model_dump(mode="python")
-        != request.session.audio.model_dump(mode="python")
-        or response.session.max_output_tokens != request.session.max_output_tokens
-        or response.session.reasoning.effort != request.session.reasoning.effort
-        or response.session.tool_choice != request.session.tool_choice
-        or response.session.tracing is not request.session.tracing
-        or response.session.truncation != request.session.truncation
-    ):
-        raise provider_response_error()
+def build_client_secret_request(
+    context: RealtimeSessionContext | None = None,
+) -> ClientSecretRequest:
+    """The application holds task context. The transcription endpoint receives none."""
+    del context
+    return ClientSecretRequest()
 
 
 def _safety_identifier(subject: str) -> str:

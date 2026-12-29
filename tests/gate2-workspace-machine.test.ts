@@ -76,7 +76,49 @@ describe("Claros V2 workspace machine", () => {
     actor.stop();
   });
 
-  it("accepts narrowly formatted canonical voice words only during exact review", () => {
+  it("C06 marks changes after previous-question navigation and retains v1 through undo and a new candidate", () => {
+    const actor = startAssignment();
+    actor.send({ type: "CANDIDATE_CHANGED", value: "Initial text" });
+    actor.send({ type: "REQUEST_REVIEW" });
+    actor.send({ type: "CONFIRM" });
+    actor.send({ type: "CONFIRM_SUCCEEDED" });
+    actor.send({ type: "CONTINUE_TO_NEXT" });
+    actor.send({ type: "GO_TO_QUESTION", questionId: "q_01" });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "Later draft" });
+    const answer = () => actor.getSnapshot().context.confirmedAnswers.q_01;
+    expect(answer()).toMatchObject({
+      text: "Initial text",
+      pending: true,
+      pendingLocalOnly: true,
+    });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "Initial text" });
+    expect(answer().pending).toBe(true);
+    actor.send({
+      type: "CANDIDATE_PERSISTED",
+      version: 4,
+      questionId: "q_01",
+      candidate: {
+        ...actor.getSnapshot().context.candidate!,
+        text: "Replacement",
+        id: "new",
+        version: 2,
+      },
+    });
+    expect(answer()).toMatchObject({
+      text: "Initial text",
+      pending: true,
+      pendingLocalOnly: false,
+    });
+    actor.send({ type: "CANDIDATE_CHANGED", value: "Initial text" });
+    expect(answer()).toMatchObject({
+      text: "Initial text",
+      pending: true,
+      pendingLocalOnly: false,
+    });
+    actor.stop();
+  });
+
+  it("RT02 requires deliberate button activation even after an exact ASR transcript", () => {
     const actor = startAssignment();
     actor.send({ type: "CHOOSE_DIRECT" });
     actor.send({ type: "VOICE_START" });
@@ -94,11 +136,13 @@ describe("Claros V2 workspace machine", () => {
       type: "VOICE_CONFIRMATION",
       phrase: "Use this exact answer.",
     });
+    expect(actor.getSnapshot().matches("exactReview")).toBe(true);
+    actor.send({ type: "CONFIRM" });
     expect(actor.getSnapshot().matches("confirming")).toBe(true);
     actor.stop();
   });
 
-  it("rejects extra confirmation words and accepts case variation", () => {
+  it("RT02 rejects all unarmed ASR words including canonical variants", () => {
     for (const phrase of confirmationCases.rejected) {
       const rejected = startAssignment();
       rejected.send({
@@ -119,6 +163,8 @@ describe("Claros V2 workspace machine", () => {
       });
       accepted.send({ type: "REQUEST_REVIEW" });
       accepted.send({ type: "VOICE_CONFIRMATION", phrase });
+      expect(accepted.getSnapshot().matches("exactReview")).toBe(true);
+      accepted.send({ type: "CONFIRM" });
       expect(accepted.getSnapshot().matches("confirming")).toBe(true);
       accepted.stop();
     }
@@ -272,7 +318,9 @@ describe("Claros V2 workspace machine", () => {
     actor.send({ type: "REQUEST_REVIEW" });
     actor.send({ type: "VOICE_CONFIRMATION", phrase: "Use this exact answer" });
     actor.send({ type: "VOICE_CONFIRMATION", phrase: "Use this exact answer" });
-
+    expect(actor.getSnapshot().matches("exactReview")).toBe(true);
+    actor.send({ type: "CONFIRM" });
+    actor.send({ type: "CONFIRM" });
     expect(actor.getSnapshot().matches("confirming")).toBe(true);
     expect(actor.getSnapshot().context.confirmedAnswers).toEqual({});
     actor.send({ type: "CONFIRM_SUCCEEDED" });

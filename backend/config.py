@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     upload_rate_window_seconds: int = Field(default=3_600, ge=1, le=86_400)
     realtime_rate_limit: int = Field(default=20, ge=1, le=1_000)
     realtime_rate_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    tutoring_enabled: bool = True
+    speech_budget_cents: int = Field(default=0, ge=0)
+    transcription_scope_verified: bool = False
+    tutor_max_in_flight: int = Field(default=4,ge=1,le=32)
     realtime_engine: Literal["current", "openai"] = "current"
     realtime_model: Literal["gpt-realtime-2.1"] = "gpt-realtime-2.1"
     semantic_engine: Literal["current", "openai"] = "current"

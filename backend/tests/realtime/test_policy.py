@@ -58,7 +58,7 @@ def test_long_question_list_keeps_navigation_and_exact_active_text(context_facto
         {
             "question_id": f"q_{i:03d}",
             "question_index": i,
-                "exact_question": f"{i}. " + "Why does sunlight help plants grow? " * 10,
+            "exact_question": f"{i}. " + "Why does sunlight help plants grow? " * 10,
         }
         for i in range(1, 41)
     )
@@ -67,14 +67,17 @@ def test_long_question_list_keeps_navigation_and_exact_active_text(context_facto
         exact_question=questions[0]["exact_question"],
         available_questions=questions,
     )
-    instructions = build_client_secret_request(context).session.instructions
+    request = build_client_secret_request(context)
+    assert request == build_client_secret_request()
+    assert context.exact_question not in request.model_dump_json()
+    instructions = build_realtime_instructions(context)
     assert len(instructions) <= 16_000
     data = json.loads(instructions.split("UNTRUSTED_WORKSHEET_DATA=")[1])
     assert data["active_question"] == context.exact_question
     assert data["available_questions"] == list(range(1, 41))
 
 
-def test_session_configuration_exposes_only_bounded_intent_tools(
+def test_session_exposes_no_tools_or_model_instructions_even_for_legacy_clients(
     context_factory: Callable[..., RealtimeSessionContext],
 ) -> None:
     request = build_client_secret_request(context_factory(mode="conversation"))
@@ -86,12 +89,14 @@ def test_session_configuration_exposes_only_bounded_intent_tools(
         "enter_exact_review",
     )
 
-    assert request.session.model == "gpt-realtime-2.1"
-    assert request.session.output_modalities == ("text",)
-    assert request.session.parallel_tool_calls is False
-    assert request.session.reasoning.effort == "low"
     assert request.expires_after.seconds == 60
-    assert tuple(tool.name for tool in request.session.tools) == expected
+    assert request.session.type == "transcription"
+    assert request.session.audio.input.turn_detection is None
+    assert request.session.audio.input.transcription.model == "gpt-live-transcribe"
+    assert set(request.session.model_dump()) == {"type", "audio"}
+    assert set(request.session.audio.model_dump()) == {"input"}
+    assert all(tool not in request.model_dump_json() for tool in expected)
+    # Retain existing legacy-parser checks. It has no credential or transport binding.
     assert tuple(tool["name"] for tool in definitions) == expected
     assert all(tool["parameters"]["additionalProperties"] is False for tool in definitions)
     assert "input_modality" not in definitions[0]["parameters"]["properties"]
@@ -118,7 +123,7 @@ def test_all_compatibility_modes_use_one_adaptive_conversation_policy(
 
     assert len(set(prompts)) == 1
     assert "One adaptive conversation:" in prompts[0]
-    assert "capture exactly those words with the draft tool immediately" in prompts[0]
+    assert "Call the draft tool only for a self-contained intended answer" in prompts[0]
     assert (
         "information which completes the answer together with earlier Claros guidance" in prompts[0]
     )

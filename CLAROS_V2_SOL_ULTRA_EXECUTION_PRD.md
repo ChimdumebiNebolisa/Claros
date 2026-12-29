@@ -9,6 +9,23 @@
 
 ---
 
+## Tutoring amendment · 28 December 2026
+
+The owner-supplied Claros v1.0 reconstruction pack, red-team revision 1, governs
+tutoring, consent, provenance, release and evaluation. Its RT01–RT22 amendments
+take precedence over prior progressive-help levels, per-question checks, model
+tools, inferred dictation and unarmed voice approval. Keep the current worksheet,
+private storage, review, deterministic placement and derivative export contracts.
+Follow the [active design](openspec/changes/claros-reconstruction/design.md).
+
+Respond to the learner's actual intent. Protect every missing assessed component
+across the whole assignment. Recognize specific contributions when nondecisive,
+adapt to confusion and yield to deliberate composition. Preserve even an incorrect
+answer. Flag known tutor wording at review and export without changing approved
+PDF text. No correctness oracle, compulsory teaching, or unlocking after pressure.
+Known closed assessments require approved accommodations. Scribe-only excludes
+coaching and automatic rewriting. Stop excluded use without asking for a diagnosis.
+
 ## 0. Read this first
 
 This is not a request for another design concept, isolated mockup, or speculative architecture document.
@@ -623,7 +640,7 @@ Use `@embedpdf/react-pdf-viewer` for the full worksheet modal or route. Disable 
 
 ### Inline source context
 
-The normal question screen should show a real PDF page or crop, not a fabricated HTML worksheet. Use EmbedPDF's lower-level integration or a controlled page viewport if required for question-region overlays. Do not use the experimental browser AI layout-analysis plugin. Document understanding belongs on the backend.
+The normal answering screen shows the source-grounded prompt and directions as text. Keep the authentic PDF available on demand through EmbedPDF. Use EmbedPDF crops for question setup and completed-copy review where needed. Document understanding belongs on the backend.
 
 ### Viewer behavior
 
@@ -672,47 +689,19 @@ It must not resemble:
 
 ## 33. Application layout
 
-### Desktop, 1180px and wider
+### Answering at every viewport
 
-```text
-+---------------------------------------------------------------------+
-| 64px top bar: Claros | worksheet title | progress | Review / Export |
-+-------------------------------------------+-------------------------+
-|                                           |                         |
-| Primary task workspace                    | Source context          |
-| minmax(0, 1fr), max content width 760px   | fixed 400-440px         |
-|                                           | actual PDF page/crop    |
-| question, path, voice, answer, review     | View full worksheet     |
-|                                           |                         |
-+-------------------------------------------+-------------------------+
-```
+Center one task column capped near 780px below a compact worksheet header.
+Keep the exact question and its directions above the voice and typed exchange,
+bounded transcript disclosure, and editable answer. Put **View original worksheet**
+near the question. It opens the authentic, read-only PDF, with page navigation
+and zoom, in a dialog that restores focus and preserves the task. On mobile
+use the full-screen dialog treatment. Question setup and completed-copy review
+can retain a source preview where it serves those tasks.
 
-Rules:
-
-- Task workspace is primary and first in DOM order.
-- Source context is supporting, not a permanent editor.
-- No required resize handle.
-- No 50/50 split.
-- No empty inspector containing two cards at the top.
-- Keep the active task vertically centered only when content is short. Long content begins near the top and scrolls naturally.
-- The top bar does not contain fake status telemetry.
-
-### Tablet, 768px to 1179px
-
-- Task workspace first.
-- Compact source-context card below the active answer controls.
-- Full worksheet opens in a modal or route.
-- No horizontal overflow.
-
-### Mobile, below 768px
-
-- Single column.
-- Sticky compact progress header.
-- Question and active task first.
-- Source context behind **View worksheet**.
-- Full-screen worksheet sheet/dialog.
-- Primary action reachable without precise dragging.
-- No side-by-side wording comparison. Use stacked selectable cards.
+Use one column at narrow widths, preserve large action targets and text reflow,
+and stack wording comparisons. The header gives question position and review
+access. Avoid a reserved source column while the learner answers.
 
 ## 34. Typography and control sizing
 
@@ -903,7 +892,7 @@ Primary hierarchy:
 4. One continuous student-and-Claros conversation.
 5. Voice and typed input controls.
 6. Editable proposed-answer field when answer intent is established.
-7. Source context.
+7. On-demand original worksheet beside the question.
 
 The student never has to select direct or guided mode. The agent adapts from the
 conversation and asks a concise clarification before creating a draft or
@@ -1582,59 +1571,58 @@ The backend rejects or flags a suggestion when a factual-delta check finds a new
 
 ## 72. Realtime architecture
 
-Use `@openai/agents/realtime` in the browser with WebRTC.
+### Server-owned tutoring and exact composition · December 2026
 
-Flow:
+All typed and committed voice turns share one headless service. Reserve by
+generation CAS in the assignment manifest. Keep the public document version
+separate from the context epoch and tutor revision. Authenticate exact ordered
+learner events by scoped keyed receipts in volatile browser memory. Never store
+conversation text or audio. Keep allowed academic tutor segments and span
+references across questions. Missing history stays unknown. Old manifests keep
+approved text and restrict new help when coverage is unknown. Reject incompatible
+writers. Roll back by disabling generation with the compatible reader in place.
 
-1. Browser requests a short-lived credential from FastAPI.
-2. FastAPI validates assignment access and active question.
-3. Browser creates a `RealtimeAgent` and `RealtimeSession`.
-4. Session connects with the short-lived credential.
-5. Browser sends live audio.
-6. A completed transcription records the student's turn before the app requests
-   a response. Realtime supplies provisional text. The client never plays provider
-   audio and never publishes provisional text or deltas.
-7. Server-side product mutations occur only through narrow authenticated tools or standard APIs.
-8. FastAPI resolves the owned question and its worksheet evidence, then checks
-   each complete prospective reply with the active question's accumulated
-   live conversation. The app renders and, when voice is listening, speaks only
-   the returned wording. An interruption or question change discards stale output.
+Deterministic actions handle contact, status, explicit learner wording and
+controls. For generated output, assemble verified Unicode spans once. A separate
+structured invocation assesses those exact bytes and the proposed operation
+against all known tasks, evidence, restrictions and exposure. Allow one repair
+and recheck within ten seconds. Commit only if still current. No unchecked
+fallback, model command, or generated automatic answer. Cap authority at 512
+events and 512 KiB. Preserve direct review and export at capacity.
+
+Browser Realtime is transcription-only and requires verified provider scope.
+Never grant a general generation credential. Revalidate before display and
+playback. Only the server may stream an isolated spoken rendition of an
+already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
+approval unless deliberate armed capture can be attested. Retain approved
+wording separately from pending edits and require deliberate export choice.
 
 ## 73. Realtime tools
 
-Permitted conceptual tools:
+Resolve operations through authenticated, version-bound application requests.
+Never accept Realtime tools, answers, assessments or state transitions.
 
-```text
-get_active_question_context()
-set_student_candidate(exact_text, source_turn_ids)
-request_clearer_wording_for_current_draft()
-enter_exact_review_for_current_draft()
-report_voice_issue(code)
-```
+After the existing text checks and current-turn commit, the server may request
+one isolated Marin performance from gpt-realtime-2.1-mini for an opted-in,
+unmuted conversational reply. Send only its released text and stable delivery
+instructions. Stream immediately without audio transcription, semantic
+reassessment or a second approval. Minor spoken variations are an accepted
+risk for ordinary tutoring. The displayed text controls. Use deterministic
+device readback and spelling for exact answers and document content.
 
-The model does not supply opaque candidate identifiers for current-draft
-actions. On receipt, the application immediately binds either intent to the
-active assignment, question, local draft revision, acknowledged candidate ID
-and version, and context epoch. The normal authenticated API still requires and
-validates candidate identity and assignment version before any mutation.
-
-Do not expose:
-
-```text
-write_to_pdf(x, y, text)
-approve_for_student()
-export_without_confirmation()
-rewrite_question()
-select_arbitrary_question()
-```
-
-The final confirm operation remains an explicit application action. A voice command may trigger it only in the exact-review state and must pass the same server checks as a button.
+Reserve against a cumulative authorized ceiling before dispatch. Count failed
+and canceled work. Never warm up with paid audio, retry generation, or play a
+stale result. Stop locally on interruption and cancel upstream. Replay only
+from volatile memory. If no playback began, allow one device fallback.
+Retain the six-second nearest-rank p95 gate with at least 30 real trials per
+configuration and missing or failed audio counted as infinite latency.
 
 ## 74. One-agent conversation policy
 
 In the single conversation:
 
 - listen and transcribe while preserving application-owned turn identity;
+- respond first to contact, correction, frustration, or an unclear transcript;
 - infer whether the student is dictating, asking for help, revising, or requesting grounded navigation;
 - minimize interruption when the student already knows the answer;
 - select concise, question-grounded teaching strategies from the learner's
@@ -1643,7 +1631,7 @@ In the single conversation:
   answer-bearing definitions and single-fact answers;
 - do not turn discussion, a command, or an ambiguous fragment into an answer;
 - ask one concise clarification when answer or navigation intent is ambiguous;
-- create a draft only from student-intended answer content and transfer it into the deterministic review flow;
+- check intended answer quotes against recent completed student turns before drafting into an empty editor, then use the deterministic review flow;
 - never treat conversation, including casual agreement, as approval.
 
 ## 75. Conversation continuity policy

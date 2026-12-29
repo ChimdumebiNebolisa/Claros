@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,17 @@ def create_app(
     dist_path: Path | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings()
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            tutor = getattr(app.state.assignment_service, "tutor", None)
+            if tutor and hasattr(tutor, "speech"):
+                await tutor.speech.close()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Claros V2 API",
         version="2.0.0",
         openapi_url=(

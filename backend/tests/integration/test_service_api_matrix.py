@@ -26,12 +26,13 @@ from backend.domain import RephraseRecord
 from backend.main import create_app
 from backend.service import AssignmentApplicationService
 from backend.storage import LocalObjectStore
+from backend.tutoring.models import Authority
+from backend.tutoring.semantics import Exposure, TutorText
 
 ORIGIN = "http://testserver"
 MUTATION_HEADERS = {"Origin": ORIGIN, "Sec-Fetch-Site": "same-origin"}
 OWNER_TEST_SECRET = "matrix-owner-secret-with-sufficient-entropy"  # noqa: S105
 REVIEW_TEST_SECRET = "matrix-review-secret-with-sufficient-entropy"  # noqa: S105
-EPHEMERAL_TEST_SECRET = "ephemeral-secret"  # noqa: S105
 NOW = datetime(2040, 1, 1, tzinfo=UTC)
 SAMPLE_PDF = (
     Path(__file__).resolve().parents[3] / "public" / "fixtures" / "claros-biology-short-answer.pdf"
@@ -406,6 +407,21 @@ def test_candidate_review_confirmation_revision_and_provider_matrix(
     ]
     current: dict[str, Any] | None = None
     for text, origin, interaction in interactions:
+        if interaction["kind"] != "direct_typed":
+            # A claimed voice session/turn is no longer authority for a direct draft.
+            forged = harness.client.post(
+                f"/api/v2/assignments/{assignment_id}/questions/{question_id}/candidates",
+                json={
+                    "assignment_version": version,
+                    "text": text,
+                    "origin": origin,
+                    "interaction": interaction,
+                },
+                headers=MUTATION_HEADERS,
+            )
+            _assert_error(forged, 422, "invalid_candidate_origin")
+            assert harness.service.manifests.load(assignment_id).manifest.version == version
+            continue
         payload = _post_candidate(
             harness.client,
             assignment_id=assignment_id,
@@ -453,7 +469,20 @@ def test_candidate_review_confirmation_revision_and_provider_matrix(
     harness.service.manifests.compare_and_swap(
         observed,
         observed.manifest.model_copy(
-            update={"questions": (persisted_question, *observed.manifest.questions[1:])}
+            update={
+                "questions": (persisted_question, *observed.manifest.questions[1:]),
+                "tutor": Authority(
+                    revision=1,
+                    exposures=(
+                        Exposure(
+                            question_id=question_id,
+                            event_id="event",
+                            strategy="rephrase",
+                            segments=(TutorText(text=record.suggestion_text),),
+                        ),
+                    ),
+                ),
+            }
         ),
     )
     selected = _post_candidate(
@@ -523,8 +552,8 @@ def test_candidate_review_confirmation_revision_and_provider_matrix(
             },
             headers=MUTATION_HEADERS,
         ),
-        503,
-        "provider_unavailable",
+        410,
+        "tutor_turn_required",
     )
     stale_rephrase = harness.client.post(
         f"/api/v2/assignments/{assignment_id}/questions/{question_id}/rephrase",
@@ -566,6 +595,7 @@ def test_candidate_review_confirmation_revision_and_provider_matrix(
         "assignment_id": assignment_id,
         "assignment_version": version,
         "question_id": question_id,
+        "offer_sdp": "v=0",
         "mode": "direct",
     }
     realtime = harness.client.post(
@@ -983,7 +1013,7 @@ def test_provider_success_route_contracts_are_adapter_ready(tmp_path: Path) -> N
             return RealtimeCredentialResponse(
                 version=7,
                 session_id="rt_route",
-                client_secret=EPHEMERAL_TEST_SECRET,
+                answer_sdp="v=0 test answer",
                 expires_at=NOW + timedelta(minutes=1),
                 model="gpt-realtime-test",
             )
@@ -1009,13 +1039,15 @@ def test_provider_success_route_contracts_are_adapter_ready(tmp_path: Path) -> N
                 "assignment_id": "asn_route",
                 "assignment_version": 7,
                 "question_id": "q_1",
+                "offer_sdp": "v=0",
                 "mode": "guided",
             },
             headers=MUTATION_HEADERS,
         )
         assert realtime.status_code == 200, realtime.text
         assert realtime.headers["etag"] == '"assignment-version-7"'
-        assert realtime.json()["client_secret"] == EPHEMERAL_TEST_SECRET
+        assert realtime.json()["answer_sdp"] == "v=0 test answer"
+        assert "client_secret" not in realtime.json()
 
 
 def test_shared_proxy_preserves_independent_signed_owner_quotas(tmp_path: Path) -> None:

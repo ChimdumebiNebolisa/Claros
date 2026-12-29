@@ -42,6 +42,7 @@ type QuestionSetupProjection = {
     question_id: string;
     prompt: string;
     instruction: string | null;
+    page_number: number;
   }>;
 };
 
@@ -272,9 +273,73 @@ test("built FastAPI app preserves an authenticated partial export across restart
     ).toBeVisible();
     await expect(
       page.getByRole("img", { name: /original worksheet excerpt/i }),
+    ).toHaveCount(0);
+    const original = page.getByRole("button", {
+      name: "View original worksheet",
+    });
+    await original.click();
+    await expect(
+      page.getByText("Original worksheet ready. Read only."),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(original).toBeFocused();
+    const message = page.getByRole("textbox", { name: "Message Claros" });
+    await message.fill("Can you hear me?");
+    await page.getByRole("button", { name: "Send to Claros" }).click();
+    await expect(page.getByLabel("Conversation with Claros")).toContainText(
+      "typed message",
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Your answer" }),
+    ).toHaveValue("");
+    await message.fill("You misunderstood me");
+    await page.getByRole("button", { name: "Send to Claros" }).click();
+    await expect(page.getByLabel("Conversation with Claros")).toContainText(
+      "Which part",
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Your answer" }),
+    ).toHaveValue("");
 
-    const question = created.questions[0];
+    // RT08: another tab must invalidate this visible context without losing
+    // an unsent private message or releasing it into the new context.
+    const pendingText = "Private unsent note 7fK29";
+    await message.fill(pendingText);
+    const other = await context.newPage();
+    const newEpoch = other.waitForResponse(
+      (r) => r.url().endsWith("/tutor-context") && r.ok(),
+    );
+    await other.goto(page.url());
+    await newEpoch;
+    await expect(
+      other.getByRole("textbox", { name: "Message Claros" }),
+    ).toHaveValue("");
+    await other.close();
+    await page.bringToFront();
+    const reclaim = page.getByRole("button", { name: "Reclaim this tab" });
+    if (!(await reclaim.isVisible())) {
+      await page.getByRole("button", { name: "Send to Claros" }).click();
+    }
+    await expect(reclaim).toBeVisible();
+    await expect(message).toHaveValue(pendingText);
+    expect(
+      apiRequests.filter((r) => r.url().endsWith("/tutor-turns")),
+    ).toHaveLength(2);
+    expect(
+      await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+    ).not.toContain(pendingText);
+    const active = page.waitForResponse(
+      (r) => r.url().endsWith("/tutor-context") && r.ok(),
+    );
+    await reclaim.click();
+    await active;
+    await expect(reclaim).toHaveCount(0);
+    await message.clear();
+    await page.screenshot({
+      path: testInfo.outputPath("conversation-after-repair.png"),
+      fullPage: true,
+    });
+    const question = setupAfterCorrection.questions[0];
     const sourceRange = await page.evaluate(
       async ({ assignmentId }) => {
         const response = await fetch(
@@ -327,9 +392,7 @@ test("built FastAPI app preserves an authenticated partial export across restart
     expect(pageContext.body.crop.width_mpt).toBeGreaterThan(0);
     expect(pageContext.body.crop.height_mpt).toBeGreaterThan(0);
 
-    await page
-      .getByRole("textbox", { name: "Proposed answer" })
-      .fill(exactAnswer);
+    await page.getByRole("textbox", { name: "Your answer" }).fill(exactAnswer);
     await page.getByRole("button", { name: "Review answer" }).click();
     await expect(
       page.getByRole("heading", { level: 1, name: "Review your exact answer" }),

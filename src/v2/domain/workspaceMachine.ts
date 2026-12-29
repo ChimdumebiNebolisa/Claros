@@ -13,7 +13,7 @@ import type {
   QuestionSetup,
   VoiceState,
 } from "./contracts";
-import { isCanonicalVoiceConfirmation } from "./contracts";
+
 import {
   appendixCandidateText,
   candidateFor,
@@ -105,7 +105,10 @@ export type WorkspaceEvent =
   | { type: "CHOOSE_GUIDED" }
   | { type: "TYPE_INSTEAD" }
   | { type: "VOICE_START" }
+  | { type: "VOICE_CONFIRMATION"; phrase: string }
   | { type: "VOICE_STOP" }
+  | { type: "DRAFT_ALTERNATIVE"; text: string }
+  | { type: "DISMISS_ALTERNATIVE" }
   | { type: "VOICE_CAPTURED"; text: string }
   | { type: "VOICE_STATE_CHANGED"; state: VoiceState }
   | { type: "VOICE_THINKING" }
@@ -132,6 +135,7 @@ export type WorkspaceEvent =
       sourceTurnId?: string;
       sessionId?: string;
       input?: "typed" | "voice";
+      uncertain?: boolean;
     }
   | {
       type: "GUIDED_REPLY";
@@ -161,7 +165,6 @@ export type WorkspaceEvent =
     }
   | { type: "CHANGE_ANSWER" }
   | { type: "CONFIRM" }
-  | { type: "VOICE_CONFIRMATION"; phrase: string }
   | {
       type: "CONFIRM_SUCCEEDED";
       answer?: ConfirmedAnswer;
@@ -506,6 +509,21 @@ function matchesReview(
   );
 }
 
+function pendingRevision(
+  context: WorkspaceContext,
+  id: string,
+  persisted = false,
+) {
+  const approved = context.confirmedAnswers[id];
+  if (!approved || (approved.pending && !persisted)) return {};
+  return {
+    confirmedAnswers: {
+      ...context.confirmedAnswers,
+      [id]: { ...approved, pending: true, pendingLocalOnly: !persisted },
+    },
+  };
+}
+
 const reviewVoiceControls = {
   MICROPHONE_UNAVAILABLE: { actions: "setMicrophoneUnavailable" },
   VOICE_DISCONNECTED: { actions: "setVoiceDisconnected" },
@@ -540,10 +558,6 @@ export const workspaceMachine = setup({
     cameFromGuided: ({ context }) => context.path === "guided",
     reportedVoiceIsReady: ({ event }) =>
       event.type === "VOICE_STATE_CHANGED" && event.state === "ready",
-    hasCurrentExactVoiceConfirmation: ({ context, event }) =>
-      event.type === "VOICE_CONFIRMATION" &&
-      isCanonicalVoiceConfirmation(event.phrase) &&
-      matchesReview(context),
   },
   actions: {
     loadFixtureScenario: assign(({ event }) =>
@@ -707,6 +721,7 @@ export const workspaceMachine = setup({
         (priorDraft?.localRevision ?? 0) + (changed ? 1 : 0);
       return {
         candidate,
+        ...(changed ? pendingRevision(context, question.id) : {}),
         drafts: {
           ...context.drafts,
           [question.id]: {
@@ -745,6 +760,10 @@ export const workspaceMachine = setup({
         (event.contextEpoch === undefined ||
           context.contextEpoch === event.contextEpoch);
       return {
+        ...(event.candidate.id !==
+        context.confirmedAnswers[questionId]?.candidateId
+          ? pendingRevision(context, questionId, true)
+          : {}),
         assignment: context.assignment
           ? { ...context.assignment, version: event.version }
           : null,
@@ -783,6 +802,7 @@ export const workspaceMachine = setup({
       const priorDraft = context.drafts[question.id];
       return {
         candidate,
+        ...pendingRevision(context, question.id),
         drafts: {
           ...context.drafts,
           [question.id]: {
@@ -804,6 +824,7 @@ export const workspaceMachine = setup({
     appendStudentTurn: assign(({ context, event }) =>
       event.type === "GUIDED_STUDENT_TURN"
         ? {
+            suggestion: null,
             guidedTurns: [
               ...context.guidedTurns,
               {
@@ -816,6 +837,7 @@ export const workspaceMachine = setup({
                 sourceTurnId: event.sourceTurnId,
                 sessionId: event.sessionId,
                 input: event.input,
+                uncertain: event.uncertain,
               },
             ],
           }
@@ -838,6 +860,18 @@ export const workspaceMachine = setup({
               },
             ],
             voiceState: "ready" as const,
+          }
+        : {},
+    ),
+    showAlternative: assign(({ context, event }) =>
+      event.type === "DRAFT_ALTERNATIVE" && context.assignment
+        ? {
+            suggestion: candidateFor(
+              context.assignment.questions[context.activeQuestionIndex].id,
+              event.text,
+              "student_verbatim",
+              1,
+            ),
           }
         : {},
     ),
@@ -897,7 +931,13 @@ export const workspaceMachine = setup({
         ? { review: createReview(context, context.candidate), error: null }
         : {},
     ),
-    clearReview: assign({ review: () => null, error: () => null }),
+    clearReview: assign({
+      review: () => null,
+      suggestion: () => null,
+      originalCandidate: () => null,
+      rephraseId: () => null,
+      error: () => null,
+    }),
     confirmCurrentAnswer: assign(({ context, event }) => {
       const candidate = context.candidate;
       const question =
@@ -915,6 +955,7 @@ export const workspaceMachine = setup({
               placement: question.placement,
             };
       return {
+        review: null,
         confirmedAnswers: {
           ...context.confirmedAnswers,
           [question.id]: confirmed,
@@ -1005,6 +1046,24 @@ export const workspaceMachine = setup({
       if (index < 0 || !answer) return {};
       return {
         activeQuestionIndex: index,
+        confirmedAnswers: {
+          ...context.confirmedAnswers,
+          [event.questionId]: {
+            ...answer,
+            pending: true,
+            pendingLocalOnly: false,
+          },
+        },
+        drafts: {
+          ...context.drafts,
+          [event.questionId]: {
+            text: answer.text,
+            dirty: true,
+            localRevision:
+              (context.drafts[event.questionId]?.localRevision ?? 0) + 1,
+            origin: "student_edited" as const,
+          },
+        },
         contextEpoch:
           index === context.activeQuestionIndex
             ? context.contextEpoch
@@ -1034,6 +1093,24 @@ export const workspaceMachine = setup({
       if (index < 0 || !answer) return {};
       return {
         activeQuestionIndex: index,
+        confirmedAnswers: {
+          ...context.confirmedAnswers,
+          [event.questionId]: {
+            ...answer,
+            pending: true,
+            pendingLocalOnly: false,
+          },
+        },
+        drafts: {
+          ...context.drafts,
+          [event.questionId]: {
+            text: answer.text,
+            dirty: true,
+            localRevision:
+              (context.drafts[event.questionId]?.localRevision ?? 0) + 1,
+            origin: "student_edited" as const,
+          },
+        },
         contextEpoch:
           index === context.activeQuestionIndex
             ? context.contextEpoch
@@ -1109,6 +1186,7 @@ export const workspaceMachine = setup({
     })),
     openReviewRoute: assign(({ context }) => ({
       ...context,
+      review: null,
       error: null,
     })),
     openExportRoute: assign(({ context }) => ({
@@ -1220,6 +1298,8 @@ export const workspaceMachine = setup({
       on: {
         CHOOSE_DIRECT: { target: "direct.ready", actions: "chooseDirect" },
         CHOOSE_GUIDED: { target: "guided.ready", actions: "chooseGuided" },
+        DRAFT_ALTERNATIVE: { actions: "showAlternative" },
+        DISMISS_ALTERNATIVE: { actions: assign({ suggestion: () => null }) },
         VOICE_START: { actions: "setVoiceListening" },
         VOICE_CAPTURED: { actions: "captureVoiceCandidate" },
         VOICE_STATE_CHANGED: { actions: "setReportedVoiceState" },
@@ -1236,6 +1316,7 @@ export const workspaceMachine = setup({
         CONTINUE_BY_TYPING: { actions: "setVoiceReady" },
         TOGGLE_MUTE: { actions: "toggleMute" },
         INTERRUPT: { actions: "setVoiceInterrupted" },
+        REPHRASE_READY: { target: "comparison", actions: "setRephrase" },
         REQUEST_REPHRASE: {
           guard: "hasCandidate",
           target: "rephrasing",
@@ -1502,10 +1583,6 @@ export const workspaceMachine = setup({
           { target: "conversation", actions: "clearReview" },
         ],
         CONFIRM: { guard: "hasCurrentReview", target: "confirming" },
-        VOICE_CONFIRMATION: {
-          guard: "hasCurrentExactVoiceConfirmation",
-          target: "confirming",
-        },
       },
     },
     confirming: {

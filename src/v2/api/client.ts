@@ -19,7 +19,9 @@ export type ApiRevision = ApiSchemas["BeginRevisionResponse"];
 export type ApiExport = ApiSchemas["ExportResponse"];
 export type ApiRephrase = ApiSchemas["RephraseResponse"];
 export type ApiRealtimeCredential = ApiSchemas["RealtimeCredentialResponse"];
-export type ApiGuidanceRequest = ApiSchemas["GuidanceRequest"];
+export type TutorState = ApiSchemas["TutorState"];
+export type TutorTurn = ApiSchemas["TutorTurn"];
+export type TutorTurnResult = ApiSchemas["TutorTurnResult"];
 export type ApiQuestionSetup = ApiSchemas["QuestionSetupResponse"];
 export type ApiQuestionBlocks = ApiSchemas["QuestionBlocksResponse"];
 export type ApiQuestionSelectionPreview =
@@ -51,17 +53,47 @@ const fallbackError: RecoverableError = {
   recoverable: true,
 };
 
-export function checkGuidance(
-  assignmentId: string,
-  questionId: string,
-  body: ApiGuidanceRequest,
+const assignmentPath = (id: string) =>
+  `/api/v2/assignments/${encodeURIComponent(id)}`;
+const questionPath = (id: string, question: string) =>
+  `${assignmentPath(id)}/questions/${encodeURIComponent(question)}`;
+export const tutorState = (id: string) =>
+  requestJson<TutorState>(`${assignmentPath(id)}/tutor-state`);
+export const activateTutor = (
+  id: string,
+  q: string,
+  body: ApiSchemas["TutorActivation"],
+) =>
+  requestJson<TutorState>(`${questionPath(id, q)}/tutor-context`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+export const cancelTutor = (
+  id: string,
+  q: string,
+  body: ApiSchemas["TutorCancel"],
+) =>
+  requestJson<TutorState>(`${questionPath(id, q)}/tutor-context/cancel`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    keepalive: true,
+  });
+export const endTutorSession = (id: string, body: ApiSchemas["EndSession"]) =>
+  requestJson<TutorState>(`${assignmentPath(id)}/tutor-session/end`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+export const submitTutorTurn = (
+  id: string,
+  q: string,
+  body: TutorTurn,
   signal: AbortSignal,
-) {
-  return requestJson<ApiSchemas["GuidanceResponse"]>(
-    `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/guidance`,
-    { method: "POST", body: JSON.stringify(body), signal },
-  );
-}
+) =>
+  requestJson<TutorTurnResult>(`${questionPath(id, q)}/tutor-turns`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    signal,
+  });
 
 async function requestJson<T>(
   input: string,
@@ -72,6 +104,7 @@ async function requestJson<T>(
     response = await fetch(input, {
       ...init,
       credentials: "same-origin",
+      cache: "no-store",
       headers:
         init.body instanceof FormData
           ? init.headers
@@ -102,8 +135,9 @@ async function requestJson<T>(
     }
     throw new ClarosApiError(fallbackError, response.status);
   }
-  if (payload === null)
-    throw new ClarosApiError(fallbackError, response.status);
+  // A truncated successful response is ambiguous, like losing the connection.
+  // Only idempotent, receipt-bound commands opt into exact-payload recovery.
+  if (payload === null) throw new ClarosApiError(fallbackError, 0);
   return payload as T;
 }
 
@@ -116,6 +150,7 @@ export const mapCandidate = (candidate: ApiCandidate): Candidate => ({
   questionId: candidate.question_id,
   text: candidate.text,
   origin: candidate.origin,
+  provenance: candidate.provenance,
 });
 
 const mapConfirmedAnswer = (
@@ -125,6 +160,10 @@ const mapConfirmedAnswer = (
   revision: answer.revision,
   text: answer.exact_text,
   origin: answer.origin,
+  provenance: answer.provenance,
+  confirmationId: answer.confirmation_id ?? undefined,
+  candidateId: answer.candidate_id,
+  candidateVersion: answer.candidate_version,
   placement: answer.placement,
 });
 
@@ -157,7 +196,19 @@ export function mapAssignment(payload: ApiAssignment): HydratedAssignment {
       confirmedAnswers[question.question_id] = mapConfirmedAnswer(
         question.confirmed_answer,
       );
-    } else if (question.candidate?.question_id === question.question_id) {
+      if (
+        question.revision_pending ||
+        (question.candidate &&
+          question.candidate.candidate_id !==
+            question.confirmed_answer.candidate_id)
+      )
+        confirmedAnswers[question.question_id].pending = true;
+    }
+    if (
+      question.candidate?.question_id === question.question_id &&
+      (!question.confirmed_answer ||
+        confirmedAnswers[question.question_id]?.pending)
+    ) {
       drafts.push(mapCandidate(question.candidate));
     }
     return {
@@ -172,8 +223,8 @@ export function mapAssignment(payload: ApiAssignment): HydratedAssignment {
           : ("appendix" as const),
     };
   });
-  let activeQuestionIndex = questionPayloads.findIndex(
-    (question) => question.candidate && !question.confirmed_answer,
+  let activeQuestionIndex = questionPayloads.findIndex((question) =>
+    drafts.some((d) => d.questionId === question.question_id),
   );
   if (activeQuestionIndex < 0) {
     activeQuestionIndex = questionPayloads.findIndex(
@@ -303,20 +354,12 @@ export async function createCandidate(
   };
 }
 
-export const requestRephrase = (
-  assignmentId: string,
-  questionId: string,
-  body: ApiSchemas["RephraseRequest"],
-) =>
-  requestJson<ApiRephrase>(
-    `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/rephrase`,
-    { method: "POST", body: JSON.stringify(body) },
-  );
-
 export const issueRealtimeCredential = (
   body: ApiSchemas["RealtimeCredentialRequest"],
+  signal: AbortSignal,
 ) =>
   requestJson<ApiRealtimeCredential>("/api/v2/realtime/client-secret", {
+    signal,
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -352,10 +395,49 @@ export async function confirmAnswer(
   questionId: string,
   body: ApiSchemas["ConfirmRequest"],
 ): Promise<{ version: number; answer: ConfirmedAnswer }> {
-  const payload = await requestJson<ApiConfirmation>(
-    `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/confirm`,
-    { method: "POST", body: JSON.stringify(body) },
-  );
+  const submit = () =>
+    requestJson<ApiConfirmation>(
+      `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/confirm`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  // A lost response may hide a successful approval. Reuse the very same
+  // review token and version so the server can return its original receipt.
+  const payload = await submit().catch(async (error: unknown) => {
+    if (
+      !(error instanceof ClarosApiError) ||
+      (error.status !== 0 && error.status < 500)
+    )
+      throw error;
+    try {
+      return await submit();
+    } catch {
+      throw new ClarosApiError(
+        {
+          code: "confirmation_uncertain",
+          message:
+            "Claros couldn’t check whether this answer was added. Reload to check the saved answer before editing or exporting.",
+          recoverable: true,
+        },
+        0,
+      );
+    }
+  });
+  if (
+    payload.confirmed_answer.question_id !== questionId ||
+    payload.confirmed_answer.candidate_id !== body.candidate_id ||
+    payload.confirmed_answer.candidate_version !== body.candidate_version ||
+    payload.version <= body.assignment_version
+  ) {
+    throw new ClarosApiError(
+      {
+        code: "confirmation_mismatch",
+        message:
+          "Reload to check the saved answer. The confirmation didn’t match this review.",
+        recoverable: true,
+      },
+      409,
+    );
+  }
   return {
     version: payload.version,
     answer: mapConfirmedAnswer(payload.confirmed_answer),
@@ -366,12 +448,16 @@ export const beginRevision = (
   assignmentId: string,
   questionId: string,
   assignmentVersion: number,
+  context_epoch?: string,
 ) =>
   requestJson<ApiRevision>(
     `/api/v2/assignments/${encodeURIComponent(assignmentId)}/questions/${encodeURIComponent(questionId)}/answer`,
     {
       method: "PATCH",
-      body: JSON.stringify({ assignment_version: assignmentVersion }),
+      body: JSON.stringify({
+        assignment_version: assignmentVersion,
+        context_epoch,
+      }),
     },
   );
 
@@ -446,6 +532,8 @@ export const createExport = (
   assignmentId: string,
   assignmentVersion: number,
   idempotencyKey: string,
+  context_epoch?: string,
+  retain_confirmation_ids?: string[],
 ) =>
   requestJson<ApiExport>(
     `/api/v2/assignments/${encodeURIComponent(assignmentId)}/exports`,
@@ -454,6 +542,8 @@ export const createExport = (
       body: JSON.stringify({
         assignment_version: assignmentVersion,
         idempotency_key: idempotencyKey,
+        context_epoch,
+        retain_confirmation_ids,
       }),
     },
   );
@@ -467,3 +557,45 @@ export const getExport = (
     `/api/v2/assignments/${encodeURIComponent(assignmentId)}/exports/${encodeURIComponent(exportId)}`,
     { signal },
   );
+
+export async function* streamTutorSpeech(
+  id: string,
+  q: string,
+  body: ApiSchemas["TutorSpeech"],
+  signal: AbortSignal,
+) {
+  const response = await fetch(`${questionPath(id, q)}/tutor-speech`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok || !response.body) throw Error("Speech unavailable");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw Error("Incomplete speech");
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop()!;
+      if (pending.length > 524288) throw Error("Invalid audio");
+      for (const line of lines) {
+        const item: unknown = JSON.parse(line);
+        if (item === true) return;
+        if (typeof item !== "string" || !item || item.length > 524288)
+          throw Error("Invalid audio");
+        const data = atob(item);
+        if (data.length % 2) throw Error("Invalid samples");
+        yield Uint8Array.from(data, (c) => c.charCodeAt(0));
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}

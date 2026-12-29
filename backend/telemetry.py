@@ -10,6 +10,9 @@ from time import perf_counter
 
 from starlette.types import ASGIApp
 
+from backend.api.errors import internal_error_response
+from backend.web import SECURITY_HEADERS
+
 LOGGER = logging.getLogger("claros.operations")
 MAX_ERROR_BODY_BYTES = 4096
 MAX_DURATION_MS = 300_000.0
@@ -137,6 +140,50 @@ _ROUTES: tuple[tuple[str, re.Pattern[str], str, str, str], ...] = (
         "issue_realtime_client_secret",
         "api",
     ),
+    (
+        "GET",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/tutor-state$"),
+        "/api/v2/assignments/{assignment_id}/tutor-state",
+        "get_tutor_state",
+        "api",
+    ),
+    (
+        "POST",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/tutor-context$"),
+        "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context",
+        "activate_tutor_context",
+        "api",
+    ),
+    (
+        "POST",
+        re.compile(
+            rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/tutor-context/cancel$"
+        ),
+        "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context/cancel",
+        "cancel_tutor_context",
+        "api",
+    ),
+    (
+        "POST",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/tutor-turns$"),
+        "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-turns",
+        "create_tutor_turn",
+        "api",
+    ),
+    (
+        "POST",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/questions/{_IDENTIFIERS}/tutor-speech$"),
+        "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-speech",
+        "render_tutor_speech",
+        "api",
+    ),
+    (
+        "POST",
+        re.compile(rf"^/api/v2/assignments/{_IDENTIFIERS}/tutor-session/end$"),
+        "/api/v2/assignments/{assignment_id}/tutor-session/end",
+        "end_tutor_session",
+        "api",
+    ),
 )
 
 
@@ -184,14 +231,16 @@ class OperationalTelemetryMiddleware:
         path = str(scope.get("path", ""))
         route_template, operation, stage = _route_identity(method, path)
         started_at = perf_counter()
+        response_started = False
         status_code = 500
         captures_error_body = False
         error_body: bytearray | None = bytearray()
         forced_error_code: str | None = None
 
         async def observe_response(message: dict[str, object]) -> None:
-            nonlocal captures_error_body, error_body, status_code
+            nonlocal captures_error_body, error_body, response_started, status_code
             if message["type"] == "http.response.start":
+                response_started = True
                 status_code = int(message["status"])
                 headers = message.get("headers", [])
                 content_types = [
@@ -220,7 +269,8 @@ class OperationalTelemetryMiddleware:
             forced_error_code = "internal_error"
             status_code = 500
             error_body = None
-            raise
+            if path != "/api/v2" and not path.startswith("/api/v2/"):
+                raise
         finally:
             elapsed_ms = min(max((perf_counter() - started_at) * 1000, 0.0), MAX_DURATION_MS)
             error_code = forced_error_code or _extract_error_code(
@@ -237,3 +287,13 @@ class OperationalTelemetryMiddleware:
                 "status": status_code,
             }
             LOGGER.info(json.dumps(event, separators=(",", ":"), sort_keys=True))
+
+        # Starlette re-raises unexpected errors to the server even after rendering
+        # its 500 handler. End the original exception context before doing I/O or
+        # signaling an interrupted stream, so server logs cannot include its text.
+        if forced_error_code:
+            if response_started:
+                raise RuntimeError("The API response was interrupted.")
+            response = internal_error_response()
+            response.headers.update(SECURITY_HEADERS)
+            await response(scope, receive, send)

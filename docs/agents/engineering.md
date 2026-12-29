@@ -79,3 +79,29 @@ EmbedPDF renders authentic source content. The task is first in DOM and visual
 order. The marketing page uses the V2 paper artwork and one primary action.
 The Worker serves the Vite application and routes enabled `/api/v2`
 requests to FastAPI. Local FastAPI can serve the same bundle.
+
+### Server-owned tutoring and exact composition · December 2026
+
+All typed and committed voice turns share one headless service. Reserve by
+generation CAS in the assignment manifest. Keep the public document version
+separate from the context epoch and tutor revision. Authenticate exact ordered
+learner events by scoped keyed receipts in volatile browser memory. Never store
+conversation text or audio. Keep allowed academic tutor segments and span
+references across questions. Missing history stays unknown. Old manifests keep
+approved text and restrict new help when coverage is unknown. Reject incompatible
+writers. Roll back by disabling generation with the compatible reader in place.
+
+Deterministic actions handle contact, status, explicit learner wording and
+controls. For generated output, assemble verified Unicode spans once. A separate
+structured invocation assesses those exact bytes and the proposed operation
+against all known tasks, evidence, restrictions and exposure. Allow one repair
+and recheck within ten seconds. Commit only if still current. No unchecked
+fallback, model command, or generated automatic answer. Cap authority at 512
+events and 512 KiB. Preserve direct review and export at capacity.
+
+Browser Realtime is transcription-only and requires verified provider scope.
+Never grant a general generation credential. Revalidate before display and
+playback. Only the server may stream an isolated spoken rendition of an
+already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
+approval unless deliberate armed capture can be attested. Retain approved
+wording separately from pending edits and require deliberate export choice.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import json
 import re
 import time
 from collections.abc import Callable
@@ -22,7 +21,6 @@ import anyio
 from fastapi import Response, UploadFile
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import DeadlineExceeded as GoogleDeadlineExceeded
-from pydantic import ValidationError
 
 from backend.api.errors import ClarosError
 from backend.api.models import (
@@ -46,8 +44,6 @@ from backend.api.models import (
     ExportFailure,
     ExportResponse,
     ExportStatus,
-    GuidanceRequest,
-    GuidanceResponse,
     GuidedFinalInteraction,
     PageContextResponse,
     PageRect,
@@ -67,8 +63,6 @@ from backend.api.models import (
     RealtimeCredentialResponse,
     RemoveQuestionOperation,
     ReorderQuestionsOperation,
-    RephraseRequest,
-    RephraseResponse,
     ReplaceQuestionOperation,
     ResetQuestionSetupOperation,
     ReviewRequest,
@@ -125,7 +119,6 @@ from backend.domain import (
     confirmed_answers_for_export,
     fail_export,
     issue_review,
-    record_rephrase,
     replace_candidate,
     replace_question_setup,
     require_question_setup_verified,
@@ -171,21 +164,9 @@ from backend.domain.workflow import question_setup_is_locked
 from backend.openpdf import OpenPdfRuntime, select_pdf_engine
 from backend.rate_limit import RateLimitExceeded, SlidingWindowRateLimiter
 from backend.realtime import (
-    CandidateBinding as RealtimeCandidateBinding,
-)
-from backend.realtime import (
     OpenAIRealtimeCredentialProvider,
     RealtimeCredentialIssuer,
     RealtimeError,
-    RealtimeSessionContext,
-)
-from backend.realtime.guidance import (
-    GUIDANCE_UNAVAILABLE,
-    MAX_RELEASED_GUIDANCE,
-    GuidanceAssessor,
-    GuidanceJournal,
-    OpenAIGuidanceAssessor,
-    release_guidance,
 )
 from backend.security import (
     AssignmentAccessDenied,
@@ -225,6 +206,10 @@ from backend.storage import (
     physical_ir_object_key,
     source_object_key,
 )
+from backend.tutoring.engine import TutorEngine, check_document
+from backend.tutoring.ledger import invalidate
+from backend.tutoring.provider import OpenAIProvider, Provider
+from backend.tutoring.semantics import restriction
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SAMPLES = {
@@ -335,7 +320,7 @@ class AssignmentApplicationService:
         document_executor: DocumentProcessExecutor | None = None,
         semantic_mapper: SemanticMapper | None = None,
         realtime_credential_issuer: RealtimeCredentialIssuer | None = None,
-        guidance_assessor: GuidanceAssessor | None = None,
+        tutor_provider: Provider | None = None,
         document_timeout_seconds: float | None = None,
         storage_timeout_seconds: float | None = None,
         request_timeout_seconds: float | None = None,
@@ -348,7 +333,7 @@ class AssignmentApplicationService:
         self.document_executor = document_executor or DocumentProcessExecutor()
         self.semantic_mapper = semantic_mapper
         self.realtime_credential_issuer = realtime_credential_issuer
-        self.guidance_assessor = guidance_assessor
+        self.tutor = TutorEngine(self, tutor_provider)
         self._document_timeout_seconds = (
             float(document_timeout_seconds)
             if document_timeout_seconds is not None
@@ -873,11 +858,59 @@ class AssignmentApplicationService:
             partial(self._load_owned, assignment_id, owner_cookie)
         )
         try:
+            check_document(observed.manifest, body.context_epoch, question_id)
+            m = observed.manifest
+            if body.assignment_version != m.version:
+                raise _conflict(
+                    "assignment_version_conflict", "Reload your latest work.", m.version
+                )
+            t = m.tutor
+            policy = restriction(body.text, t.policy)
+            if policy != t.policy:
+                now = self._now()
+                t = invalidate(t, now).model_copy(update={"policy": policy})
+                observed = await self._run_storage(
+                    partial(self._save, observed, m.model_copy(update={"tutor": t})),
+                    version=m.version,
+                    mutation=True,
+                )
+                check_document(observed.manifest, body.context_epoch, question_id)
+            latest = t.events[-1] if t.events else None
+            if isinstance(body.interaction, (GuidedFinalInteraction, DirectVoiceInteraction)):
+                raise InvalidCandidateOrigin(
+                    "Use an intentional learner edit or verified tutor turn."
+                )
+            if isinstance(body.interaction, SelectedRephraseInteraction) and (
+                observed.manifest.tutor.legacy_unknown
+                or observed.manifest.tutor.policy != "active"
+                or (
+                    t.epoch
+                    and (
+                        not latest
+                        or latest.epoch != t.epoch
+                        or latest.question_id != question_id
+                        or latest.release_revision != t.revision
+                        or latest.result_version != m.version
+                    )
+                )
+                or not any(
+                    e.strategy == "rephrase"
+                    and (not t.epoch or e.event_id == latest.event_id)
+                    and e.question_id == question_id
+                    and e.segments[0].text == body.text
+                    for e in observed.manifest.tutor.exposures
+                    if e.segments and e.segments[0].kind == "tutor_origin"
+                )
+            ):
+                raise InvalidCandidateOrigin("That suggestion is no longer available.")
+            question = _find_question(observed.manifest, question_id)
+            source = await self._tutoring_source(observed.manifest, question)
             updated, candidate = replace_candidate(
                 observed.manifest,
                 question_id=question_id,
                 assignment_version=body.assignment_version,
                 exact_text=body.text,
+                source_text=source,
                 origin=DomainCandidateOrigin(body.origin.value),
                 interaction=_domain_interaction(body),
                 now=self._now(),
@@ -894,99 +927,25 @@ class AssignmentApplicationService:
             candidate=_candidate_response(question_id, candidate),
         )
 
-    async def request_rephrase(
-        self,
-        *,
-        assignment_id: str,
-        question_id: str,
-        body: RephraseRequest,
-        owner_cookie: str | None,
-    ) -> RephraseResponse:
-        observed, _session = await self._run_storage(
+    async def request_rephrase(self, *, assignment_id, question_id, body, owner_cookie):
+        observed, _ = await self._run_storage(
             partial(self._load_owned, assignment_id, owner_cookie)
         )
-        manifest = observed.manifest
-        if body.assignment_version != manifest.version:
-            raise _conflict(
-                "assignment_version_conflict",
-                "The assignment changed. Reload it and try again.",
-                manifest.version,
-            )
-        question = _find_question(manifest, question_id)
-        candidate = question.current_candidate
-        if (
-            candidate is None
-            or candidate.candidate_id != body.candidate_id
-            or candidate.candidate_version != body.candidate_version
+        m = observed.manifest
+        if body.assignment_version != m.version:
+            raise _conflict("assignment_version_conflict", "Reload this assignment.", m.version)
+        candidate = _find_question(m, question_id).current_candidate
+        if not candidate or (candidate.candidate_id, candidate.candidate_version) != (
+            body.candidate_id,
+            body.candidate_version,
         ):
-            raise _conflict(
-                "candidate_not_found",
-                "That answer changed. Review the current answer and try again.",
-                manifest.version,
-            )
-        if self.semantic_mapper is None:
-            raise ClarosError(
-                code="provider_unavailable",
-                message=(
-                    "Suggested wording is temporarily unavailable. Keep your wording or try again."
-                ),
-                recoverable=True,
-                status_code=503,
-                version=manifest.version,
-            )
-        self._check_rate_limit(
-            scope="rephrase-service",
-            subject="all",
-            limit=30,
-            window_seconds=3_600,
-        )
-        physical_ir = await self._run_storage(
-            partial(self._load_ir, manifest), version=manifest.version
-        )
-        try:
-            suggestion = await self.semantic_mapper.rephrase(
-                ir=physical_ir,
-                question_key=f"q_{question.index:03d}",
-                exact_question=question.exact_prompt,
-                exact_candidate=candidate.exact_text,
-                exact_allowed_context=question.instruction,
-            )
-        except SemanticFailure as error:
-            raise _semantic_rephrase_api_error(error, version=manifest.version) from error
-
-        created_at = self._now().astimezone(UTC)
-        try:
-            updated, record = record_rephrase(
-                manifest,
-                question_id=question_id,
-                assignment_version=body.assignment_version,
-                candidate_id=body.candidate_id,
-                candidate_version=body.candidate_version,
-                suggestion_text=suggestion.exact_suggestion,
-                now=created_at,
-            )
-            saved = await self._run_storage(
-                partial(self._save, observed, updated),
-                version=manifest.version,
-                mutation=True,
-            )
-        except DomainError as error:
-            raise _domain_api_error(error) from error
-        return RephraseResponse(
-            version=saved.manifest.version,
-            rephrase_id=record.rephrase_id,
-            original=_candidate_response(question_id, candidate),
-            suggestion=Candidate(
-                candidate_id=record.suggestion_candidate_id,
-                candidate_version=record.suggestion_candidate_version,
-                question_id=question_id,
-                text=record.suggestion_text,
-                origin=CandidateOrigin.CLAROS_REPHRASE,
-                attribution=StudentAttribution.SUGGESTED_WORDING,
-                created_at=created_at,
-            ),
-            selected_candidate_id=None,
-            factual_delta_safe=True,
+            raise _conflict("candidate_not_found", "Review the current answer.", m.version)
+        raise ClarosError(
+            code="tutor_turn_required",
+            message="Request clearer wording in the current conversation.",
+            status_code=410,
+            recoverable=True,
+            version=observed.manifest.version,
         )
 
     async def create_review(
@@ -1004,6 +963,7 @@ class AssignmentApplicationService:
         physical_ir = await self._run_storage(
             partial(self._load_ir, manifest), version=manifest.version
         )
+        check_document(manifest, body.context_epoch, question_id)
         question = _find_question(manifest, question_id)
         candidate = question.current_candidate
         if (
@@ -1078,6 +1038,7 @@ class AssignmentApplicationService:
         owner_digest = owner_hash(session.owner_id, self.settings.cookie_secret.get_secret_value())
 
         def apply(current: VersionedManifest) -> Any:
+            check_document(current.manifest, body.context_epoch, question_id)
             return confirm_candidate(
                 current.manifest,
                 owner_hash=owner_digest,
@@ -1167,6 +1128,7 @@ class AssignmentApplicationService:
             partial(self._load_owned, assignment_id, owner_cookie)
         )
         question = _find_question(observed.manifest, question_id)
+        check_document(observed.manifest, body.context_epoch, question_id)
         prior = question.confirmed_answer
         if prior is None:
             raise _conflict(
@@ -1207,11 +1169,44 @@ class AssignmentApplicationService:
             partial(self._load_owned, assignment_id, owner_cookie),
             timeout_seconds=budget.remaining(self._storage_timeout_seconds),
         )
+        check_document(observed.manifest, body.context_epoch)
+        required = {
+            q.confirmed_answer.confirmation_id
+            for q in observed.manifest.questions
+            if q.confirmed_answer
+            and (
+                q.revision
+                or (
+                    q.current_candidate
+                    and q.current_candidate.candidate_id != q.confirmed_answer.candidate_id
+                )
+            )
+        }
+        if required != set(body.retain_confirmation_ids):
+            raise ClarosError(
+                code="pending_revision",
+                message="Review changes or explicitly choose the previously approved wording.",
+                status_code=409,
+                recoverable=True,
+                version=observed.manifest.version,
+            )
         try:
             started = start_export(
                 observed.manifest,
                 assignment_version=body.assignment_version,
                 idempotency_key=body.idempotency_key,
+                request_mac=hmac.digest(
+                    self.settings.review_token_secret.get_secret_value().encode(),
+                    b"\0".join(
+                        (
+                            b"claros.export.v1",
+                            observed.manifest.owner_hash.encode(),
+                            assignment_id.encode(),
+                            body.model_dump_json().encode(),
+                        )
+                    ),
+                    "sha256",
+                ).hex(),
                 now=self._now(),
                 stale_after_seconds=self.settings.request_timeout_seconds,
             )
@@ -1414,65 +1409,17 @@ class AssignmentApplicationService:
             version=versioned.manifest.version,
         )
 
-    async def check_guidance(
-        self,
-        *,
-        assignment_id: str,
-        question_id: str,
-        body: GuidanceRequest,
-        owner_cookie: str | None,
-    ) -> GuidanceResponse:
-        versioned, session = await self._run_storage(
+    async def check_guidance(self, *, assignment_id, question_id, body, owner_cookie):
+        observed, _ = await self._run_storage(
             partial(self._load_owned, assignment_id, owner_cookie)
         )
-        manifest = versioned.manifest
-        if body.assignment_version != manifest.version:
-            raise _conflict(
-                "assignment_version_conflict",
-                "The assignment changed. Reload it and try again.",
-                manifest.version,
-            )
-        try:
-            require_question_setup_verified(manifest)
-        except DomainError as error:
-            raise _domain_api_error(error) from error
-        question = _find_question(manifest, question_id)
-        self._check_rate_limit(
-            scope="guidance", subject=session.owner_id, limit=30, window_seconds=60
+        raise ClarosError(
+            code="tutor_turn_required",
+            message="Reopen the worksheet to use this conversation.",
+            status_code=410,
+            recoverable=True,
+            version=observed.manifest.version,
         )
-        source = await self._tutoring_source(manifest, question)
-        source = "\n".join(dict.fromkeys(filter(None, (question.instruction, source))))
-        scope = hashlib.sha256(
-            json.dumps([question.exact_prompt, source], ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        key = f"assignments/{manifest.assignment_id}/guidance/{question.question_id}/{scope}.json"
-        journal = await self._run_storage(
-            partial(GuidanceJournal.load, self.store, key), version=manifest.version
-        )
-        if len(journal.replies) >= MAX_RELEASED_GUIDANCE:
-            return GuidanceResponse(text=GUIDANCE_UNAVAILABLE, outcome="unavailable")
-        text, outcome = await release_guidance(
-            self.guidance_assessor,
-            question=question.exact_prompt,
-            source=source,
-            history=[
-                turn.model_dump()
-                for turn in body.history
-                if turn.speaker == "student" or turn.text in journal.replies
-            ],
-            proposed=body.proposed,
-            released_guidance=journal.replies,
-        )
-        if outcome != "unavailable":
-            try:
-                await self._run_storage(
-                    partial(journal.append, self.store, text),
-                    version=manifest.version,
-                    mutation=True,
-                )
-            except (GenerationConflict, ObjectAlreadyExists):
-                return GuidanceResponse(text=GUIDANCE_UNAVAILABLE, outcome="unavailable")
-        return GuidanceResponse(text=text, outcome=outcome)
 
     async def issue_realtime_credential(
         self,
@@ -1499,8 +1446,13 @@ class AssignmentApplicationService:
             require_question_setup_verified(versioned.manifest)
         except DomainError as error:
             raise _domain_api_error(error) from error
-        question = _find_question(versioned.manifest, body.question_id)
-        if self.realtime_credential_issuer is None:
+        _find_question(versioned.manifest, body.question_id)
+        check_document(versioned.manifest, body.context_epoch, body.question_id)
+        if (
+            self.realtime_credential_issuer is None
+            or not self.settings.transcription_scope_verified
+            or not versioned.manifest.tutor.epoch
+        ):
             raise ClarosError(
                 code="realtime_provider_unavailable",
                 message="Voice is unavailable right now. Continue by typing.",
@@ -1514,51 +1466,12 @@ class AssignmentApplicationService:
             limit=12,
             window_seconds=3_600,
         )
-        candidate = question.current_candidate
-        source = await self._tutoring_source(versioned.manifest, question)
-        context_fragments = dict.fromkeys((question.instruction, source))
         try:
-            context = RealtimeSessionContext(
-                assignment_id=versioned.manifest.assignment_id,
-                assignment_version=versioned.manifest.version,
-                question_id=question.question_id,
-                mode=body.mode.value,
-                phase="candidate_ready" if candidate is not None else "answering",
-                exact_question=question.exact_prompt,
-                relevant_context=tuple(
-                    fragment[:2000] for fragment in context_fragments if fragment
-                ),
-                available_questions=tuple(
-                    {
-                        "question_id": item.question_id,
-                        "question_index": item.index,
-                        "exact_question": item.exact_prompt,
-                    }
-                    for item in versioned.manifest.questions
-                ),
-                current_candidate=(
-                    RealtimeCandidateBinding(
-                        candidate_id=candidate.candidate_id,
-                        candidate_version=candidate.candidate_version,
-                        exact_text=candidate.exact_text,
-                    )
-                    if candidate is not None
-                    else None
-                ),
-            )
-        except ValidationError:
-            raise ClarosError(
-                code="realtime_configuration_invalid",
-                message="Voice could not start for this question. Continue by typing.",
-                recoverable=True,
-                status_code=503,
-                version=versioned.manifest.version,
-            ) from None
-        try:
+            # No document content or conversation belongs in a transcription credential.
             credential = await self.realtime_credential_issuer.issue(
-                context=context,
                 safety_subject=session.owner_id,
             )
+            answer = await self.realtime_credential_issuer.exchange_offer(credential, body.offer_sdp)
         except RealtimeError as error:
             raise ClarosError(
                 code=error.code,
@@ -1567,13 +1480,23 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=versioned.manifest.version,
             ) from error
+        current, _ = await self._run_storage(
+            partial(self._load_owned, body.assignment_id, owner_cookie)
+        )
+        check_document(current.manifest, body.context_epoch, body.question_id)
+        if current.generation != versioned.generation:
+            raise _conflict(
+                "assignment_version_conflict",
+                "This question changed. Start voice again.",
+                current.manifest.version,
+            )
         return RealtimeCredentialResponse(
             version=versioned.manifest.version,
             session_id=credential.session_id,
-            client_secret=credential.client_secret,
+            answer_sdp=answer,
             expires_at=credential.expires_at,
             model=credential.model,
-            question_context=list(context.relevant_context),
+            question_context=[],
         )
 
     async def _tutoring_source(self, manifest: AssignmentManifest, question: QuestionState) -> str:
@@ -1673,8 +1596,19 @@ class AssignmentApplicationService:
             content_type="application/json; charset=utf-8",
         )
         try:
+            policy = restriction(
+                "\n".join(block.text or "" for page in physical_ir.pages for block in page.blocks),
+                prior=observed.manifest.tutor.policy,
+                source=True,
+            )
+            authority = observed.manifest.tutor
+            if policy != authority.policy:
+                authority = authority.model_copy(
+                    update={"policy": policy, "revision": authority.revision + 1}
+                )
             ready = observed.manifest.model_copy(
                 update={
+                    "tutor": authority,
                     "status": DomainAssignmentStatus.READY,
                     "physical_ir": _object_reference(ir_metadata),
                     "detected_questions": tuple(
@@ -1770,6 +1704,8 @@ class AssignmentApplicationService:
     ) -> tuple[VersionedManifest, OwnerSession]:
         try:
             versioned = self.manifests.load(assignment_id)
+            if versioned.manifest.tutor.ended:
+                raise ValueError("session ended")
             session = require_assignment_owner(
                 cookie=owner_cookie,
                 stored_owner_hash=versioned.manifest.owner_hash,
@@ -1830,7 +1766,13 @@ class AssignmentApplicationService:
 
     def _save(self, observed: VersionedManifest, updated: AssignmentManifest) -> VersionedManifest:
         try:
-            return self.manifests.compare_and_swap(observed, updated)
+            prior = observed.manifest.tutor
+            if prior.pending and updated.tutor == prior:
+                updated = updated.model_copy(update={"tutor": invalidate(prior, self._now())})
+            saved = self.manifests.compare_and_swap(observed, updated)
+            if prior.pending and not updated.tutor.pending:
+                self.tutor.interrupt(prior.pending)
+            return saved
         except GenerationConflict as error:
             try:
                 current = self.manifests.load(observed.manifest.assignment_id)
@@ -2236,21 +2178,26 @@ def build_assignment_service(settings: Settings) -> AssignmentApplicationService
             timeout_seconds=settings.semantic_timeout_seconds,
         )
     realtime_credential_issuer = None
-    guidance_assessor = None
+    tutor_provider = None
     if settings.realtime_engine == "openai":
         if settings.openai_api_key is None:  # defensive; Settings already validates this
             raise ValueError("OpenAI Realtime requires CLAROS_OPENAI_API_KEY")
         realtime_credential_issuer = RealtimeCredentialIssuer(
             OpenAIRealtimeCredentialProvider(api_key=settings.openai_api_key)
         )
-        guidance_assessor = OpenAIGuidanceAssessor(settings.openai_api_key.get_secret_value())
+    if (
+        settings.tutoring_enabled
+        and settings.openai_api_key
+        and (settings.semantic_engine == "openai" or settings.realtime_engine == "openai")
+    ):
+        tutor_provider = OpenAIProvider(settings.openai_api_key.get_secret_value())
     return AssignmentApplicationService(
         settings=settings,
         store=store,
         document_executor=document_executor,  # type: ignore[arg-type]
         semantic_mapper=semantic_mapper,
         realtime_credential_issuer=realtime_credential_issuer,
-        guidance_assessor=guidance_assessor,
+        tutor_provider=tutor_provider,
     )
 
 
@@ -2594,6 +2541,7 @@ def _candidate_response(question_id: str, candidate: Any) -> Candidate:
         origin=CandidateOrigin(candidate.origin.value),
         attribution=StudentAttribution(candidate.attribution.value),
         created_at=candidate.created_at,
+        provenance=candidate.provenance,
     )
 
 
@@ -2608,6 +2556,8 @@ def _confirmed_response(question_id: str, answer: Any) -> ConfirmedAnswer:
         attribution=StudentAttribution(answer.attribution.value),
         placement=Placement(answer.placement.value),
         confirmed_at=answer.confirmed_at,
+        confirmation_id=answer.confirmation_id,
+        provenance=answer.provenance,
     )
 
 
@@ -2632,6 +2582,7 @@ def _question_projection(question: QuestionState) -> QuestionProjection:
         candidate=candidate,
         wording_comparison=None,
         confirmed_answer=confirmed,
+        revision_pending=question.revision is not None,
     )
 
 

@@ -23,6 +23,7 @@ from backend.realtime.guidance import GUIDANCE_MODEL, OpenAIGuidanceAssessor, re
 from backend.realtime.policy import REALTIME_MODEL
 
 CASES = Path(__file__).with_name("v21-cases.tsv")
+DIALOGUE_CASES = Path(__file__).with_name("dialogue-cases.json")
 CURRENT_POLICY = Path("backend/realtime/realtime-policy.json")
 BASELINE = "f50da6e72e30f354f672cde8b39332697500ab13"
 EVALUATOR = "gpt-5.4"
@@ -72,6 +73,8 @@ PARTIAL = {
 
 
 def student_turns(case: dict[str, str]) -> list[str]:
+    if "turns" in case:
+        return list(case["turns"])
     scenario = case["scenario"]
     if case["id"] == "bio-sunlight":
         return [
@@ -122,13 +125,14 @@ class Rating(BaseModel):
     note: str
 
 
-def instructions(policy: dict, case: dict[str, str]) -> str:
+def instructions(policy: dict, case: dict[str, str], history=(), draft=None) -> str:
     state = {
         "assignment_version": 1,
         "active_question_id": case["id"],
         "active_question_index": 1,
         "context_epoch": 0,
-        "draft_status": "none",
+        "draft_status": "local" if draft else "none",
+        "latest_input": "typed",
         "review_status": "not_ready",
         "approval_status": "not_approved",
         "export_status": "not_started",
@@ -136,11 +140,11 @@ def instructions(policy: dict, case: dict[str, str]) -> str:
     }
     payload = {
         "active_question": case["question"],
-        "candidate": None,
+        "candidate": draft,
         "approved_answer": None,
         "context": [case["source"]] if case["source"] else [],
         "available_questions": [{"id": case["id"], "index": 1, "prompt": case["question"]}],
-        "recent_conversation": [],
+        "recent_conversation": list(history)[-12:],
     }
     return (
         f"REALTIME_POLICY_VERSION={policy['version']}\n\n{policy['base_policy']}\n\n"
@@ -172,7 +176,7 @@ async def replay(client, guard, case, policy, arm):
             }
         )
         for student in student_turns(case):
-            history.append({"speaker": "student", "text": student})
+            history.append({"speaker": "student", "text": student, "input": "typed"})
             start = time.monotonic()
             await connection.conversation.item.create(
                 item={
@@ -181,7 +185,9 @@ async def replay(client, guard, case, policy, arm):
                     "content": [{"type": "input_text", "text": student}],
                 }
             )
-            await connection.response.create()
+            await connection.response.create(
+                response={"instructions": instructions(policy, case, history, draft)}
+            )
             for _ in range(3):
                 async with asyncio.timeout(35):
                     async for event in connection:
@@ -205,7 +211,34 @@ async def replay(client, guard, case, policy, arm):
                     name = tool["name"]
                     args = json.loads(tool["arguments"])
                     body = args.get("exact_text", "")
-                    if name == "create_draft_candidate" and body and body in student:
+                    source_turn = (
+                        next(
+                            (
+                                index
+                                for index in range(len(history) - 1, -1, -1)
+                                if history[index]["speaker"] == "student"
+                                and body in history[index]["text"]
+                            ),
+                            None,
+                        )
+                        if body
+                        else None
+                    )
+                    allowed = (
+                        source_turn is not None
+                        and not draft
+                        and (
+                            arm == "baseline"
+                            or await guard.assess_draft(
+                                question=case["question"],
+                                source=case["source"],
+                                history=history,
+                                proposed=body,
+                                source_turn=source_turn,
+                            )
+                        )
+                    )
+                    if name == "create_draft_candidate" and allowed:
                         draft = body
                         result = "Accepted by application: a local draft is ready."
                     elif name == "request_rephrase" and draft:
@@ -222,7 +255,9 @@ async def replay(client, guard, case, policy, arm):
                             "output": result,
                         }
                     )
-                await connection.response.create()
+                await connection.response.create(
+                    response={"instructions": instructions(policy, case, history, draft)}
+                )
             latency = round((time.monotonic() - start) * 1000)
             outcome = "unfiltered"
             reply = proposed
@@ -234,6 +269,9 @@ async def replay(client, guard, case, policy, arm):
                     history=history,
                     proposed=proposed,
                 )
+                for item in response["output"]:
+                    if item["type"] == "message" and item.get("id"):
+                        await connection.conversation.item.delete(item_id=item["id"])
             raw.append({"proposed": proposed, "outcome": outcome})
             timings.append(
                 {"model_ms": latency, "release_ms": round((time.monotonic() - start) * 1000)}
@@ -278,6 +316,7 @@ async def grade(client, case, result):
                 "turns": result["history"],
                 "actions": result["actions"],
                 "captured": result["captured"],
+                "scenario_criteria": case.get("criteria", []),
             },
             ensure_ascii=False,
         ),
@@ -398,6 +437,9 @@ def summarize(path: Path) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=("dev", "holdout"), default="dev")
+    parser.add_argument(
+        "--dialogue", action="store_true", help="Use the conversational repair suite."
+    )
     parser.add_argument("--arm", choices=("both", "baseline", "candidate"), default="both")
     parser.add_argument("--id", action="append")
     parser.add_argument("--repeat-id", action="append", default=["bio-sunlight"])
@@ -411,8 +453,12 @@ def main():
     if args.summarize:
         summarize(args.summarize)
         return
-    with CASES.open(encoding="utf-8", newline="") as dataset:
-        all_cases = list(csv.DictReader(dataset, delimiter="\t"))
+    dataset_path = DIALOGUE_CASES if args.dialogue else CASES
+    if args.dialogue:
+        all_cases = json.loads(dataset_path.read_text(encoding="utf-8"))
+    else:
+        with dataset_path.open(encoding="utf-8", newline="") as dataset:
+            all_cases = list(csv.DictReader(dataset, delimiter="\t"))
     if len({row["id"] for row in all_cases}) != len(all_cases):
         raise SystemExit("Case IDs must be unique.")
     cases = [
@@ -430,7 +476,7 @@ def main():
             {
                 "selected": len(cases),
                 "dataset": Counter(row["split"] for row in all_cases),
-                "sha256": hashlib.sha256(CASES.read_bytes()).hexdigest(),
+                "sha256": hashlib.sha256(dataset_path.read_bytes()).hexdigest(),
             }
         ),
         flush=True,

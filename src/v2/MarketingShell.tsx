@@ -1,6 +1,7 @@
 import { ArrowRight, Menu, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { Link } from "react-router-dom";
+import { useLayoutEffect, useRef } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Brand } from "./Brand";
 import { cn } from "./ui/cn";
 
@@ -41,6 +42,7 @@ function PrimaryLink({ className }: { className?: string }) {
 }
 
 function MobileNavigation() {
+  const navigatedToSection = useRef(false);
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
@@ -54,7 +56,13 @@ function MobileNavigation() {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgba(17,32,51,.28)] backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed inset-y-0 right-0 z-50 w-[min(88vw,360px)] border-l border-[var(--claros-line)] bg-white p-6 shadow-[-24px_0_70px_rgba(17,32,51,.14)] outline-none md:hidden">
+        <Dialog.Content
+          className="fixed inset-y-0 right-0 z-50 w-[min(88vw,360px)] border-l border-[var(--claros-line)] bg-white p-6 shadow-[-24px_0_70px_rgba(17,32,51,.14)] outline-none md:hidden"
+          onCloseAutoFocus={(event) => {
+            if (navigatedToSection.current) event.preventDefault();
+            navigatedToSection.current = false;
+          }}
+        >
           <div className="flex items-center justify-between">
             <Dialog.Title className="font-sans text-2xl font-semibold tracking-[-0.03em] text-[var(--claros-ink)]">
               Claros
@@ -74,20 +82,26 @@ function MobileNavigation() {
           </Dialog.Description>
           <nav className="mt-10 grid gap-2" aria-label="Mobile navigation">
             <Dialog.Close asChild>
-              <a
+              <Link
                 className="rounded-lg px-3 py-3 text-lg font-medium text-[var(--claros-ink)] hover:bg-[var(--claros-soft)]"
-                href="#how-it-works"
+                to="#how-it-works"
+                onClick={() => {
+                  navigatedToSection.current = true;
+                }}
               >
                 How it works
-              </a>
+              </Link>
             </Dialog.Close>
             <Dialog.Close asChild>
-              <a
+              <Link
                 className="rounded-lg px-3 py-3 text-lg font-medium text-[var(--claros-ink)] hover:bg-[var(--claros-soft)]"
-                href="#accessibility"
+                to="#accessibility"
+                onClick={() => {
+                  navigatedToSection.current = true;
+                }}
               >
                 Accessibility
-              </a>
+              </Link>
             </Dialog.Close>
             <div className="mt-4">
               <PrimaryLink />
@@ -100,6 +114,17 @@ function MobileNavigation() {
 }
 
 export default function MarketingShell() {
+  const { hash, key } = useLocation();
+  useLayoutEffect(() => {
+    const target = document.getElementById(hash.slice(1));
+    if (!target) return;
+    // After the route mounts and any mobile navigation dialog releases focus.
+    const frame = window.requestAnimationFrame(() => {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [hash, key]);
   return (
     <div className="min-h-screen bg-white text-[var(--claros-ink)]">
       <header className="mx-auto w-[92%] max-w-[1400px] border-b border-[var(--claros-line)]">
@@ -210,10 +235,18 @@ export default function MarketingShell() {
           </div>
         </section>
 
-        <section id="accessibility" className="px-5 py-8 sm:px-8 sm:py-12">
+        <section
+          id="accessibility"
+          tabIndex={-1}
+          aria-labelledby="accessibility-title"
+          className="scroll-mt-4 px-5 py-8 sm:px-8 sm:py-12"
+        >
           <div className="mx-auto grid max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] md:grid-cols-[1.12fr_1fr]">
             <div className="relative bg-[var(--claros-blue-dark)] px-6 pb-24 pt-6 text-white sm:px-9 sm:pt-9 md:pb-28 lg:px-12 lg:pt-12">
-              <h2 className="max-w-[17ch] font-sans text-3xl font-semibold leading-[1.08] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]">
+              <h2
+                id="accessibility-title"
+                className="max-w-[17ch] font-sans text-3xl font-semibold leading-[1.08] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]"
+              >
                 Speak or type at your own pace.
               </h2>
               <p className="mt-4 max-w-[44ch] text-base leading-7 text-white/90">
@@ -221,6 +254,12 @@ export default function MarketingShell() {
                 between them without losing your place.
               </p>
               <div className="mt-6 border-t border-white/30 pt-5">
+                <Link
+                  to="#pdf-support"
+                  className="inline-flex min-h-11 items-center font-semibold text-white underline underline-offset-4"
+                >
+                  Which PDFs work?
+                </Link>
                 <p className="max-w-[42ch] text-sm leading-6 text-white/90">
                   You approve the exact words that go into the new PDF. Your
                   original worksheet stays intact.
@@ -237,7 +276,11 @@ export default function MarketingShell() {
               />
             </div>
             <div className="relative flex flex-col justify-center bg-[var(--claros-blue-soft)] p-6 shadow-[0_-4px_16px_rgba(17,32,51,.12)] sm:p-9 md:shadow-[-6px_0_16px_rgba(17,32,51,.14)] lg:p-12">
-              <h3 className="text-xl font-semibold tracking-[-0.025em] lg:text-2xl">
+              <h3
+                id="pdf-support"
+                tabIndex={-1}
+                className="scroll-mt-20 text-xl font-semibold tracking-[-0.025em] lg:text-2xl"
+              >
                 Works with text-based short-answer PDFs
               </h3>
               <dl className="my-5 grid grid-cols-2 divide-x divide-[var(--claros-line-strong)] border-y border-[var(--claros-line-strong)]">

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowRight,
   CheckCircle,
@@ -20,10 +21,32 @@ import {
   type ExportResult,
   type PlacementKind,
   type RecoverableError,
+  type Provenance,
 } from "@/v2/domain/contracts";
 import styles from "./completion.module.css";
 
 type Action = () => void;
+function wordingLabel(answer: Candidate | ConfirmedAnswer) {
+  if (answer.origin === "claros_rephrase") return "Suggested wording";
+  if (answer.provenance && answer.provenance !== "learner_provided") {
+    return "Selected wording";
+  }
+  return attributionForOrigin(answer.origin);
+}
+
+function ProvenanceNotice({ provenance }: { provenance?: Provenance }) {
+  const text =
+    provenance === "tutor_origin_known"
+      ? "This answer includes wording previously supplied by Claros."
+      : provenance === "mixed"
+        ? "Some wording may match the worksheet or earlier help from Claros."
+        : provenance === "source_derived"
+          ? "This answer uses wording from the worksheet."
+          : provenance === "unknown"
+            ? "Earlier contributions could not be verified."
+            : null;
+  return text ? <p className="mt-2 text-sm font-medium">{text}</p> : null;
+}
 
 export type RephrasingStateProps = {
   candidate: Candidate;
@@ -228,13 +251,13 @@ export function ExactAnswerReview({
         Review your exact answer
       </h1>
       <p className={styles.reviewInstruction}>
-        Read every word before it reaches the worksheet.
+        Check every word. Only the “Use this exact answer” button approves it.
+        Speech alone cannot approve it.
       </p>
 
       <div className={styles.exactAnswerCard}>
-        <span className={styles.provenance}>
-          {attributionForOrigin(candidate.origin)}
-        </span>
+        <span className={styles.provenance}>{wordingLabel(candidate)}</span>
+        <ProvenanceNotice provenance={candidate.provenance} />
         <blockquote className={styles.exactText}>{candidate.text}</blockquote>
         <Button
           color="secondary"
@@ -252,7 +275,14 @@ export function ExactAnswerReview({
       <DestinationStatus placement={placement} />
 
       {error ? (
-        <StatusNotice title="The answer was not added" tone="error">
+        <StatusNotice
+          title={
+            error.code.startsWith("confirmation_")
+              ? "Check the saved answer"
+              : "The answer was not added"
+          }
+          tone="error"
+        >
           {error.message}
         </StatusNotice>
       ) : null}
@@ -368,10 +398,9 @@ export function AnswerAddedState({
 
       <div className={styles.handoff}>
         <div className={styles.handoffAnswer}>
-          <span className={styles.provenance}>
-            {attributionForOrigin(answer.origin)}
-          </span>
+          <span className={styles.provenance}>{wordingLabel(answer)}</span>
           <p>{answer.text}</p>
+          <ProvenanceNotice provenance={answer.provenance} />
         </div>
         <ArrowRight className={styles.handoffArrow} aria-hidden="true" />
         <div className={styles.handoffDestination}>
@@ -409,6 +438,7 @@ export function AnswerAddedState({
 export type WorksheetReviewProps = {
   assignment: Assignment;
   confirmedAnswers: Readonly<Record<string, ConfirmedAnswer>>;
+  drafts?: Readonly<Record<string, { text: string }>>;
   isExporting?: boolean;
   onEdit: (questionId: string) => void;
   onGoToQuestion: (questionId: string) => void;
@@ -418,12 +448,18 @@ export type WorksheetReviewProps = {
 export function WorksheetReview({
   assignment,
   confirmedAnswers,
+  drafts,
   isExporting = false,
   onEdit,
   onGoToQuestion,
   onExport,
 }: WorksheetReviewProps) {
   const answeredCount = Object.keys(confirmedAnswers).length;
+  const [retained, setRetained] = useState<string[]>([]);
+  const undecided = Object.values(confirmedAnswers).some(
+    (a) =>
+      a.pending && (!a.confirmationId || !retained.includes(a.confirmationId)),
+  );
 
   return (
     <section
@@ -458,9 +494,40 @@ export function WorksheetReview({
                 </div>
                 {answer ? (
                   <>
+                    {answer.pending ? (
+                      <strong>Approved version {answer.revision}</strong>
+                    ) : null}
                     <p className={styles.answerPreview}>{answer.text}</p>
+                    <ProvenanceNotice provenance={answer.provenance} />
+                    {answer.pending ? (
+                      <div className="mt-2">
+                        <p>Unapproved edit · excluded from the PDF</p>
+                        <p className="whitespace-pre-wrap break-words">
+                          {drafts?.[question.id]?.text ??
+                            "Edit started. Review again to change this answer."}
+                        </p>
+                        {answer.confirmationId ? (
+                          <label className="flex min-h-11 items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={retained.includes(answer.confirmationId)}
+                              onChange={(event) =>
+                                setRetained(
+                                  event.target.checked
+                                    ? [...retained, answer.confirmationId!]
+                                    : retained.filter(
+                                        (id) => id !== answer.confirmationId,
+                                      ),
+                                )
+                              }
+                            />
+                            Use approved version {answer.revision} in the PDF
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className={styles.answerMeta}>
-                      <span>{attributionForOrigin(answer.origin)}</span>
+                      <span>{wordingLabel(answer)}</span>
                       <span aria-hidden="true">·</span>
                       <span>
                         {answer.placement === "inline"
@@ -482,7 +549,7 @@ export function WorksheetReview({
                       className={styles.rowControl}
                       onPress={() => onEdit(question.id)}
                     >
-                      Edit answer
+                      {answer.pending ? "Review edit" : "Edit answer"}
                     </Button>
                   ) : (
                     <Button
@@ -511,7 +578,7 @@ export function WorksheetReview({
           size="lg"
           className={styles.control}
           iconLeading={Download02}
-          isDisabled={answeredCount === 0}
+          isDisabled={answeredCount === 0 || undecided}
           isLoading={isExporting}
           showTextWhileLoading
           onPress={onExport}
@@ -665,9 +732,7 @@ function AnswerTextCard({
     <div
       className={`${styles.answerCard}${emphasized ? ` ${styles.answerCardEmphasized}` : ""}`}
     >
-      <span className={styles.provenance}>
-        {attributionForOrigin(candidate.origin)}
-      </span>
+      <span className={styles.provenance}>{wordingLabel(candidate)}</span>
       <blockquote>{candidate.text}</blockquote>
     </div>
   );

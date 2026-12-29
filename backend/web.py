@@ -32,11 +32,15 @@ SECURITY_HEADERS = {
 }
 
 
-def _upload_too_large_response() -> JSONResponse:
+def _upload_too_large_response(*, tutoring: bool = False) -> JSONResponse:
     envelope = ErrorEnvelope(
         error=ErrorDetail(
-            code="file_too_large",
-            message="This PDF is larger than the 10 MiB limit.",
+            code="turn_too_large" if tutoring else "file_too_large",
+            message=(
+                "This conversation is too long. Use the answer editor to continue."
+                if tutoring
+                else "This PDF is larger than the 10 MiB limit."
+            ),
             recoverable=True,
         )
     )
@@ -80,17 +84,20 @@ class AssignmentUploadLimitMiddleware:
         receive: Callable[[], Awaitable[dict[str, object]]],
         send: Callable[[dict[str, object]], Awaitable[None]],
     ) -> None:
-        if not (
-            scope["type"] == "http"
-            and scope.get("method") == "POST"
-            and scope.get("path") == ASSIGNMENT_UPLOAD_PATH
+        path = str(scope.get("path", ""))
+        tutoring = path.startswith(ASSIGNMENT_UPLOAD_PATH + "/") and "/tutor-" in path
+        if (
+            scope["type"] != "http"
+            or scope.get("method") != "POST"
+            or (path != ASSIGNMENT_UPLOAD_PATH and not tutoring)
         ):
             await self.app(scope, receive, send)
             return
 
+        limit = 512 * 1024 if tutoring else self.max_body_bytes
         declared_length = _declared_content_length(scope)
-        if declared_length is not None and declared_length > self.max_body_bytes:
-            await _upload_too_large_response()(scope, receive, send)
+        if declared_length is not None and declared_length > limit:
+            await _upload_too_large_response(tutoring=tutoring)(scope, receive, send)
             return
 
         buffered_messages: list[dict[str, Any]] = []
@@ -106,8 +113,8 @@ class AssignmentUploadLimitMiddleware:
             if not isinstance(body, bytes):
                 body = bytes(body)
             received_bytes += len(body)
-            if received_bytes > self.max_body_bytes:
-                await _upload_too_large_response()(scope, receive, send)
+            if received_bytes > limit:
+                await _upload_too_large_response(tutoring=tutoring)(scope, receive, send)
                 return
             buffered_messages.append(
                 {
@@ -124,7 +131,7 @@ class AssignmentUploadLimitMiddleware:
         async def replay_receive() -> dict[str, object]:
             nonlocal message_index
             if message_index >= len(buffered_messages):
-                return {"type": "http.disconnect"}
+                return await receive()
             message = buffered_messages[message_index]
             message_index += 1
             return message
@@ -207,6 +214,7 @@ class BrowserBoundaryMiddleware:
             )
             for name, value in SECURITY_HEADERS.items():
                 response.headers[name] = value
+            response.headers["Cache-Control"] = "private, no-store"
             await response(scope, receive, send)
             return
 

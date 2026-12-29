@@ -22,9 +22,10 @@ Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, an
 
 ## Run locally
 
-The V2.1 tutoring evaluation has a separate synthetic corpus and live-run
-commands. See the [evaluation protocol](experiments/tutoring/README.md) for
-model configuration, the rubric and the release thresholds.
+Read the [local reconstruction handoff](docs/v2/RECONSTRUCTION.md) for the
+current tutoring contract, migration, release blocks and safe rollback. The
+[public evaluation runner](experiments/claros_v1/README.md) separates fixed
+diagnostics from independent assessment. The earlier V2.1 study is historical.
 
 Use **Python 3.11**, **Node.js 22.12 or later in the 22.x series**, JDK 21 and Maven 3.9.11. Install qpdf on macOS or Linux. On Windows the launcher downloads and verifies qpdf if needed.
 
@@ -64,8 +65,8 @@ Use [.env.example](.env.example) as a template for a local `.env` file. Preserve
 
 | Feature | Setting |
 | --- | --- |
-| Question mapping and suggested wording via OpenAI | `CLAROS_SEMANTIC_ENGINE=openai` |
-| Live voice | `CLAROS_REALTIME_ENGINE=openai` |
+| Question mapping and checked tutoring via OpenAI | `CLAROS_SEMANTIC_ENGINE=openai` |
+| Checked tutoring with local mapping | `CLAROS_REALTIME_ENGINE=openai` with `CLAROS_TRANSCRIPTION_SCOPE_VERIFIED=false` |
 
 Keep keys out of Git and the frontend.
 
@@ -83,5 +84,9 @@ npm run test:e2e
 ## Architecture and user data
 
 React, XState and EmbedPDF drive the worksheet workspace. FastAPI owns signed sessions, document validation, question mapping, exact confirmation, placement and export. The OpenPDF path checks derivatives with qpdf and PDFBox before publication. The [Cloudflare deployment](deploy/cloudflare/README.md) serves static assets on the Worker and runs the existing Docker backend on demand with a private R2 bucket. Local development uses the filesystem store.
+
+The question workspace keeps the current exchange and answer editor on one screen. **View original worksheet** opens the read-only PDF with navigation and zoom. Conversation and answer review are separate. An inferred contribution can produce a separate suggestion. Only deliberate composition or selection changes the draft. The exact answer still needs approval.
+
+Typed and transcribed messages follow one checked server path. Set `CLAROS_TRANSCRIPTION_SCOPE_VERIFIED=true` only after verifying the server-negotiated transcription session. FastAPI exchanges the WebRTC offer and keeps both provider keys server-side. Check each transcript before sending. Under **Read aloud and speaking speed**, opt into spoken replies to typed messages. At 1×, the server can stream approved replies in OpenAI’s Marin voice. Set an authorized cumulative speech limit with `CLAROS_SPEECH_BUDGET_CENTS` and enable the OpenAI Realtime engine. Zero disables paid speech. Device voices handle fallback and all answer review. See [playback verification](docs/v2/RECONSTRUCTION.md#spoken-replies). Use keyboard or button approval in the exact review. Reload restores saved work and academic exposure. It cannot recover missing conversation text.
 
 For implementation decisions, start with the [V2 execution PRD](CLAROS_V2_SOL_ULTRA_EXECUTION_PRD.md), [product contract](CLAROS_V2_PRODUCT_CONTRACT.md), [design reference](CLAROS_V2_DESIGN.md) and [engineering guide](docs/agents/engineering.md).

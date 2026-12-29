@@ -94,8 +94,9 @@ export class ClarosContainer extends DurableObject {
     const path = new URL(request.url).pathname;
     let budget;
     if (path === "/api/v2/assignments") budget = ["upload-budget", 8];
+    else if (path.endsWith("/tutor-speech")) budget = ["speech-budget", 120];
     else if (path === "/api/v2/realtime/client-secret") budget = ["voice-budget", 12];
-    else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/guidance$/u.test(path)) {
+    else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/(?:guidance|tutor-turns)$/u.test(path)) {
       budget = ["guidance-budget", 120];
     }
     else if (/^\/api\/v2\/assignments\/[^/]+\/questions\/[^/]+\/rephrase$/u.test(path)) {
@@ -164,6 +165,9 @@ export class ClarosContainer extends DurableObject {
       CLAROS_PDF_ENGINE: "openpdf",
       CLAROS_SEMANTIC_ENGINE: "openai",
       CLAROS_REALTIME_ENGINE: "openai",
+      CLAROS_TUTORING_ENABLED: this.env.CLAROS_TUTORING_ENABLED ?? "true",
+      CLAROS_TRANSCRIPTION_SCOPE_VERIFIED: this.env.CLAROS_TRANSCRIPTION_SCOPE_VERIFIED ?? "false",
+      CLAROS_SPEECH_BUDGET_CENTS: this.env.CLAROS_SPEECH_BUDGET_CENTS ?? "0",
       CLAROS_COOKIE_SECRET,
       CLAROS_REVIEW_TOKEN_SECRET,
       CLAROS_OPENAI_API_KEY,

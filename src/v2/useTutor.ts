@@ -1,0 +1,558 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ClarosApiError,
+  type TutorState,
+  type TutorTurnResult,
+} from "./api/client";
+import {
+  TutorSession,
+  StaleContext,
+  UnreconciledTurn,
+} from "./api/tutor-session";
+import { useWorkspaceActor, useWorkspaceSnapshot } from "./domain/useWorkspace";
+import { loadOpenAIRealtimeAdapter } from "./realtime/loadOpenAIRealtime";
+import type { createOpenAIRealtimeAdapter } from "./realtime/openai-realtime-adapter";
+import { prepareVoice, reviewedLine } from "./realtime/reviewed-voice";
+import { playSpeech, type Recording } from "./realtime/dynamic-voice";
+import { localVoices, readLocally } from "./realtime/readback";
+
+export function useTutor(
+  enabled: boolean,
+  dialog: boolean,
+  appendVoice: (text: string) => void,
+) {
+  const actor = useWorkspaceActor();
+  const snapshot = useWorkspaceSnapshot();
+  const { context } = snapshot;
+  const { assignment } = context;
+  const id =
+    enabled && context.questionSetup?.verified ? assignment?.id : undefined;
+  const q = assignment?.questions[context.activeQuestionIndex]?.id;
+  const [status, setStatus] = useState<TutorState>();
+  const [notice, setNotice] = useState("");
+  const [stale, setStale] = useState(false);
+  const [partial, setPartial] = useState("");
+  const [rate, setRate] = useState(1);
+  const [readReplies, setReadReplies] = useState(false);
+  const [voice, setVoice] = useState("");
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const [heard, setHeard] = useState<string>();
+  const [uncertain, setUncertain] = useState(false);
+  const [recording, setRecording] = useState<Recording>();
+  const [hearing, setHearing] = useState(false);
+  const [speechError, setSpeechError] = useState("");
+  const [paused, setPaused] = useState(false);
+  const live = useRef(0);
+  const audio = useRef(0);
+  const cancellation = useRef(0);
+  const microphone = useRef<ReturnType<
+    typeof createOpenAIRealtimeAdapter
+  > | null>(null);
+  const stopSpeech = useRef<(() => void) | undefined>(undefined);
+  const session = useMemo(
+    () => (id ? new TutorSession(id, setStatus) : undefined),
+    [id],
+  );
+  const restricted =
+    status?.policy === "closed" || status?.policy === "excluded";
+  const current = useCallback(() => actor.getSnapshot().context, [actor]);
+  const stop = useCallback(() => {
+    audio.current++;
+    stopSpeech.current?.();
+    stopSpeech.current = undefined;
+    setPreparing(false);
+    setHearing(false);
+    if (current().voiceState === "speaking") actor.send({ type: "INTERRUPT" });
+  }, [actor, current]);
+  const closeMic = useCallback(() => {
+    live.current++;
+    setPartial("");
+    microphone.current?.destroy();
+    microphone.current = null;
+    if (
+      current().captureState === "active" ||
+      ["listening", "permission", "transcribing", "paused"].includes(
+        current().voiceState,
+      )
+    ) {
+      actor.send({ type: "VOICE_STOP" });
+      actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
+    }
+  }, [actor, current]);
+  const failure = useCallback(
+    (error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      stop();
+      closeMic();
+      if (
+        error instanceof StaleContext ||
+        (error instanceof ClarosApiError && error.status === 409)
+      ) {
+        if (
+          actor.getSnapshot().matches("exactReview") ||
+          actor.getSnapshot().matches("comparison")
+        )
+          actor.send({ type: "CHANGE_ANSWER" });
+        setStale(true);
+        setRecording(undefined);
+        setNotice(
+          error instanceof UnreconciledTurn
+            ? error.message
+            : "This worksheet changed or opened in another tab. Your local words are still here. Reclaim this tab to check the current version.",
+        );
+      } else
+        setNotice(
+          "Claros couldn’t check that action. Keep typing or try again.",
+        );
+    },
+    [actor, closeMic, stop],
+  );
+  const cancel = useCallback(
+    (reviewToken?: string) => {
+      cancellation.current++;
+      stop();
+      const version = current().assignment?.version;
+      if (version) void session?.cancel(version, reviewToken).catch(failure);
+      if (current().voiceState === "thinking")
+        actor.send({ type: "INTERRUPT" });
+    },
+    [session, stop, actor, current, failure],
+  );
+
+  const output = useRef<AudioContext | undefined>(undefined);
+  const [observedSession, setObservedSession] = useState(session);
+  if (observedSession !== session) {
+    setObservedSession(session);
+    setReadReplies(false);
+    setStatus(undefined);
+    setStale(false);
+    setNotice("");
+    setHeard(undefined);
+    setPaused(false);
+  }
+  useLayoutEffect(() => {
+    if (!session || !q) return;
+    let disposed = false;
+    const version = current().assignment!.version;
+    void session.activate(version, q).catch((e) => {
+      if (!disposed) failure(e);
+    });
+    return () => {
+      disposed = true;
+      setRecording(undefined);
+      closeMic();
+      stop();
+      setPartial("");
+      setHeard(undefined);
+      setSpeechError("");
+      void session
+        .cancel(current().assignment?.version ?? version)
+        .catch(() => {});
+    };
+  }, [session, q, current, closeMic, stop, failure]);
+  // On some browsers the first call only starts loading the voice list.
+  // Never speak or select a fallback voice while priming the enumeration.
+  useEffect(() => {
+    if (!session) return;
+    const update = () => setVoices(localVoices());
+    update();
+    const synth = window.speechSynthesis;
+    synth?.addEventListener?.("voiceschanged", update);
+    return () => synth?.removeEventListener?.("voiceschanged", update);
+  }, [session]);
+  const chatting = snapshot.matches("conversation");
+  // Opening the output device can take seconds on first use. Start it
+  // silently on opt-in. Only a checked reply can take ownership of it.
+  const prime =
+    chatting &&
+    readReplies &&
+    !voice &&
+    rate === 1 &&
+    !context.muted &&
+    !dialog;
+  useEffect(() => {
+    if (!session || !prime) return;
+    try {
+      const ctx = new AudioContext({ latencyHint: "interactive" });
+      output.current = ctx;
+      const release = () => {
+        if (output.current !== ctx) return;
+        output.current = undefined;
+        void ctx.close().catch(() => {});
+      };
+      const timer = window.setTimeout(release, 15000);
+      return () => {
+        window.clearTimeout(timer);
+        release();
+      };
+    } catch {
+      // Playback can still use an installed local voice.
+    }
+  }, [prime, session]);
+
+  useLayoutEffect(() => {
+    if (dialog) return;
+    return () => {
+      closeMic();
+      cancel();
+    };
+  }, [dialog, chatting, closeMic, cancel]);
+  useEffect(() => {
+    if (!session || !q) return;
+    const reconcile = () => {
+      const version = current().assignment?.version;
+      if (
+        !version ||
+        !session.epoch ||
+        session.busy ||
+        actor.getSnapshot().matches("confirming")
+      )
+        return;
+      void session.check(version, q).catch((e) => {
+        if (
+          current().assignment?.version === version &&
+          current().assignment?.questions[current().activeQuestionIndex]?.id ===
+            q
+        )
+          failure(e);
+      });
+    };
+    const leave = () => {
+      setRecording(undefined);
+      closeMic();
+      cancel(current().review?.token);
+      if (current().review) actor.send({ type: "CHANGE_ANSWER" });
+    };
+    window.addEventListener("focus", reconcile);
+    window.addEventListener("online", reconcile);
+    window.addEventListener("pagehide", leave);
+    const timer =
+      hearing || context.captureState === "active"
+        ? window.setInterval(reconcile, 1500)
+        : undefined;
+    return () => {
+      window.removeEventListener("focus", reconcile);
+      window.removeEventListener("online", reconcile);
+      window.removeEventListener("pagehide", leave);
+      window.clearInterval(timer);
+    };
+  }, [
+    actor,
+    session,
+    q,
+    current,
+    closeMic,
+    cancel,
+    failure,
+    hearing,
+    context.captureState,
+  ]);
+
+  async function reclaim() {
+    if (!session || !q || !assignment) return;
+    try {
+      await session.activate(assignment.version, q, true);
+      setStale(false);
+      setNotice("");
+    } catch {
+      setNotice(
+        "The saved worksheet changed. Copy any unsaved words, then reload to see the latest answers.",
+      );
+    }
+  }
+  async function speak(content: string | TutorTurnResult) {
+    const reply = typeof content === "string" ? undefined : content;
+    const text = typeof content === "string" ? content : content.released_text;
+    const version = reply?.assignment_version ?? current().assignment?.version;
+    if (!text || !session || !q || !version || stale || restricted) return;
+    if (current().muted) {
+      setSpeechError("Spoken output is muted. Unmute to listen.");
+      return;
+    }
+    closeMic();
+    stop();
+    setSpeechError("");
+    const generation = audio.current;
+    const snapshot = current();
+    const controller = new AbortController();
+    stopSpeech.current = () => controller.abort();
+    let queued = false;
+    setPreparing(true);
+    try {
+      const dynamic =
+        reply?.speech_receipt &&
+        reply.action === "respond" &&
+        ["released", "clarify", "recovery"].includes(reply.status) &&
+        !voice &&
+        rate === 1
+          ? reply
+          : undefined;
+      const line =
+        !dynamic && reply && !voice && rate === 1
+          ? reviewedLine(reply)
+          : undefined;
+      const primed = output.current;
+      if (line) output.current = undefined;
+      const play = line
+        ? await prepareVoice(line, controller.signal, primed)
+        : undefined;
+      if (controller.signal.aborted) return;
+      const state = await session.check(version, q);
+      if (
+        audio.current !== generation ||
+        current().muted ||
+        current().contextEpoch !== snapshot.contextEpoch ||
+        current().candidate !== snapshot.candidate ||
+        current().review !== snapshot.review ||
+        current().assignment?.version !== version ||
+        (reply &&
+          (state.latest_turn_id !== reply.turn_id ||
+            state.tutor_revision !== reply.tutor_revision ||
+            state.context_epoch !== reply.context_epoch ||
+            state.policy !== reply.policy ||
+            state.pending_turn_id ||
+            !actor.getSnapshot().matches("conversation")))
+      )
+        return;
+      if (state.policy === "closed" || state.policy === "excluded") return;
+      const onState = (value: "speaking" | "done" | "error") => {
+        if (generation !== audio.current) return;
+        setPreparing(false);
+        setHearing(value === "speaking");
+        actor.send({
+          type: "VOICE_STATE_CHANGED",
+          state: value === "speaking" ? "speaking" : "ready",
+        });
+        if (value === "error")
+          setSpeechError(
+            "A local speaking voice isn’t available. You can still read and review the exact text.",
+          );
+      };
+      if (dynamic) {
+        const valid = () =>
+          generation === audio.current &&
+          !current().muted &&
+          current().contextEpoch === snapshot.contextEpoch &&
+          current().assignment?.version === version &&
+          current().candidate === snapshot.candidate &&
+          current().review === snapshot.review &&
+          actor.getSnapshot().matches("conversation");
+        if (output.current === primed) output.current = undefined;
+        const result = await playSpeech(
+          session.id,
+          q,
+          dynamic,
+          controller.signal,
+          primed?.state === "closed" ? undefined : primed,
+          recording,
+          valid,
+          () => onState("speaking"),
+        );
+        if (!valid()) return;
+        if (result !== "unavailable") {
+          onState("done");
+          if (result === "interrupted") {
+            setSpeechError(
+              "Playback stopped early. The full reply is still here.",
+            );
+          } else setRecording(result);
+          return;
+        }
+        const latest = await session.check(version, q);
+        if (
+          !valid() ||
+          latest.latest_turn_id !== dynamic.turn_id ||
+          latest.tutor_revision !== dynamic.tutor_revision ||
+          latest.policy !== dynamic.policy ||
+          latest.pending_turn_id
+        )
+          return;
+        setSpeechError("Using your device voice for this reply.");
+      }
+      if (play?.(() => onState("done"))) {
+        queued = true;
+        onState("speaking");
+      } else {
+        const cancelLocal = readLocally(text, rate, onState, voice);
+        queued = !!cancelLocal;
+        if (cancelLocal)
+          controller.signal.addEventListener("abort", cancelLocal, {
+            once: true,
+          });
+      }
+    } catch (error) {
+      if (audio.current === generation) failure(error);
+    } finally {
+      if (!queued && audio.current === generation) {
+        controller.abort();
+        setPreparing(false);
+      }
+    }
+  }
+  async function begin() {
+    if (!session || !assignment || !q || stale || restricted || !chatting)
+      return;
+    cancel();
+    closeMic();
+    setPartial("");
+    setNotice("");
+    const generation = live.current;
+    actor.send({ type: "VOICE_STATE_CHANGED", state: "permission" });
+    try {
+      await session.activate(assignment.version, q);
+      const state = await session.check(assignment.version, q);
+      if (generation !== live.current) return;
+      if (!state.voice_available) {
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "unavailable" });
+        return;
+      }
+      const transport = await loadOpenAIRealtimeAdapter();
+      if (generation !== live.current) return;
+      const adapter = transport.createOpenAIRealtimeAdapter((event) => {
+        if (
+          generation !== live.current ||
+          current().assignment?.version !== assignment.version ||
+          !actor.getSnapshot().matches("conversation")
+        )
+          return;
+        if (event.type === "state") {
+          if (event.state === "stale") {
+            failure(new StaleContext());
+            return;
+          }
+          if (
+            event.state === "microphone_unavailable" ||
+            event.state === "disconnected"
+          ) {
+            closeMic();
+            actor.send({
+              type:
+                event.state === "microphone_unavailable"
+                  ? "MICROPHONE_UNAVAILABLE"
+                  : "VOICE_DISCONNECTED",
+            });
+          } else {
+            if (event.state === "transcribing")
+              actor.send({ type: "VOICE_STOP" });
+            actor.send({ type: "VOICE_STATE_CHANGED", state: event.state });
+          }
+        } else if (event.type === "partial")
+          setPartial((old) => (old + event.text).slice(-8192));
+        else {
+          closeMic();
+          setPartial("");
+          appendVoice(event.text);
+          setHeard(event.text);
+          setUncertain(event.uncertain);
+          actor.send({ type: "VOICE_STATE_CHANGED", state: "captured" });
+          setNotice(
+            event.uncertain
+              ? "Some words were unclear. Correct the message before sending or type the missing part."
+              : "Check the transcript below. Edit it or send it when you’re ready.",
+          );
+        }
+      });
+      microphone.current = adapter;
+      await adapter.connect({
+        assignment_id: assignment.id,
+        question_id: q,
+        assignment_version: assignment.version,
+        context_epoch: state.context_epoch,
+        mode: "conversation",
+      });
+    } catch (e) {
+      if (generation !== live.current) return;
+      if (e instanceof StaleContext) failure(e);
+      else {
+        closeMic();
+        actor.send({ type: "VOICE_DISCONNECTED" });
+      }
+    }
+  }
+  function toggleMute() {
+    stop();
+    actor.send({ type: "TOGGLE_MUTE" });
+    setSpeechError("");
+  }
+  const micControls = {
+    onStart: begin,
+    onRetry: begin,
+    onPause: () => microphone.current?.pause(context.voiceState !== "paused"),
+    onStop: () => microphone.current?.finish(),
+    onCancelCapture: closeMic,
+    onToggleMute: toggleMute,
+    onInterrupt: () => cancel(),
+    onContinueByTyping: () => {
+      closeMic();
+      actor.send({ type: "CONTINUE_BY_TYPING" });
+    },
+  };
+  return {
+    session,
+    generation: () => cancellation.current,
+    restricted,
+    muted: context.muted,
+    paused,
+    setPaused,
+    status,
+    notice,
+    setNotice,
+    speechError,
+    stale,
+    reclaim,
+    partial,
+    rate,
+    setRate: (value: number) => {
+      stop();
+      setRate(value);
+    },
+    readReplies,
+    setReadReplies: (value: boolean) => {
+      stop();
+      setReadReplies(value);
+    },
+    voice,
+    voices,
+    setVoice: (value: string) => {
+      stop();
+      setVoice(value);
+    },
+    preparing,
+    replay:
+      recording &&
+      !stale &&
+      !restricted &&
+      !context.muted &&
+      !preparing &&
+      !hearing &&
+      !voice &&
+      rate === 1 &&
+      chatting &&
+      recording.reply.turn_id === status?.latest_turn_id &&
+      recording.reply.context_epoch === status?.context_epoch &&
+      recording.reply.assignment_version === assignment?.version &&
+      recording.reply.tutor_revision === status?.tutor_revision &&
+      !status?.pending_turn_id
+        ? () => void speak(recording.reply)
+        : undefined,
+    playbackGeneration: () => audio.current,
+    heard,
+    uncertain,
+    setHeard,
+    hearing,
+    speak,
+    stop,
+    cancel,
+    closeMic,
+    micControls,
+    failure,
+  };
+}

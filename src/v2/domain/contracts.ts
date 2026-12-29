@@ -16,8 +16,12 @@ export type StudentAttribution = "Your words" | "Suggested wording";
 export type AnswerPath = "conversation" | "direct" | "guided";
 export type PlacementKind = "inline" | "appendix";
 export type VoiceState =
+  | "permission"
+  | "paused"
+  | "unavailable"
   | "ready"
   | "listening"
+  | "transcribing"
   | "captured"
   | "thinking"
   | "speaking"
@@ -72,7 +76,14 @@ export type QuestionSetup = {
   questions: readonly QuestionSetupQuestion[];
 };
 
+export type Provenance =
+  | "learner_provided"
+  | "tutor_origin_known"
+  | "source_derived"
+  | "mixed"
+  | "unknown";
 export type Candidate = {
+  provenance?: Provenance;
   id: string;
   version: number;
   questionId: string;
@@ -88,6 +99,7 @@ export type ConversationTurn = {
   sourceTurnId?: string;
   sessionId?: string;
   input?: "typed" | "voice";
+  uncertain?: boolean;
 };
 
 export type ReviewSnapshot = {
@@ -102,6 +114,13 @@ export type ReviewSnapshot = {
 };
 
 export type ConfirmedAnswer = {
+  provenance?: Provenance;
+  confirmationId?: string;
+  candidateId?: string;
+  candidateVersion?: number;
+  pending?: boolean;
+  // Unsaved edits need explicit retention in the UI but no server selection yet.
+  pendingLocalOnly?: boolean;
   questionId: string;
   revision: number;
   text: string;

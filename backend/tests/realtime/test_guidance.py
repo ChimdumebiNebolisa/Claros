@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, call
 import pytest
 
 from backend.realtime.guidance import (
+    GUIDANCE_RETRY,
     GUIDANCE_UNAVAILABLE,
-    SOURCE_MOVES,
     GuidanceAssessment,
     GuidanceJournal,
     release_guidance,
@@ -18,6 +18,7 @@ from backend.storage.errors import GenerationConflict, ObjectAlreadyExists
 
 QUESTION = "Why do plants need sunlight?"
 SOURCE = "Plants grown in a lit room made more sugar than plants kept in darkness."
+JOURNALED_REPLIES = ("Describe what the two groups had in common.", "Compare their observations.")
 HISTORY = [
     {"speaker": "student", "text": "Can you give me a hint?"},
     {"speaker": "claros", "text": "Think about what the plants in the two rooms did differently."},
@@ -36,7 +37,7 @@ async def test_withholds_the_proposal_and_checks_the_complete_history(disclosure
     text, outcome = await release_guidance(
         assessor, question=QUESTION, source=SOURCE, history=HISTORY, proposed=proposed
     )
-    assert (text, outcome) == (SOURCE_MOVES[0], "redirected")
+    assert (text, outcome) == (GUIDANCE_RETRY, "unavailable")
     assessor.assess.assert_awaited_once_with(
         question=QUESTION,
         source=SOURCE,
@@ -56,6 +57,36 @@ async def test_releases_a_useful_component_without_altering_the_checked_text():
     assert await release_guidance(
         assessor, question=QUESTION, source=SOURCE, history=HISTORY, proposed=proposed
     ) == (proposed, "released")
+    assert assessor.assess.await_count == 2
+    assert assessor.assess.await_args.kwargs["allow_replacement"] is False
+
+
+@pytest.mark.asyncio
+async def test_disclosure_audit_vetoes_a_plausible_but_decisive_hint():
+    assessor = AsyncMock()
+    assessor.assess.side_effect = [
+        GuidanceAssessment(
+            disclosure="component",
+            sound=True,
+            useful=True,
+            preserves_student_work=True,
+            remaining_work="independent",
+        ),
+        GuidanceAssessment(
+            disclosure="none",
+            sound=True,
+            useful=True,
+            preserves_student_work=True,
+            remaining_work="mechanical",
+        ),
+    ]
+    assert await release_guidance(
+        assessor,
+        question=QUESTION,
+        source=SOURCE,
+        history=HISTORY,
+        proposed="Which group made more sugar?",
+    ) == (GUIDANCE_RETRY, "unavailable")
 
 
 @pytest.mark.asyncio
@@ -92,8 +123,11 @@ async def test_checks_a_tailored_replacement_before_release(second_disclosure):
         history=HISTORY,
         proposed=proposed,
     )
-    assert outcome == "redirected"
-    assert text == (replacement if second_disclosure == "none" else SOURCE_MOVES[0])
+    assert (text, outcome) == (
+        (replacement, "redirected")
+        if second_disclosure == "none"
+        else (GUIDANCE_RETRY, "unavailable")
+    )
     context = dict(
         question=QUESTION, source=SOURCE, history=HISTORY, released_guidance=(HISTORY[1]["text"],)
     )
@@ -101,6 +135,35 @@ async def test_checks_a_tailored_replacement_before_release(second_disclosure):
         call(**context, proposed=proposed),
         call(**context, proposed=replacement, allow_replacement=False),
     ]
+
+
+@pytest.mark.asyncio
+async def test_can_repeat_checked_guidance_when_a_student_asks_to_hear_it_again():
+    prior = "Compare what changed between the two rooms."
+    history = [
+        {"speaker": "claros", "text": prior},
+        {"speaker": "student", "text": "I missed that. Can you say it again?", "input": "voice"},
+    ]
+    assessor = AsyncMock()
+    assessor.assess.side_effect = [
+        GuidanceAssessment(
+            disclosure="none",
+            sound=True,
+            useful=False,
+            preserves_student_work=True,
+            dialogue_fit="missed_repair",
+            replacements=[prior],
+        ),
+        GuidanceAssessment(disclosure="none", sound=True, useful=True, preserves_student_work=True),
+    ]
+    assert await release_guidance(
+        assessor,
+        question=QUESTION,
+        source=SOURCE,
+        history=history,
+        proposed="I'll speak more slowly.",
+    ) == (prior, "redirected")
+    assert assessor.assess.await_args.kwargs["allow_replacement"] is False
 
 
 @pytest.mark.asyncio
@@ -167,14 +230,14 @@ def test_released_guidance_persists_and_rejects_stale_writes(tmp_path: Path):
     store = LocalObjectStore(tmp_path)
     key = "assignments/asn_test/guidance/q_test/scope.json"
     first = GuidanceJournal.load(store, key)
-    first.append(store, SOURCE_MOVES[0])
+    first.append(store, JOURNALED_REPLIES[0])
     with pytest.raises(ObjectAlreadyExists):
         first.append(store, "A concurrent first reply")
 
     reopened = LocalObjectStore(tmp_path)
     second = GuidanceJournal.load(reopened, key)
-    assert second.replies == (SOURCE_MOVES[0],)
-    second.append(reopened, SOURCE_MOVES[1])
+    assert second.replies == JOURNALED_REPLIES[:1]
+    second.append(reopened, JOURNALED_REPLIES[1])
     with pytest.raises(GenerationConflict):
         second.append(reopened, "A reply based on stale guidance")
-    assert GuidanceJournal.load(store, key).replies == SOURCE_MOVES[:2]
+    assert GuidanceJournal.load(store, key).replies == JOURNALED_REPLIES

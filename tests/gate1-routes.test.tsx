@@ -63,22 +63,42 @@ describe("V2 route shell", () => {
     [
       "/app/assignment_123?fixture=question-choice",
       "Why do plants need sunlight?",
+      false,
     ],
-    ["/app/assignment_123/review?fixture=worksheet-review", "Review answers"],
+    [
+      "/app/assignment_123/review?fixture=worksheet-review",
+      "Review answers",
+      true,
+    ],
     [
       "/app/assignment_123/export/export_456?fixture=export-complete",
       "Your completed PDF is ready",
+      true,
     ],
-  ])("renders %s as a V2 workspace route", async (path, heading) => {
-    renderRoute(path);
+  ])(
+    "renders %s as a V2 workspace route",
+    async (path, heading, previewsWorksheet) => {
+      renderRoute(path);
 
-    expect(
-      await screen.findByRole("heading", { name: heading }, { timeout: 5_000 }),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByTestId("document-crop", {}, { timeout: 5_000 }),
-    ).toBeInTheDocument();
-  });
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: heading },
+          { timeout: 5_000 },
+        ),
+      ).toBeInTheDocument();
+      if (previewsWorksheet) {
+        expect(
+          await screen.findByTestId("document-crop", {}, { timeout: 5_000 }),
+        ).toBeInTheDocument();
+      } else {
+        expect(screen.queryByTestId("document-crop")).not.toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: "View original worksheet" }),
+        ).toBeInTheDocument();
+      }
+    },
+  );
 
   it.each(["/legacy", "/legacy/demo", "/not-a-route"])(
     "shows an explicit not-found screen for %s",

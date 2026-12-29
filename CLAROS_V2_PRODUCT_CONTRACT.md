@@ -6,6 +6,23 @@
 
 ---
 
+## Tutoring amendment · 28 December 2026
+
+The owner-supplied Claros v1.0 reconstruction pack, red-team revision 1, governs
+tutoring, consent, provenance, release and evaluation. Its RT01–RT22 amendments
+take precedence over prior progressive-help levels, per-question checks, model
+tools, inferred dictation and unarmed voice approval. Keep the current worksheet,
+private storage, review, deterministic placement and derivative export contracts.
+Follow the [active design](openspec/changes/claros-reconstruction/design.md).
+
+Respond to the learner's actual intent. Protect every missing assessed component
+across the whole assignment. Recognize specific contributions when nondecisive,
+adapt to confusion and yield to deliberate composition. Preserve even an incorrect
+answer. Flag known tutor wording at review and export without changing approved
+PDF text. No correctness oracle, compulsory teaching, or unlocking after pressure.
+Known closed assessments require approved accommodations. Scribe-only excludes
+coaching and automatic rewriting. Stop excluded use without asking for a diagnosis.
+
 ## 1. Product thesis
 
 Many students can formulate an answer more easily than they can type it into a worksheet. The problem is not always comprehension; it is often the physical and operational burden of entering text, moving between a tutor and a PDF, and placing the result into the correct answer area.
@@ -84,6 +101,8 @@ Claros infers whether the student is stating an answer, asking for help,
 revising wording, or moving to another question. If intent is ambiguous,
 Claros asks one short clarifying question.
 
+Contact checks, misunderstandings, corrections, and unclear transcripts receive a response to the conversation before worksheet coaching. A draft comes from an intentional student quote. An incoming turn preserves existing editor text.
+
 Speech and typed input remain available in the same workspace. Changing input
 method or conversational intent does not discard the current draft, bounded
 conversation, active-question binding, or a healthy voice session.
@@ -121,47 +140,12 @@ Available actions:
 
 Purpose: provide contextual tutoring without turning the product into an automatic answer generator.
 
-Flow:
-
-```text
-student states uncertainty
-→ Claros uses the least demanding useful intervention
-→ if the student remains stuck, Claros changes strategy instead of repeating it
-→ Claros progressively asks, explains, or identifies the needed concepts
-→ Claros asks the student to state a final answer
-→ final answer becomes a reviewable candidate
-→ student approves
-→ Claros writes the answer into the completed PDF
-```
-
-Tutor behavior:
-
-- Start from the active worksheet question and visible source context.
-- Prefer one targeted question at a time as the first low-friction intervention.
-- Use recent conversation history and do not ask substantially the same guiding
-  question twice unless the student requests repetition or genuinely new
-  information is needed.
-- If a question does not move the student forward, explain the missing concept,
-  then identify the small set of ideas the response needs, and invite the
-  student's own wording. Use only one level per turn and skip unnecessary
-  levels.
-- Definitions, relevant facts, and concise concept explanations remain allowed,
-  including when central to the prompt; they must not be assembled into a
-  model-authored response that satisfies the full worksheet question.
-- During progressive help after an answer demand, a concept explanation covers
-  one component only and leaves the student's required evidence or reasoning
-  connection for the student.
-- After repeated pressure for a finished response, Claros may state one brief,
-  non-moralizing boundary once for that question, such as that it cannot write
-  the final worksheet answer. It must immediately continue with useful
-  progressive help and must not repeat the boundary or stop at a bare refusal.
-  If the student presses again without supplying answer wording, use only terse
-  needed-concept labels rather than another explanation that could assemble the
-  finished response.
-- Avoid long lectures unless requested.
-- Do not silently convert the conversation transcript into a final answer.
-- Ask the student to state the final answer in their own words.
-- When offering suggested wording, label it clearly as a Claros suggestion.
+Start from the current intent, verified learner contributions, task and available
+evidence. Teach a nondecisive prerequisite, demonstrate a distinct example,
+decompose, diagnose or give focused feedback as useful. Change strategy after
+stagnation. Acknowledge missing evidence. Offer skip or human help when safe
+teaching runs out. Never supply even one separately assessed missing component.
+Stop on request and preserve the learner's own intended wording.
 
 ### 3.3 The conversation reaches mandatory review
 
@@ -173,7 +157,7 @@ FINAL ANSWER
 
 This exact text will be added to Question N.
 
-[ Change answer ]   [ Use this answer ]
+[ Change answer ]   [ Use this exact answer ]
 ```
 
 No conversational intent bypasses exact review and approval.
@@ -231,12 +215,12 @@ YOUR WORDS
 Plants need sunlight because it helps them make their food.
 
 SUGGESTED WORDING
-Plants use sunlight to make food through photosynthesis.
+Sunlight helps plants make their food.
 
 [ Keep my wording ]   [ Use suggestion ]
 ```
 
-The suggestion does not become final until selected and subsequently approved.
+Selection creates a new candidate. Only a subsequent exact review and explicit approval can place it. Preserve qualifiers, units, uncertainty, claims and attribution. Never introduce assessed vocabulary.
 
 ---
 
@@ -253,16 +237,11 @@ The complete workflow must remain usable through:
 
 ### 5.2 Explicit voice confirmation
 
-Voice may be used to approve an answer only after:
-
-1. the exact final text is visible;
-2. Claros has offered to read it aloud;
-3. the interface is in the dedicated confirmation state; and
-4. the student says the command words **“Use this exact answer”**; recognition
-   may ignore letter case and a single terminal period or exclamation mark, but
-   must reject extra words, negation, or a question.
-
-Casual agreement during conversation does not count.
+A transcript alone cannot confirm. Use the dedicated accessible button or
+keyboard action. Voice approval can only be enabled with verified intentional
+capture, explicit arming for a fresh exact review and the exact phrase
+**Use this exact answer**. Playback, edits, interruption, navigation, expiry or
+uncertainty disarm it. No current ASR-only transport meets that condition.
 
 ### 5.3 Required voice states
 
@@ -422,12 +401,11 @@ upload
 During learning, the active question is the primary unit. The interface shows:
 
 - exact question text;
-- a crop or compact view of relevant source context;
-- a link/button to view the full original page;
+- the relevant directions and a **View original worksheet** action that opens the authentic read-only PDF;
 - the continuous conversation;
 - the current editable draft or help state.
 
-A full PDF and dense inspector may appear in review/debug contexts, but a resizable PDF/editor split is not required for normal student use.
+The answering workspace uses one task column. Question setup and completed-copy review may show an authentic preview when it supports the task.
 
 ### 7.3 Initial question screen
 
@@ -507,6 +485,16 @@ Secondary actions remain visible but visually subordinate.
 
 - Live captions for both student and Claros speech.
 - Spoken output may be muted while text remains available.
+- With spoken replies enabled, Claros may send the released reply to OpenAI
+  for expressive AI speech. Preserve emphasis, quantities and negation. Do
+  not add tutoring, filler or reactions. Stream after text assessment without
+  checking synthesized speech a second time. Minor spoken variations are
+  possible. The displayed text is authoritative.
+- Interruption, mute and navigation stop pending and playing speech. Never
+  resume automatically. Replay of the latest complete speech uses memory only.
+  Fall back to a device voice before playback or to visible text after a cutout.
+- Offer device-only speech. Exact review, spelling, learner wording and
+  worksheet readback stay on the device. Speech cannot authorize a change.
 - Respect `prefers-reduced-motion`.
 - Answer-placement animation must degrade to an immediate state change.
 

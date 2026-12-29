@@ -47,6 +47,19 @@ def error_response(error: ClarosError) -> JSONResponse:
     )
 
 
+def internal_error_response() -> JSONResponse:
+    response = error_response(
+        ClarosError(
+            code="internal_error",
+            message="Claros could not complete that action.",
+            recoverable=True,
+            status_code=500,
+        )
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ClarosError)
     async def handle_claros_error(_request: Request, error: ClarosError) -> JSONResponse:
@@ -85,11 +98,4 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(_request: Request, _error: Exception) -> JSONResponse:
-        return error_response(
-            ClarosError(
-                code="internal_error",
-                message="Claros could not complete that action.",
-                recoverable=True,
-                status_code=500,
-            )
-        )
+        return internal_error_response()

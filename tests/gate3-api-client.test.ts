@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  confirmAnswer,
   mapAssignment,
   mapExportState,
   type ApiAssignment,
   type ApiExport,
 } from "../src/v2/api/client";
 
+import { TutorSession, UnreconciledTurn } from "../src/v2/api/tutor-session";
 const createdAt = "2026-09-04T12:00:00Z";
 
 function assignmentPayload(): ApiAssignment {
@@ -35,6 +37,7 @@ function assignmentPayload(): ApiAssignment {
         prompt: "First question?",
         instruction: null,
         page_number: 1,
+        revision_pending: false,
         placement_capability: "inline_possible",
         candidate: null,
         wording_comparison: null,
@@ -46,6 +49,7 @@ function assignmentPayload(): ApiAssignment {
           exact_text: "Confirmed exact text.",
           origin: "student_verbatim",
           attribution: "Your words",
+          provenance: "learner_provided",
           placement: "inline",
           confirmed_at: createdAt,
         },
@@ -56,6 +60,7 @@ function assignmentPayload(): ApiAssignment {
         prompt: "Second question?",
         instruction: "Use one sentence.",
         page_number: 2,
+        revision_pending: false,
         placement_capability: "appendix_only",
         candidate: {
           candidate_id: "cand_02",
@@ -64,6 +69,7 @@ function assignmentPayload(): ApiAssignment {
           text: "  Café \u2014 植物  ",
           origin: "student_edited",
           attribution: "Your words",
+          provenance: "learner_provided",
           created_at: createdAt,
         },
         wording_comparison: null,
@@ -88,6 +94,102 @@ describe("Gate 3 generated API mapping", () => {
     ]);
   });
 
+  it("C05 C06 preserves approved v1 when a later candidate needs review", () => {
+    const payload = assignmentPayload();
+    const first = payload.questions![0];
+    first.revision_pending = true;
+    first.confirmed_answer!.confirmation_id = "approval-1";
+    first.candidate = {
+      ...payload.questions![1].candidate!,
+      question_id: "q_01",
+      candidate_id: "draft-2",
+      provenance: "mixed",
+    };
+    const restored = mapAssignment(payload);
+    expect(restored.confirmedAnswers.q_01).toMatchObject({
+      confirmationId: "approval-1",
+      text: "Confirmed exact text.",
+      pending: true,
+    });
+    expect(restored.candidate).toMatchObject({
+      id: "draft-2",
+      provenance: "mixed",
+    });
+  });
+
+  it("reconciles an ambiguous confirmation using the identical token and payload", async () => {
+    const body = {
+      assignment_version: 6,
+      context_epoch: "e1",
+      review_token: "tok1",
+      candidate_id: "cand_01",
+      candidate_version: 1,
+    };
+    const answer = assignmentPayload().questions![0].confirmed_answer!;
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("disconnected"))
+      .mockResolvedValueOnce(
+        Response.json({
+          version: 7,
+          confirmed_answer: answer,
+          replayed: true,
+        }),
+      );
+    vi.stubGlobal("fetch", request);
+    try {
+      const result = await confirmAnswer("asgn_test", "q_01", body);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[0]).toEqual(request.mock.calls[1]);
+      expect(result.answer.text).toBe(answer.exact_text);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("RT01 RT08 reconciles a truncated success with exactly one identical ID and no repeated release", async () => {
+    const requests: string[] = [];
+    const state = {
+      assignment_version: 3,
+      question_id: "q_1",
+      context_epoch: "ctx",
+      tutor_revision: 1,
+      policy: "active",
+      pending_turn_id: null,
+      latest_turn_id: "",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        if (!path.endsWith("tutor-turns")) return Response.json(state);
+        requests.push(String(init.body));
+        if (requests.length === 1)
+          return new Response('{"status":', { status: 200 });
+        state.latest_turn_id = JSON.parse(requests[0]).turn_id;
+        state.tutor_revision = 3;
+        return Response.json({
+          ...state,
+          turn_id: state.latest_turn_id,
+          status: "duplicate",
+          reconciliation: "unrecoverable",
+          event_id: "e1",
+          receipt: "b".repeat(64),
+          action: "respond",
+          released_text: null,
+        });
+      }),
+    );
+    try {
+      const session = new TutorSession("asgn_1", vi.fn());
+      await expect(
+        session.send(3, "q_1", "Please discuss this", "typed", "none"),
+      ).rejects.toBeInstanceOf(UnreconciledTurn);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toEqual(requests[1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it.each([
     ["creating", "creating"],
     ["failed", "failed"],

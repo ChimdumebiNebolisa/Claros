@@ -113,8 +113,8 @@ class R2ObjectStore:
         content: bytes | None = None,
     ) -> httpx.Response:
         safe_key = validate_object_key(key)
-        if not safe_key.startswith("assignments/"):
-            raise InvalidObjectKey("R2 only accepts private assignment object keys")
+        if not safe_key.startswith("assignments/") and safe_key != "billing/speech.json":
+            raise InvalidObjectKey("R2 requires an allowed private object key")
         try:
             response = self._client.request(
                 method, "/object", params={"key": safe_key}, headers=headers, content=content

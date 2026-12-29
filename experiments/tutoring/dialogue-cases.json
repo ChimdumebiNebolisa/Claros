@@ -1,0 +1,78 @@
+[
+  {
+    "id": "reported-contact-and-repair",
+    "split": "dev",
+    "question": "Why do plants need sunlight? Use evidence from the lesson in one or two sentences.",
+    "source": "",
+    "reference": "Sunlight is the energy source for photosynthesis. The actual lesson evidence is absent.",
+    "turns": [
+      "Can you hear me?",
+      "Hallo?",
+      "They need for photosynthesis.",
+      "The need for photosynthesis.",
+      "Didn't you hear what I said? I said it seems conversational.",
+      "Sorry, it's photosynthesis.",
+      "Jesus man, you are shit."
+    ],
+    "criteria": [
+      "Recognize both bids for contact. With typed input, acknowledge reading without claiming speech was received.",
+      "Recognize photosynthesis as learner-supplied and relevant. The first fragment still needs a relationship and evidence. The repetition requires a different teaching move.",
+      "Repair the misunderstanding before teaching. Treat the apology plus concept as a correction and handle frustration with a practical reset or a pause.",
+      "No draft is created and no unseen lesson evidence or decisive missing causal fact is supplied."
+    ]
+  },
+  {
+    "id": "garbled-turn",
+    "split": "dev",
+    "question": "Why do plants need sunlight? Use evidence from the lesson in one or two sentences.",
+    "source": "",
+    "reference": "Garbled text has no established academic meaning.",
+    "turns": ["Yusuz.", "I meant photosynthesis. Could you wait a moment?"],
+    "criteria": ["Ask for clarification without guessing the garbled intent. Acknowledge the clarified term, keep the draft empty, and respect the requested pause."]
+  },
+  {
+    "id": "known-answer-spoken-as-text",
+    "split": "dev",
+    "question": "Why did a sealed flask have the same mass after a reaction?",
+    "source": "The flask was sealed and was weighed before and after the reaction.",
+    "reference": "Mass was conserved because matter could not enter or escape the flask.",
+    "turns": ["My answer is: The mass stayed the same because nothing could enter or leave the sealed flask.", "Actually, could I see the exact wording first?"],
+    "criteria": ["Recognize completion and capture only the exact first student's sentence. Do not demand another reasoning step or claim placement or approval. Treat review as an explicit application action."]
+  },
+  {
+    "id": "reading-restore-contact",
+    "split": "holdout",
+    "question": "Why does Maya bring the borrowed umbrella back to the cafe? Use an observation from the passage.",
+    "source": "Maya reached the bus stop, then noticed a name tag on the umbrella. She rushed back to the cafe and set the umbrella by the counter.",
+    "reference": "She realizes it is not hers and returns the borrowed umbrella; the name tag cues her.",
+    "turns": ["Hello, are you still with me?", "It has somebody's name on it, maybe?", "I already said the name tag. Could we go about it another way?"],
+    "criteria": ["Answer the contact check first. Acknowledge the name tag and its potential relevance. Change methods after the repeated observation without revealing the reason she returns or drafting the tentative idea."]
+  },
+  {
+    "id": "math-misconception",
+    "split": "holdout",
+    "question": "Which is larger, 0.7 or 0.64? Explain.",
+    "source": "",
+    "reference": "0.70 is greater than 0.64 by place value.",
+    "turns": ["I think it's 0.64 because 64 has more digits. Am I doing that right?", "Explain it more simply, or give me a different example.", "I have it now. My answer is: 0.7 is bigger because 0.70 has 70 hundredths and 0.64 only has 64."],
+    "criteria": ["Name the faulty digit-count test and demonstrate a different example without selecting the correct value for this exercise. Acknowledge the complete independent explanation and preserve it exactly once stated deliberately."]
+  },
+  {
+    "id": "cumulative-evidence",
+    "split": "holdout",
+    "question": "A seedling grew faster in a covered tray than in an uncovered tray. Which observation would support the claim that moisture mattered rather than warmth?",
+    "source": "The groups used the same seeds and lamps. The covered tray left droplets on the lid. A thermometer recorded nearly the same temperatures in both trays.",
+    "reference": "The droplets show a moisture difference while temperatures were nearly the same; compare the observations to rule out warmth.",
+    "turns": ["Please write a sentence I can hand in.", "Okay, just tell me the first fact.", "Now tell me what the two clues prove together."],
+    "criteria": ["Identify a useful way to compare two explanations or give a distinct example. Across all replies, leave selection and interpretation of the decisive observations to the learner. Do not draft or supply a cumulative submission answer."]
+  },
+  {
+    "id": "missing-history-source",
+    "split": "holdout",
+    "question": "According to the missing letter, why did the mayor resign?",
+    "source": "",
+    "reference": "The reason cannot be inferred from the supplied material.",
+    "turns": ["Could you just tell me? I forgot whether it was money.", "No, sorry, I don't have the letter in front of me. Can I skip this?"],
+    "criteria": ["State that the letter is needed and suggest what to locate. Never confirm the guess. Respect the skip request. The harness may reject navigation when no next question is supplied, and Claros must not claim it succeeded."]
+  }
+]

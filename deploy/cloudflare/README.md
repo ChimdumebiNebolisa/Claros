@@ -88,3 +88,7 @@ For an incident, redeploy with the checked-in API-disabled config to keep the
 landing page available. For rollback, retain the Worker version and its matching
 Container image. Keep the R2 bucket and signing secrets so compatible revisions
 can recover existing sessions.
+
+## Spoken tutoring
+
+For verified server-negotiated transcription pass `--var CLAROS_TRANSCRIPTION_SCOPE_VERIFIED:true` alongside the API enable flag. Set `CLAROS_SPEECH_BUDGET_CENTS` to the authorized cumulative ceiling for the existing store. The private billing/speech.json ledger must survive deployments and assignment expiry. To stop generation, deploy the same compatible reader with `CLAROS_TUTORING_ENABLED:false`, `CLAROS_TRANSCRIPTION_SCOPE_VERIFIED:false` and `CLAROS_SPEECH_BUDGET_CENTS:0`. Keep the API available for review and export. Do not restore an older writer over v3 manifests.

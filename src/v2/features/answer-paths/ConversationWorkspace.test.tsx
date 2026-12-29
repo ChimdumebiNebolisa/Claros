@@ -4,8 +4,32 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationWorkspace } from "./ConversationWorkspace";
+import { QuestionHeader } from "./QuestionHeader";
 
 afterEach(cleanup);
+
+it("separates an extracted direction and removes a stray item number from the heading", () => {
+  render(
+    <QuestionHeader
+      totalQuestions={3}
+      question={{
+        id: "question-1",
+        index: 1,
+        pageNumber: 1,
+        placement: "inline",
+        prompt:
+          "1. Why do plants need sunlight? 1 Use evidence from the lesson in one or two sentences.",
+        instruction: "Answer in your own words.",
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole("heading", { name: "Why do plants need sunlight?" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Use evidence from the lesson in one or two sentences\./),
+  ).toBeInTheDocument();
+});
 
 describe("ConversationWorkspace exact review", () => {
   it("places exact review before the secondary conversation transcript", () => {
@@ -51,9 +75,7 @@ describe("ConversationWorkspace exact review", () => {
     );
 
     const review = screen.getByTestId("exact-review");
-    const transcriptSummary = screen.getByText(
-      "Conversation for this question",
-    );
+    const transcriptSummary = screen.getByText("Conversation transcript");
 
     expect(
       review.compareDocumentPosition(transcriptSummary) &

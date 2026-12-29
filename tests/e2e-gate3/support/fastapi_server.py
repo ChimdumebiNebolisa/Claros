@@ -38,6 +38,8 @@ def main() -> None:
 
     storage_path = Path(_required_environment("CLAROS_GATE3_STORAGE_PATH")).resolve()
     settings = Gate3BrowserSettings(
+        _env_file=None,
+        tutoring_enabled=False,
         environment="test",
         storage_backend="local",
         local_storage_path=storage_path,

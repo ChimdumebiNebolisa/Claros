@@ -9,9 +9,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.domain.identifiers import validate_identifier
+from backend.tutoring.models import Authority, Provenance
 
 MAX_CANDIDATE_UTF8_BYTES = 8192
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 3
 
 
 class DomainModel(BaseModel):
@@ -74,6 +75,7 @@ class Candidate(DomainModel):
     exact_text: str
     origin: CandidateOrigin
     attribution: StudentAttribution
+    provenance: Provenance = "unknown"
     created_at: datetime
 
     @model_validator(mode="after")
@@ -146,6 +148,7 @@ class ConfirmedAnswer(DomainModel):
     exact_text_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     origin: CandidateOrigin
     attribution: StudentAttribution
+    provenance: Provenance = "unknown"
     placement: Placement
     placement_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     confirmed_at: datetime
@@ -250,6 +253,7 @@ class ExportRecord(DomainModel):
     export_id: str
     assignment_version: int = Field(ge=1)
     idempotency_key_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    export_request_mac: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     status: ExportStatus
     object_ref: ObjectReference | None = None
     manifest_ref: ObjectReference | None = None
@@ -268,6 +272,7 @@ class ExportRecord(DomainModel):
 
 
 class AssignmentManifest(DomainModel):
+    tutor: Authority = Authority()
     schema_version: Literal[MANIFEST_SCHEMA_VERSION] = MANIFEST_SCHEMA_VERSION
     assignment_id: str
     owner_hash: str = Field(pattern=r"^[0-9a-f]{64}$")

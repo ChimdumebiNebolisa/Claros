@@ -14,7 +14,6 @@ from backend.document import extract_physical_ir
 from backend.main import create_app
 from backend.semantic import FakeSemanticProvider, ProviderResult, SemanticMapper
 from backend.semantic.models import (
-    RephraseOutput,
     SemanticMappingOutput,
     SemanticQuestionOutput,
 )
@@ -308,22 +307,26 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             ),
         ),
     )
-    provider = FakeSemanticProvider(
-        mapping_results=(ProviderResult(parsed=mapping),),
-        rephrase_results=(
-            ProviderResult(
-                parsed=RephraseOutput(
-                    suggestion="Plants use sunlight to make food through photosynthesis.",
-                    meaning_preserved=True,
-                )
-            ),
+    from backend.tests.tutoring.test_semantics import Script, plan, verdict
+
+    provider = FakeSemanticProvider(mapping_results=(ProviderResult(parsed=mapping),))
+    tutor = Script(
+        plan(
+            "Compare both versions.",
+            action="rephrase_proposal",
+            target_refs=["q_001"],
+            candidate_proposal={"kind": "rephrase", "text": "Plants need sunlight to make food!"},
         ),
+        verdict(target_refs=["q_001"]),
+        plan("Compare a different pair of examples.", target_refs=["q_002"]),
+        verdict(target_refs=["q_002"]),
     )
     settings = _settings(tmp_path / "semantic-objects")
     service = AssignmentApplicationService(
         settings=settings,
         store=LocalObjectStore(settings.local_storage_path),
         semantic_mapper=SemanticMapper(provider, "gpt-5.6-luna"),
+        tutor_provider=tutor,
     )
 
     with TestClient(create_app(settings=settings, assignment_service=service)) as client:
@@ -364,8 +367,44 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             },
             headers=MUTATION_HEADERS,
         )
-        assert rephrase.status_code == 200, rephrase.text
-        comparison = rephrase.json()
+        assert rephrase.status_code == 410
+        assert not provider.rephrase_calls
+        base = f"/api/v2/assignments/{assignment_id}"
+
+        def activate(qid):
+            state = client.get(base + "/tutor-state").json()
+            response = client.post(
+                f"{base}/questions/{qid}/tutor-context",
+                json={
+                    "expected_tutor_revision": state["tutor_revision"],
+                    "assignment_version": state["assignment_version"],
+                },
+                headers=MUTATION_HEADERS,
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def turn(qid, state, tid, text, intent):
+            response = client.post(
+                f"{base}/questions/{qid}/tutor-turns",
+                json={
+                    "context_epoch": state["context_epoch"],
+                    "expected_tutor_revision": state["tutor_revision"],
+                    "assignment_version": state["assignment_version"],
+                    "turn_id": tid,
+                    "modality": "typed",
+                    "final_text": text,
+                    "explicit_intent": intent,
+                },
+                headers=MUTATION_HEADERS,
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        first = activate("q_001")
+        comparison = turn("q_001", first, "wording", "Make it clearer", "rephrase")["rephrase"]
+        assert comparison is not None
+        assert comparison["suggestion"]["text"] == "Plants need sunlight to make food!"
         assert comparison["original"]["text"] == "Plants need sunlight to make food."
         assert comparison["suggestion"]["attribution"] == "Suggested wording"
         assert comparison["selected_candidate_id"] is None
@@ -377,6 +416,7 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             f"/api/v2/assignments/{assignment_id}/questions/q_001/candidates",
             json={
                 "assignment_version": comparison["version"],
+                "context_epoch": first["context_epoch"],
                 "text": comparison["suggestion"]["text"],
                 "origin": "claros_rephrase",
                 "interaction": {
@@ -405,18 +445,29 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             },
             headers=MUTATION_HEADERS,
         )
-        assert guided.status_code == 200, guided.text
-
-        version = guided.json()["version"]
+        assert guided.status_code == 409
+        second = activate("q_002")
+        helped = turn("q_002", second, "help", "Can you give an example?", "help")
+        assert helped["status"] == "released"
+        composed = turn(
+            "q_002",
+            helped,
+            "compose",
+            "Sunlight provides the energy a plant uses to make food.",
+            "compose",
+        )
+        version = composed["assignment_version"]
         confirmed = []
         for question, candidate in (
             (first_question, selected_payload["candidate"]),
-            (second_question, guided.json()["candidate"]),
+            (second_question, composed["candidate"]),
         ):
+            epoch = activate(question["question_id"])["context_epoch"]
             review = client.post(
                 f"/api/v2/assignments/{assignment_id}/questions/{question['question_id']}/review",
                 json={
                     "assignment_version": version,
+                    "context_epoch": epoch,
                     "candidate_id": candidate["candidate_id"],
                     "candidate_version": candidate["candidate_version"],
                 },
@@ -428,6 +479,7 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
                 f"/api/v2/assignments/{assignment_id}/questions/{question['question_id']}/confirm",
                 json={
                     "assignment_version": review_payload["version"],
+                    "context_epoch": epoch,
                     "review_token": review_payload["review_token"],
                     "candidate_id": candidate["candidate_id"],
                     "candidate_version": candidate["candidate_version"],
@@ -443,6 +495,7 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             json={
                 "assignment_version": version,
                 "idempotency_key": "semantic-recorded-export-0001",
+                "context_epoch": epoch,
             },
             headers=MUTATION_HEADERS,
         )
@@ -455,7 +508,8 @@ def test_recorded_semantic_mapping_supports_both_typed_paths_rephrase_and_export
             "student_after_guidance",
         ]
         assert len(provider.mapping_calls) == 1
-        assert len(provider.rephrase_calls) == 1
+        assert not provider.rephrase_calls
+        assert [stage for stage, _ in tutor.calls] == ["planner", "assessor", "planner", "assessor"]
 
 
 @pytest.mark.parametrize("outage", [ConnectionError(), TimeoutError()])

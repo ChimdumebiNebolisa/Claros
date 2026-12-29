@@ -5,6 +5,15 @@
 
 ---
 
+## December tutoring amendment
+
+Keep the question and directions first, with the original worksheet available
+in a focus-managed dialog. Show current status, the latest checked reply, an
+expandable transcript, independent mic, mute and stop controls, typed input and
+an editable answer. Disclose processing before use. Use the accessible explicit
+approval action. Display known tutor contributions and distinguish pending edits
+from the exact approved version selected for export.
+
 ## 1. Design thesis
 
 Claros combines an editorial, calm marketing surface with a direct, highly legible student workspace.
@@ -55,9 +64,8 @@ The product is organized around the student’s current question, not a permanen
 
 ### Source worksheet behavior
 
-- Desktop: visible as a supporting pane beside the task workspace
-- Tablet: stacked after the task workspace
-- Mobile: task workspace appears first; source context is available below or through **View full worksheet**
+- Answering at every width: one focused column with **View original worksheet** beside the question directions
+- The original PDF opens in a read-only dialog with page navigation and zoom, using a full-screen treatment on mobile
 - No required panel resizing
 - No drag-to-place interaction
 - No raw coordinates, font metrics, parser confidence, or bounding-box telemetry in the normal interface
@@ -99,13 +107,12 @@ language. Claros infers the conversational intent and clarifies ambiguity.
 - Editable proposed-answer field in the same workspace
 - **Make it clearer** only after a draft exists
 - **Review answer →** only after a draft exists
-- **View worksheet** without leaving or resetting the conversation
+- **View original worksheet** without leaving or resetting the conversation
 
 Place the exact question first, using the landing page's Instrument Serif display
 face. Follow it with a blue voice strip, the current exchange, and the typed
 conversation entry. Show the student's answer in an editable line until it has
-content, then expand it and reveal its review controls. Collapse the earlier
-exchange, and reserve no space for an empty history.
+content, then expand it and reveal its review controls. Show the latest reply and keep earlier turns available in a bounded, keyboard-scrollable transcript. Reserve no space for an empty history.
 
 ---
 
@@ -114,6 +121,9 @@ exchange, and reserve no space for an empty history.
 ### Required components
 
 - Pinned exact question text
+- Disclose OpenAI speech and possible differences from the displayed reply.
+  Keep device-only selection, mute and cancellation available during preparation.
+  Offer Replay reply for the current completed stream. Never restart a partial reply.
 - Explicit voice state based on actual capture/playback state: Ready, Listening, Thinking, Speaking, Interrupted, or unavailable
 - Live/finished transcript labeled **Your words**
 - Editable typed field

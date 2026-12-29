@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -196,6 +197,59 @@ def reset_question_setup(
     )
 
 
+def _provenance(manifest, question, text, origin, source):
+    # Wording overlap is a warning, never proof of independent knowledge.
+    if origin == CandidateOrigin.CLAROS_REPHRASE:
+        return "mixed"
+    normalized = " ".join(text.casefold().split()).strip(".!?")
+
+    def includes(haystack, phrase):
+        return bool(phrase and re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", haystack))
+
+    for exposure in manifest.tutor.exposures:
+        for segment in exposure.segments:
+            if segment.kind == "tutor_origin":
+                wording = " ".join(segment.text.casefold().split()).strip(".!?")
+                # Flag exact attributed definitions as well as repeated whole replies.
+                # Ordinary shared vocabulary alone remains an uncertain overlap.
+                claims = re.findall(
+                    r"\b(?:is|equals|was|called|means|are)\s+(?:the |an? )?"
+                    r"([\w'-]+(?: [\w'-]+){0,3})(?=[.!?,;]|$)",
+                    wording,
+                )
+                if (
+                    normalized == wording
+                    or (len(normalized) >= 4 and includes(wording, normalized))
+                    or (len(wording) >= 8 and includes(normalized, wording))
+                    or any(len(term) >= 4 and includes(normalized, term) for term in claims)
+                ):
+                    return "tutor_origin_known"
+    if manifest.tutor.legacy_unknown:
+        return "unknown"
+    material = " ".join((question.exact_prompt, question.instruction or "", source)).casefold()
+    if includes(material, normalized):
+        return "source_derived"
+    quotes = re.findall(r'["“]([^"”]+)["”]', text.casefold())
+    if any(q.strip() and q in material for q in quotes):
+        return "mixed"
+    if any(
+        len(phrase.split()) >= 3 and phrase in normalized
+        for phrase in re.split(r"[.!?\n]+", source.casefold())
+    ):
+        return "mixed"
+    if manifest.tutor.exposures:
+        # A paraphrase cannot be certified as an independent contribution.
+        words = set(re.findall(r"\w{7,}", normalized))
+        if any(
+            words.intersection(re.findall(r"\w{7,}", segment.text.casefold()))
+            for e in manifest.tutor.exposures
+            for segment in e.segments
+            if segment.kind == "tutor_origin"
+        ):
+            return "mixed"
+    return "learner_provided"
+
+
 def replace_candidate(
     manifest: AssignmentManifest,
     *,
@@ -204,6 +258,7 @@ def replace_candidate(
     exact_text: str,
     origin: CandidateOrigin,
     interaction: CandidateInteraction,
+    source_text: str = "",
     now: datetime | None = None,
     candidate_id_factory: Callable[[], str] | None = None,
 ) -> tuple[AssignmentManifest, Candidate]:
@@ -229,6 +284,7 @@ def replace_candidate(
         exact_text=exact_text,
         origin=origin,
         attribution=attribution_for_origin(origin),
+        provenance=_provenance(manifest, question, exact_text, origin, source_text),
         created_at=created_at,
     )
     updated_question = question.model_copy(
@@ -331,7 +387,17 @@ def issue_review(
         token_factory=token_factory,
     )
     updated_question = question.model_copy(
-        update={"review_tokens": (*question.review_tokens, record)}
+        update={
+            "review_tokens": (
+                *(
+                    token
+                    if token.invalidated_at or token.consumed_at
+                    else token.model_copy(update={"invalidated_at": record.issued_at})
+                    for token in question.review_tokens
+                ),
+                record,
+            )
+        }
     )
     # Review issuance changes durable manifest generation, not public assignment version.
     updated = _replace_question(manifest, index, updated_question)
@@ -415,6 +481,7 @@ def confirm_candidate(
         exact_text_hash=record.exact_text_hash,
         origin=candidate.origin,
         attribution=candidate.attribution,
+        provenance=candidate.provenance,
         placement=record.placement,
         placement_hash=record.placement_hash,
         confirmed_at=current,
@@ -485,6 +552,7 @@ def start_export(
     *,
     assignment_version: int,
     idempotency_key: str,
+    request_mac: str | None = None,
     now: datetime | None = None,
     stale_after_seconds: int = 300,
 ) -> ExportStartResult:
@@ -502,6 +570,15 @@ def start_export(
     ):
         raise ValueError("export stale threshold must be between 1 and 300 seconds")
     idempotency_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    for previous in manifest.exports:
+        if hmac.compare_digest(previous.idempotency_key_hash, idempotency_hash) and (
+            previous.assignment_version != manifest.version
+            or (
+                previous.export_request_mac
+                and not hmac.compare_digest(previous.export_request_mac, request_mac or "")
+            )
+        ):
+            raise AssignmentVersionConflict(manifest.version)
     for index, existing in enumerate(manifest.exports):
         if existing.assignment_version != manifest.version:
             continue
@@ -516,6 +593,7 @@ def start_export(
                 "status": ExportStatus.CREATING,
                 "failure_code": None,
                 "idempotency_key_hash": idempotency_hash,
+                "export_request_mac": request_mac,
                 "created_at": current,
             }
         )
@@ -532,6 +610,7 @@ def start_export(
         export_id=f"exp_{manifest.version}_{digest}",
         assignment_version=manifest.version,
         idempotency_key_hash=idempotency_hash,
+        export_request_mac=request_mac,
         status=ExportStatus.CREATING,
         created_at=current,
     )

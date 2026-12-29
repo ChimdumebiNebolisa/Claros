@@ -261,6 +261,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Activate Tutor Context */
+    post: operations["activate_tutor_context"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel Tutor Context */
+    post: operations["cancel_tutor_context"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-speech": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Render Tutor Speech */
+    post: operations["render_tutor_speech"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-turns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create Tutor Turn */
+    post: operations["create_tutor_turn"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/assignments/{assignment_id}/source": {
     parameters: {
       query?: never;
@@ -276,6 +344,40 @@ export interface paths {
     options?: never;
     /** Head Assignment Source */
     head: operations["head_assignment_source"];
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/assignments/{assignment_id}/tutor-session/end": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** End Tutor Session */
+    post: operations["end_tutor_session"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/assignments/{assignment_id}/tutor-state": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Tutor State */
+    get: operations["get_tutor_state"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
     patch?: never;
     trace?: never;
   };
@@ -364,6 +466,8 @@ export interface components {
     BeginRevisionRequest: {
       /** Assignment Version */
       assignment_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
     };
     /** BeginRevisionResponse */
     BeginRevisionResponse: {
@@ -395,6 +499,17 @@ export interface components {
        */
       created_at: string;
       origin: components["schemas"]["CandidateOrigin"];
+      /**
+       * Provenance
+       * @default unknown
+       * @enum {string}
+       */
+      provenance:
+        | "learner_provided"
+        | "source_derived"
+        | "tutor_origin_known"
+        | "mixed"
+        | "unknown";
       /** Question Id */
       question_id: string;
       /** Text */
@@ -414,6 +529,8 @@ export interface components {
     CandidateRequest: {
       /** Assignment Version */
       assignment_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
       /** Interaction */
       interaction:
         | components["schemas"]["DirectTypedInteraction"]
@@ -439,6 +556,8 @@ export interface components {
       candidate_id: string;
       /** Candidate Version */
       candidate_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
       /** Review Token */
       review_token: string;
     };
@@ -459,6 +578,8 @@ export interface components {
       candidate_id: string;
       /** Candidate Version */
       candidate_version: number;
+      /** Confirmation Id */
+      confirmation_id?: string | null;
       /**
        * Confirmed At
        * Format: date-time
@@ -468,6 +589,17 @@ export interface components {
       exact_text: string;
       origin: components["schemas"]["CandidateOrigin"];
       placement: components["schemas"]["Placement"];
+      /**
+       * Provenance
+       * @default unknown
+       * @enum {string}
+       */
+      provenance:
+        | "learner_provided"
+        | "source_derived"
+        | "tutor_origin_known"
+        | "mixed"
+        | "unknown";
       /** Question Id */
       question_id: string;
       /** Revision */
@@ -491,8 +623,12 @@ export interface components {
     CreateExportRequest: {
       /** Assignment Version */
       assignment_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
       /** Idempotency Key */
       idempotency_key: string;
+      /** Retain Confirmation Ids */
+      retain_confirmation_ids?: string[];
     };
     /** DirectTypedInteraction */
     DirectTypedInteraction: {
@@ -518,6 +654,18 @@ export interface components {
       realtime_session_id: string;
       /** Source Turn Ids */
       source_turn_ids: string[];
+    };
+    /** EndSession */
+    EndSession: {
+      /** Assignment Version */
+      assignment_version: number;
+      /**
+       * Confirm
+       * @constant
+       */
+      confirm: true;
+      /** Context Epoch */
+      context_epoch: string;
     };
     /** ErrorDetail */
     ErrorDetail: {
@@ -569,6 +717,8 @@ export interface components {
     GuidanceRequest: {
       /** Assignment Version */
       assignment_version: number;
+      /** Draft Source Turn */
+      draft_source_turn?: number | null;
       /** History */
       history: components["schemas"]["GuidanceTurn"][];
       /** Proposed */
@@ -580,12 +730,19 @@ export interface components {
        * Outcome
        * @enum {string}
        */
-      outcome: "released" | "redirected" | "unavailable";
+      outcome:
+        | "released"
+        | "redirected"
+        | "unavailable"
+        | "draft_allowed"
+        | "draft_rejected";
       /** Text */
       text: string;
     };
     /** GuidanceTurn */
     GuidanceTurn: {
+      /** Input */
+      input?: ("typed" | "voice") | null;
       /**
        * Speaker
        * @enum {string}
@@ -593,6 +750,8 @@ export interface components {
       speaker: "student" | "claros";
       /** Text */
       text: string;
+      /** Uncertain */
+      uncertain?: boolean | null;
     };
     /** GuidedFinalInteraction */
     GuidedFinalInteraction: {
@@ -697,6 +856,11 @@ export interface components {
       prompt: string;
       /** Question Id */
       question_id: string;
+      /**
+       * Revision Pending
+       * @default false
+       */
+      revision_pending: boolean;
       wording_comparison?: components["schemas"]["WordingComparison"] | null;
     };
     /** QuestionSelectionPreviewRequest */
@@ -789,14 +953,18 @@ export interface components {
       assignment_id: string;
       /** Assignment Version */
       assignment_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
       mode: components["schemas"]["RealtimeMode"];
+      /** Offer Sdp */
+      offer_sdp: string;
       /** Question Id */
       question_id: string;
     };
     /** RealtimeCredentialResponse */
     RealtimeCredentialResponse: {
-      /** Client Secret */
-      client_secret: string;
+      /** Answer Sdp */
+      answer_sdp: string;
       /**
        * Expires At
        * Format: date-time
@@ -844,6 +1012,8 @@ export interface components {
       candidate_id: string;
       /** Candidate Version */
       candidate_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
     };
     /** RephraseResponse */
     RephraseResponse: {
@@ -891,6 +1061,8 @@ export interface components {
       candidate_id: string;
       /** Candidate Version */
       candidate_version: number;
+      /** Context Epoch */
+      context_epoch?: string | null;
     };
     /** ReviewResponse */
     ReviewResponse: {
@@ -962,6 +1134,179 @@ export interface components {
       prior_candidate_id: string;
       /** Prior Candidate Version */
       prior_candidate_version: number;
+    };
+    /** StudentEvidence */
+    StudentEvidence: {
+      /** Event Id */
+      event_id: string;
+      /** Receipt */
+      receipt: string;
+      /** Text */
+      text: string;
+    };
+    /** TutorActivation */
+    TutorActivation: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** Expected Tutor Revision */
+      expected_tutor_revision: number;
+    };
+    /** TutorCancel */
+    TutorCancel: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** Context Epoch */
+      context_epoch: string;
+      /** Review Token */
+      review_token?: string | null;
+      /** Turn Id */
+      turn_id: string | null;
+    };
+    /** TutorSpeech */
+    TutorSpeech: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** Context Epoch */
+      context_epoch: string;
+      /** Released Text */
+      released_text: string;
+      /** Speech Receipt */
+      speech_receipt: string;
+      /** Turn Id */
+      turn_id: string;
+      /** Tutor Revision */
+      tutor_revision: number;
+    };
+    /** TutorState */
+    TutorState: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** Context Epoch */
+      context_epoch: string;
+      /** Generation Available */
+      generation_available: boolean;
+      /** History Incomplete */
+      history_incomplete: boolean;
+      /** Latest Turn Id */
+      latest_turn_id: string | null;
+      /** Pending Turn Id */
+      pending_turn_id: string | null;
+      /**
+       * Policy
+       * @enum {string}
+       */
+      policy: "active" | "scribe_only" | "closed" | "excluded";
+      /** Question Id */
+      question_id: string | null;
+      /** Tutor Revision */
+      tutor_revision: number;
+      /** Voice Available */
+      voice_available: boolean;
+    };
+    /** TutorTurn */
+    TutorTurn: {
+      /** Assignment Version */
+      assignment_version: number;
+      /** Context Epoch */
+      context_epoch: string;
+      /** Expected Tutor Revision */
+      expected_tutor_revision: number;
+      /**
+       * Explicit Intent
+       * @default none
+       * @enum {string}
+       */
+      explicit_intent: "none" | "compose" | "help" | "rephrase";
+      /** Final Text */
+      final_text: string;
+      /**
+       * Modality
+       * @enum {string}
+       */
+      modality: "typed" | "voice_final";
+      /** Turn Id */
+      turn_id: string;
+      /**
+       * Uncertain
+       * @default false
+       */
+      uncertain: boolean;
+      /** Verified Student History */
+      verified_student_history?: components["schemas"]["StudentEvidence"][];
+    };
+    /** TutorTurnResult */
+    TutorTurnResult: {
+      /**
+       * Action
+       * @default respond
+       * @enum {string}
+       */
+      action:
+        | "respond"
+        | "compose"
+        | "edit"
+        | "suggest"
+        | "rephrase"
+        | "review"
+        | "navigate"
+        | "stop"
+        | "readback";
+      /** Assignment Version */
+      assignment_version: number;
+      candidate?: components["schemas"]["Candidate"] | null;
+      /** Candidate Text */
+      candidate_text?: string | null;
+      /** Context Epoch */
+      context_epoch: string;
+      /** Event Id */
+      event_id?: string | null;
+      /** Generation Available */
+      generation_available: boolean;
+      /** History Incomplete */
+      history_incomplete: boolean;
+      /** Latest Turn Id */
+      latest_turn_id: string | null;
+      /** Pending Turn Id */
+      pending_turn_id: string | null;
+      /**
+       * Policy
+       * @enum {string}
+       */
+      policy: "active" | "scribe_only" | "closed" | "excluded";
+      /** Question Id */
+      question_id: string | null;
+      /** Receipt */
+      receipt?: string | null;
+      /** Reconciliation */
+      reconciliation?:
+        | (
+            | "reserved"
+            | "committed"
+            | "unrecoverable"
+            | "canceled"
+            | "expired"
+            | "exhausted"
+          )
+        | null;
+      /** Released Text */
+      released_text?: string | null;
+      rephrase?: components["schemas"]["RephraseResponse"] | null;
+      /** Speech Receipt */
+      speech_receipt?: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status:
+        "released" | "clarify" | "recovery" | "stale" | "duplicate" | "blocked";
+      /** Target Question Id */
+      target_question_id?: string | null;
+      /** Turn Id */
+      turn_id: string;
+      /** Tutor Revision */
+      tutor_revision: number;
+      /** Voice Available */
+      voice_available: boolean;
     };
     /** WordingComparison */
     WordingComparison: {
@@ -3489,6 +3834,596 @@ export interface operations {
       };
     };
   };
+  activate_tutor_context: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+        question_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TutorActivation"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Opaque validator for the returned assignment version. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TutorState"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  cancel_tutor_context: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+        question_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TutorCancel"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Opaque validator for the returned assignment version. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TutorState"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  render_tutor_speech: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+        question_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TutorSpeech"];
+      };
+    };
+    responses: {
+      /** @description NDJSON base64 PCM16LE mono 24 kHz strings, then completion boolean. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/x-ndjson": string;
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_tutor_turn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+        question_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TutorTurn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Opaque validator for the returned assignment version. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TutorTurnResult"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_assignment_source: {
     parameters: {
       query?: never;
@@ -3673,6 +4608,296 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  end_tutor_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EndSession"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Opaque validator for the returned assignment version. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TutorState"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Requested Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_tutor_state: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        assignment_id: string;
+      };
+      cookie?: {
+        claros_owner?: string | null;
+      };
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          /** @description Opaque validator for the returned assignment version. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TutorState"];
+        };
       };
       /** @description Bad Request */
       400: {

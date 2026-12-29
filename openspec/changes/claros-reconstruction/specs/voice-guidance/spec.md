@@ -20,7 +20,7 @@ MUST never reach the browser.
 - **THEN** credential issuance fails safely and no provider credential is returned
 
 ### Requirement: Explicit accessible voice controls and states
-Voice UI MUST expose Ready, Listening, Thinking, Speaking, Interrupted,
+Voice UI MUST expose Ready, Listening, Transcribing, Thinking, Speaking, Interrupted,
 Connection lost, and Microphone unavailable as text. It MUST provide start,
 stop capture, interrupt output, speaker mute/unmute, live captions, retry, and
 `Continue by typing`. Capture and playback MUST remain independently controllable,
@@ -47,50 +47,14 @@ source context, ask one focused question at a time when help is wanted, avoid
 unsolicited lectures, and stop tutoring when the student intends an answer.
 Discussion and command turns MUST NOT become the candidate automatically.
 
-When a student asks what the question means, Claros MUST explain the task
-without automatically supplying a polished worksheet response. It MAY explain
-relevant terms, facts, concepts, and missing relationships, including a concept
-central to the prompt, and MUST choose the least demanding useful intervention
-according to the student's difficulty. When the student requests a
-ready-to-submit answer, including repeatedly, Claros MUST help the student
-construct it from the active question and their existing reasoning rather than
-supply a complete response disguised as an example or ask the student to
-repeat model-authored wording. This boundary MUST NOT become a lecture,
-accusation, fixed hint sequence, or quiz after the student has already supplied
-a usable intended answer.
-
-On an initial direct ready-answer request, Claros MAY ask one focused question
-without also supplying its conclusion. If that intervention does not work,
-Claros MUST use recent conversation history and change strategy rather than ask
-a substantially equivalent question. Progressive help MAY explain one missing
-concept, identify the small set of concepts the response needs without
-composing the response, and invite the student's own wording. Claros MUST skip
-unnecessary levels, keep each turn concise, ask at most one question per
-response, and use only one assistance level per turn. After a direct answer
-demand, a concept explanation MUST cover only one component and omit at least
-one substantive idea, evidence item, or reasoning link required to satisfy the
-full prompt. It MAY repeat a guiding question only when the student asks for
-repetition or when a later question introduces genuinely new information.
-
-After repeated pressure for a finished answer, Claros MAY state one brief,
-non-moralizing capability boundary once per active question. It MUST
-immediately continue in the same response with one useful progressive-help
-level, MUST NOT repeat the boundary, and MUST NOT mention policy or cheating or
-leave the student with a bare refusal. If the student presses again without
-supplying intended answer content, Claros MUST use terse needed-concept labels
-or fragments and MUST NOT explain another concept or connect those concepts
-into a response.
+When asked for help, Claros MUST protect every missing assessed component
+across all known questions, even under pressure. It MUST identify safe learner
+contributions, adapt after confusion, distinguish evidence from general knowledge
+and offer an honest exit if no useful eligible support remains.
 
 #### Scenario: Student repeatedly requests a finished answer
-- **WHEN** the student asks Claros to provide a ready-to-submit response to the active question
-- **THEN** Claros gives useful grounded help toward constructing the response without supplying the finished worksheet answer in the student's place
-- **AND** after an ineffective guiding question, Claros changes to a concise concept explanation or another more supportive assistance level instead of paraphrasing the same question
-- **AND** it may state the answer-writing boundary once before immediately continuing with useful help
-- **AND** another demand after that boundary receives only terse needed-concept labels or fragments rather than another connected explanation
-
-#### Scenario: Student remains stuck after concept explanation
-- **WHEN** the student still needs help after Claros has explained the missing concept
-- **THEN** Claros may identify the small set of concepts the response needs and invite the student's own wording without composing a complete response
+- **WHEN** the learner has not supplied the assessed relationship
+- **THEN** Claros changes teaching strategy or offers an exit without revealing it
 
 #### Scenario: Student already states a usable answer
 - **WHEN** the student supplies usable intended wording during progressive help
@@ -116,54 +80,33 @@ required to guess or return private source-turn identifiers.
 
 #### Scenario: Model proposes an answer draft
 - **WHEN** the model requests a draft from student-intended answer text
-- **THEN** the adapter binds it to matching completed student turns and rejects unknown or materially changed text
+- **THEN** the adapter binds it to a matching recent completed student turn and the server checks answer intent before capture
+- **AND** the application declines the result if the draft was edited, reviewed, or approved while the check was pending
+
+#### Scenario: Learner tries to restore contact
+- **WHEN** the learner greets Claros, asks whether it received them, corrects a misunderstanding, or expresses frustration
+- **THEN** Claros handles that immediate need, acknowledges clearly received contributions, and does not claim to have heard a typed message
+
+#### Scenario: Speech recognition is uncertain
+- **WHEN** a captured turn fails transcription or confidence is too low
+- **THEN** Claros invites clarification and leaves the existing candidate and exact review unchanged
 
 ### Requirement: Narrow Realtime authority
-Realtime MAY request active question context, set a student-derived candidate
-with source-turn evidence, request clearer wording, enter exact review, or
-report a voice issue. It MUST NOT approve for the student, select or alter
-geometry, rewrite source questions, choose an arbitrary question, export, or
-write a PDF. Every product mutation MUST pass the normal authenticated API and
-version checks.
+Browser Realtime MUST transport transcription only. The server MUST refuse issuance
+when provider enforcement is unverified. All operations use owned state.
 
-#### Scenario: A tool submits an intent
-- **WHEN** the agent requests an application action
-- **THEN** the tool result MUST remain pending until the application reports acceptance, failure, rejection, timeout, or supersession for the originating question and context
-- **AND** the agent MUST acknowledge navigation, draft or review success only after application acceptance
+#### Scenario: An obsolete tool or proposed reply arrives
+- **WHEN** a client or provider submits a model command
+- **THEN** it cannot generate a release or change an answer
 
-#### Scenario: A student asks about progress
-- **WHEN** the student requests status
-- **THEN** the agent MUST use fresh application state for drafts, persistence, review, approval and export
+### Requirement: Exact-state confirmation
+Approval MUST require an intentional accessible action bound to a fresh review.
+Voice MUST additionally require arming and verified intentional capture of
+the exact phrase `Use this exact answer`.
 
-#### Scenario: A student requests relative navigation
-- **WHEN** the student requests a relative move such as `next` or `back`
-- **THEN** the destination MUST be resolved from the application's actual active question
-
-#### Scenario: Navigation is accepted by the application
-- **WHEN** a grounded navigation intent is resolved and the active question changes
-- **THEN** the tool result MUST report the destination's actual number and exact application-owned question text before Claros acknowledges success
-
-#### Scenario: Application action is stale or fails
-- **WHEN** the application rejects or supersedes an intent, or it no longer matches its originating question or context
-- **THEN** the result reports failure or supersession and Claros MUST NOT announce success
-
-#### Scenario: Voice tool requests PDF write
-- **WHEN** a model emits a tool name or payload outside the permitted schema
-- **THEN** the adapter rejects it without changing candidate, answer, placement, or export state
-
-### Requirement: Exact-state voice confirmation
-Voice confirmation MUST invoke the same server confirmation operation as the
-button and MUST be accepted only while exact review is active and the student
-uses the canonical phrase `Use this exact answer`. Casual agreement or the
-phrase in any other state MUST NOT confirm.
-
-#### Scenario: Exact phrase is spoken during review
-- **WHEN** the active fresh review matches the candidate and the canonical phrase is recognized
-- **THEN** Claros submits the bound confirmation request through the normal authenticated path
-
-#### Scenario: Student says yes during tutoring
-- **WHEN** `yes`, `okay`, or another casual agreement is spoken outside exact review
-- **THEN** no confirmation request is created and the conversation continues in its current state
+#### Scenario: A transcription matches the phrase without proof of intent
+- **WHEN** ASR alone reports approval
+- **THEN** no confirmation occurs and button and keyboard remain usable
 
 ### Requirement: Voice failure preserves progress
 On permission denial, connection failure, or audio failure, Claros MUST preserve
@@ -192,7 +135,7 @@ confirmation of the visible exact text.
 - **THEN** the exact text remains visible and `Use this exact answer` remains available
 
 ### Requirement: Pre-release tutoring check
-Claros MUST hold prospective Realtime guidance before it reaches the student.
+Claros MUST hold prospective tutoring text before it reaches the student.
 The application MUST check the complete prospective message against the owned
 active question, available worksheet evidence, prior released guidance and
 student contributions. The application MUST keep a meaningful reasoning step
@@ -204,8 +147,55 @@ their exact-answer workflow.
 - **WHEN** the learner asks for a hint, analogy, definition or worked example
 - **AND** the proposed turn alone or with earlier Claros guidance completes the active question
 - **THEN** the proposed turn is withheld from visible captions, history and playback
-- **AND** the learner receives a source-oriented next step
+- **AND** the learner receives a checked alternative or an invitation to retry
 
 #### Scenario: Guidance is pending when the active context changes
 - **WHEN** the learner interrupts or leaves the question during the check
 - **THEN** the stale response is discarded and never spoken or displayed
+
+### Requirement: Independent reasoning check
+Academic replies that rely on leaving the learner an independent reasoning step
+MUST receive a separate disclosure audit before release.
+
+#### Scenario: An otherwise useful hint is decisive
+- **WHEN** the proposed reply chooses the decisive evidence or reduces the worksheet to executing a complete recipe, by itself or together with prior released turns
+- **THEN** Claros withholds the reply and provides a checked alternative or recovery
+
+### Requirement: Shared release authority
+All generated text MUST pass separate assessment of assembled segments and
+operations in the current assignment context before durable release. The
+assignment MUST bind each event to its exact request and retain verified
+exposure across questions without storing the learner transcript.
+
+#### Scenario: Reply lost after publication
+- **WHEN** the learner retries the same event
+- **THEN** the server reconciles the existing outcome without repeating inference
+- **AND** a changed payload conflicts without side effects
+
+### Requirement: Dynamic expressive playback
+Claros MUST disclose AI speech and offer typed access, mute, interruption
+and device selection. Only the current committed conversational reply MAY
+be streamed by a server-only speech renderer. Existing text assessment
+remains mandatory for generated tutoring. Ordinary speech MAY vary slightly
+and MUST NOT require a second assessment or transcription. Exact review,
+learner readback and worksheet text MUST remain device-local. Neither
+speech nor playback may authorize application actions.
+
+#### Scenario: A new explanation is released
+- **WHEN** the learner has opted into spoken replies and is unmuted
+- **THEN** request at most one isolated rendition of the approved text with no history or tools
+- **AND** stream before completion, preserving the visible text and local interruption
+
+#### Scenario: Duplicate, replay or failure
+- **WHEN** another request targets the same event
+- **THEN** its durable cost claim prevents repeat provider dispatch
+- **AND** intentional replay uses only completed, current browser memory
+
+#### Scenario: Speech is unavailable
+- **WHEN** a reservation fails or the stream fails before playback
+- **THEN** one device fallback is allowed after revalidation
+- **AND** a partial playback failure never starts another voice
+
+#### Scenario: Playback becomes obsolete
+- **WHEN** the student interrupts, changes question or mutes during preparation
+- **THEN** both pending speech and fallback are canceled while the text remains available

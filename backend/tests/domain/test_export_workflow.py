@@ -98,3 +98,31 @@ def test_failed_export_retries_same_identity_and_complete_export_is_immutable(
     assert completed.object_ref == pdf_ref
     assert completed_manifest.source == confirmed.source
     assert completed_manifest.version == confirmed.version
+
+
+def test_export_key_binds_scoped_action_across_retries(reviewed_manifest):
+    from backend.domain.errors import AssignmentVersionConflict
+    from backend.tests.domain.test_confirmation_workflow import _confirm
+
+    m = _confirm(reviewed_manifest).manifest
+    key = "export-test-key-identity"
+    first = start_export(
+        m, assignment_version=m.version, idempotency_key=key, request_mac="1" * 64, now=NOW
+    )
+    for version, mac in ((m.version, "2" * 64), (m.version + 1, "1" * 64)):
+        with pytest.raises(AssignmentVersionConflict):
+            start_export(
+                first.manifest.model_copy(update={"version": version}),
+                assignment_version=version,
+                idempotency_key=key,
+                request_mac=mac,
+                now=NOW,
+            )
+    retry = start_export(
+        first.manifest,
+        assignment_version=m.version,
+        idempotency_key=key,
+        request_mac="1" * 64,
+        now=NOW,
+    )
+    assert retry.replayed and retry.export == first.export

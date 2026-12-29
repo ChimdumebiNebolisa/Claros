@@ -43,11 +43,54 @@ establish production readiness or replace human acceptance evidence.
 
 ## Decisions
 
-### V2.1. Release only checked guidance
+### Server-owned tutoring and exact composition · December 2026
 
-Keep Realtime input, grounded tool intents, and the student's exact-review controls. Request text output from Realtime and keep the provider audio element muted. Withhold the entire provisional reply from captions, history, and speech until FastAPI resolves the owned question and checks it against the source and the student's recent conversation. FastAPI keeps a bounded record of replies released for the same question and source, within the worksheet's private storage lifecycle. A reply can be released only after an atomic write to that record. The check covers answer-bearing facts, remaining reasoning, cumulative disclosure, and applicability to the student's request. The decisive fact or relationship still counts as the answer when phrased as an analogy, when only a citation remains, or when a calculation is reduced to carrying out a complete recipe on the worksheet's own numbers. A rejected reply can yield up to two question-specific alternatives. Each is checked in parallel against the same evidence and prior guidance, and the first acceptable alternative in the proposed order is the only one released. If neither passes, use application-authored recovery guidance. Play only released text using browser speech synthesis when voice is active. Interruption, superseded response IDs and context changes invalidate in-flight output. The student transcript stays in workspace memory.
+All typed and committed voice turns share one headless service. Reserve by
+generation CAS in the assignment manifest. Keep the public document version
+separate from the context epoch and tutor revision. Authenticate exact ordered
+learner events by scoped keyed receipts in volatile browser memory. Never store
+conversation text or audio. Keep allowed academic tutor segments and span
+references across questions. Missing history stays unknown. Old manifests keep
+approved text and restrict new help when coverage is unknown. Reject incompatible
+writers. Roll back by disabling generation with the compatible reader in place.
 
-The workspace places the exact question first, with a prominent voice control and current exchange. Typing and draft editing remain accessible. The draft expands after the student types or dictates an answer, and exact review keeps wording, provenance, and destination together. The landing page retains its own layout.
+Deterministic actions handle contact, status, explicit learner wording and
+controls. For generated output, assemble verified Unicode spans once. A separate
+structured invocation assesses those exact bytes and the proposed operation
+against all known tasks, evidence, restrictions and exposure. Allow one repair
+and recheck within ten seconds. Commit only if still current. No unchecked
+fallback, model command, or generated automatic answer. Cap authority at 512
+events and 512 KiB. Preserve direct review and export at capacity.
+
+Keep planner self-evaluation out of the independent assessment. Send the
+assembled operation once, complete evidence, verified citations and affected
+targets. Allow narrow deterministic vetoes for attribution, false credit and
+equivalent examples before assessment. Vetoes never authorize a release.
+Only explicit public diagnostics may collect closed rejection categories.
+Do not retain rejected wording or return these codes in the product API.
+
+Browser Realtime is transcription-only and requires verified provider scope.
+Never grant a general generation credential. Revalidate before display and
+playback. Only the server may stream an isolated spoken rendition of an
+already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
+approval unless deliberate armed capture can be attested. Retain approved
+wording separately from pending edits and require deliberate export choice.
+
+On commit, sign the server event and exact released reply for eligible
+conversational output. A same-origin tutor-speech POST must match the owner,
+question, version, epoch, revision, policy and latest event. Claim the event
+and reserve the maximum cost atomically in the persistent billing object.
+Only the server holds the Realtime key. Reuse a bounded owner-scoped socket
+with no tools or turn detection. Set conversation to none and supply one
+text item. Discard transcript events. Reject conversation writes and mismatched
+response IDs. Stream PCM deltas with explicit completion. No generated audio
+assessment is required after text release. Never stream exact readback.
+
+Cancel fetch, close output and discard the upstream socket on interruption.
+A completed current stream may be replayed from browser memory. No new
+generation on failure or replay. Retain the full reservation when usage is
+unknown. Device voices handle exact content, speed overrides and pre-start
+failures. Offline static clips remain bound to their reviewed bytes.
 
 ### 1. Serve one workspace and one API
 
@@ -84,10 +127,11 @@ Marketing loads neither PDF nor Realtime code. The ordinary `/app` route uses
 the real FastAPI and provider adapters; fixtures and fake Realtime remain
 explicit test/preview inputs only.
 
-The desktop shell has a 64px header, a primary task column capped near 760px,
-and a fixed 400–440px source pane. Tablet stacks source after task. Mobile puts
-task first in DOM order and opens the worksheet in a full-screen modal. There is
-no resizer or 50/50 editor split. Application type is Inter at a 16px body
+The answering shell centers a task column capped near 780px at every width.
+The existing EmbedPDF dialog opens the full original on demand and restores
+focus. Mobile uses the full-screen treatment. Correction and copy review
+retain task-specific previews. Fragment navigation focuses the rendered
+accessibility or PDF-support target on the public route. Application type is Inter at a 16px body
 target, 32px desktop/28px mobile question target, and 13px minimum supporting
 text. Motion is limited to voice state, placement, question progression, and
 the mobile sheet, with an immediate announced reduced-motion result.
@@ -239,30 +283,10 @@ appendix entry contains worksheet title, question number/stable ID, exact source
 question, source page, and exact answer. Any worker, timeout, validator, or
 resource failure preserves confirmed state and publishes no derivative.
 
-### 8. Constrain Realtime to assistance, never authority
+### 8. Transcription and playback
 
-Use `@openai/agents/realtime` with WebRTC and `gpt-realtime-2.1`. FastAPI issues
-a short-lived credential only after validating owner, assignment, active
-question, and version. One mode-free policy infers dictation, concise help,
-revision, and grounded navigation intent; it clarifies ambiguity and requires
-student-intended answer content before creating a draft.
-
-Permitted actions can fetch active context, set a student-derived candidate,
-request clearer wording, enter exact review, and report a voice issue. Voice
-cannot choose geometry, approve for the student, export, rewrite source, or
-write a PDF. The exact phrase `Use this exact answer` may invoke the same
-authenticated confirmation endpoint only while exact review is active; casual
-agreement is ignored.
-
-Expose Ready, Listening, Thinking, Speaking, Interrupted, Connection lost, and
-Microphone unavailable as text. Listening reflects active microphone capture.
-Provide captions, capture start/stop, output interrupt, speaker mute, retry, and
-typing as independent controls. Interruption does not destroy a healthy session.
-On failure preserve candidate and bounded application-owned turns, make one
-automatic reconnect attempt with context, and keep typed completion immediate.
-The model is never asked to guess private source-turn IDs. Deduplicate replayed
-events. `Hear it` reads the displayed candidate on demand but playback success
-never gates button confirmation.
+Use the server-owned tutoring design above for all modalities. A missing
+provider or uncertain permission leaves typed operation intact.
 
 ### 9. Verification and evidence are gate outputs
 
@@ -347,3 +371,7 @@ area. No more than three implementation agents run concurrently after Gate 0.
 None. Package-license confirmation, semantic-model selection, PDF thresholds,
 and live-provider quality are specified gate measurements with deterministic
 fallbacks, not unresolved implementation choices.
+
+## Production WebRTC signaling
+
+The existing owner-bound client-secret endpoint accepts a WebRTC SDP offer. FastAPI validates the manual gpt-live-transcribe session, exchanges the offer with OpenAI and returns the answer without exposing either key. The browser checks the negotiated transcription session and current worksheet before sending audio. Capture stays off unless the operator verifies this scope.

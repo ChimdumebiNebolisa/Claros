@@ -182,3 +182,28 @@ do not use checkboxes and therefore do not count toward V2 progress.
 - [ ] Complete model-backed development and holdout comparisons and browser voice latency checks.
 - [ ] Promote the verified release and replay the workflow at the public URL.
 - [ ] Produce and verify the launch film after the release gates pass.
+
+## Conversational tutor remediation
+
+- [x] Reproduce the reported dialogue and fragment navigation against the baseline application with synthetic inputs, and retain the browser evidence.
+- [x] Check input modality, repair, learner contributions, and draft intent at the tutoring boundary. Verify ownership, quote provenance, and preservation of existing work.
+- [x] Bind response and playback to the active turn. Verify interruption, uncertain transcription, failure recovery, and measured voice behavior.
+- [x] Remove the answering preview, keep the original viewer on demand, and repair fragment navigation. Verify keyboard focus and responsive reflow.
+- [x] Run deterministic and live multi-turn acceptance checks, retain comparisons and limitations, and record any remaining release blockers.
+
+## 8. Tutoring reconstruction v1.0
+
+- [x] 8.1 Verify the public pack, capture the dirty baseline and record existing suite results.
+- [x] 8.2 Exercise deterministic headless actions and typed replay.
+- [x] 8.3 Test scoped receipts, ledger CAS, migration, stale results and retry.
+- [x] 8.4 Check structured planning, assessment, repair and privacy limits.
+- [x] 8.5 Integrate the generated API and one accessible browser conversation.
+- [x] 8.6 Run DEV diagnostics, document gates and freeze reproducible evidence.
+- [ ] 8.7 Obtain authorized live trials, independent adjudication and holdout results.
+
+## 9. Dynamic voice candidate 1.1
+
+- [x] 9.1 Bind ordinary spoken output to committed text and isolate server-only Realtime requests. Preserve local exact review.
+- [x] 9.2 Verify cumulative reservations, duplicate suppression, incremental playback, fallback, cancellation and volatile replay.
+- [x] 9.3 Exercise synthetic speech, checked scripted proposals, live tutoring, and derivative export. Retain unsuccessful attempts.
+- [ ] 9.4 Verify fully live academic delivery and the six-second acoustic p95 on at least 30 eligible microphone-to-speaker trials per configuration.

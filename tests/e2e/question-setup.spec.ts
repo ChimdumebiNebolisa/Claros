@@ -244,11 +244,13 @@ test("real source correction reaches answering and a validated OpenPDF export", 
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
   const activeQuestion = page.getByRole("heading", { level: 1 });
   await expect(activeQuestion).toContainText(firstQuestion.prompt);
-  await expect(activeQuestion).toContainText(supplementalBlock!.exact_text);
+  await expect(activeQuestion.locator("..")).toContainText(
+    supplementalBlock!.exact_text,
+  );
 
   const answer =
     "Plants need sunlight because its energy powers photosynthesis in their cells.";
-  await page.getByRole("textbox", { name: "Proposed answer" }).fill(answer);
+  await page.getByRole("textbox", { name: "Your answer" }).fill(answer);
   await page.getByRole("button", { name: "Review answer" }).click();
   await expect(page.getByText(answer, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Use this exact answer" }).click();

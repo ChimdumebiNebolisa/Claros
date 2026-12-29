@@ -370,6 +370,30 @@ a {
   font-weight: 600;
 }
 
+.v2-question-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--claros-line);
+}
+
+.v2-question-progress::-webkit-progress-bar {
+  background: var(--claros-line);
+}
+
+.v2-question-progress::-webkit-progress-value {
+  background: var(--claros-blue);
+}
+
+.v2-question-progress::-moz-progress-bar {
+  background: var(--claros-blue);
+}
+
 .v2-topbar-action {
   padding: 0 12px;
   color: var(--claros-blue-dark);
@@ -599,7 +623,7 @@ a {
   }
 
   .v2-task {
-    padding: 40px 20px;
+    padding: 24px 20px 40px;
   }
 
   .v2-task--wide {
@@ -616,6 +640,26 @@ a {
 
   .v2-mobile-document-action {
     display: block;
+  }
+}
+
+@media (max-width: 360px) {
+  .v2-topbar {
+    height: auto;
+    min-height: 68px;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .v2-topbar-action {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+
+  .v2-topbar-progress {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    padding-bottom: 6px;
   }
 }
 

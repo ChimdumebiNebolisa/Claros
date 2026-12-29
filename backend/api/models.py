@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from backend.tutoring.models import Identifier, Provenance, TutorState
+
 MAX_CANDIDATE_UTF8_BYTES = 8192
 
 
@@ -104,10 +106,13 @@ class Candidate(TransportModel):
     text: str
     origin: CandidateOrigin
     attribution: StudentAttribution
+    provenance: Provenance = "unknown"
     created_at: datetime
 
 
 class ConfirmedAnswer(TransportModel):
+    provenance: Provenance = "unknown"
+    confirmation_id: str | None = None
     question_id: str = Field(min_length=1, max_length=96)
     revision: int = Field(ge=1)
     candidate_id: str = Field(min_length=1, max_length=96)
@@ -127,6 +132,7 @@ class WordingComparison(TransportModel):
 
 
 class QuestionProjection(TransportModel):
+    revision_pending: bool = False
     question_id: str = Field(min_length=1, max_length=96)
     index: int = Field(ge=1, le=40)
     prompt: str = Field(min_length=1)
@@ -331,6 +337,7 @@ CandidateInteraction = Annotated[
 
 
 class CandidateRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
     text: str
     origin: CandidateOrigin
@@ -361,6 +368,7 @@ class CandidateResponse(TransportModel):
 
 
 class RephraseRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
     candidate_id: str = Field(min_length=1, max_length=96)
     candidate_version: int = Field(ge=1)
@@ -376,6 +384,7 @@ class RephraseResponse(TransportModel):
 
 
 class ReviewRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
     candidate_id: str = Field(min_length=1, max_length=96)
     candidate_version: int = Field(ge=1)
@@ -393,6 +402,7 @@ class ReviewResponse(TransportModel):
 
 
 class ConfirmRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
     review_token: str = Field(min_length=32, max_length=256)
     candidate_id: str = Field(min_length=1, max_length=96)
@@ -407,6 +417,7 @@ class ConfirmResponse(TransportModel):
 
 
 class BeginRevisionRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
 
 
@@ -418,7 +429,9 @@ class BeginRevisionResponse(TransportModel):
 
 
 class CreateExportRequest(TransportModel):
+    context_epoch: Identifier | None = None
     assignment_version: int = Field(ge=1)
+    retain_confirmation_ids: list[Identifier] = Field(default_factory=list, max_length=40)
     idempotency_key: str = Field(min_length=16, max_length=128)
 
 
@@ -441,21 +454,34 @@ class ExportResponse(TransportModel):
 
 class GuidanceTurn(TransportModel):
     speaker: Literal["student", "claros"]
-    text: str = Field(min_length=1, max_length=1200)
+    text: str = Field(min_length=1, max_length=8000)
+    input: Literal["typed", "voice"] | None = None
+    uncertain: bool | None = None
 
 
 class GuidanceRequest(TransportModel):
     assignment_version: int = Field(ge=1)
-    proposed: str = Field(min_length=1, max_length=600)
+    proposed: str = Field(min_length=1, max_length=8000)
     history: list[GuidanceTurn] = Field(min_length=1, max_length=80)
+    draft_source_turn: int | None = Field(default=None, ge=0, le=79)
+
+    @model_validator(mode="after")
+    def check_turn_bounds(self) -> GuidanceRequest:
+        if sum(len(turn.text) for turn in self.history) > 32_000:
+            raise ValueError("conversation evidence is too large")
+        if self.draft_source_turn is None and len(self.proposed) > 600:
+            raise ValueError("the prospective reply is too long")
+        return self
 
 
 class GuidanceResponse(TransportModel):
     text: str
-    outcome: Literal["released", "redirected", "unavailable"]
+    outcome: Literal["released", "redirected", "unavailable", "draft_allowed", "draft_rejected"]
 
 
 class RealtimeCredentialRequest(TransportModel):
+    offer_sdp: str = Field(min_length=3, max_length=65536, pattern=r"^v=0")
+    context_epoch: Identifier | None = None
     assignment_id: str = Field(min_length=1, max_length=96)
     assignment_version: int = Field(ge=1)
     question_id: str = Field(min_length=1, max_length=96)
@@ -472,10 +498,37 @@ class RealtimeCredentialRequest(TransportModel):
 class RealtimeCredentialResponse(TransportModel):
     version: int = Field(ge=1)
     session_id: str = Field(min_length=1, max_length=128)
-    client_secret: str = Field(min_length=1)
+    answer_sdp: str = Field(min_length=3, max_length=65536)
     expires_at: datetime
     model: str = Field(min_length=1, max_length=128)
     question_context: list[str] = Field(default_factory=list)
+
+
+class TutorTurnResult(TutorState):
+    status: Literal["released", "clarify", "recovery", "stale", "duplicate", "blocked"]
+    turn_id: Identifier
+    event_id: Identifier | None = None
+    receipt: str | None = None
+    speech_receipt: str | None = None
+    released_text: str | None = None
+    action: Literal[
+        "respond",
+        "compose",
+        "edit",
+        "suggest",
+        "rephrase",
+        "review",
+        "navigate",
+        "stop",
+        "readback",
+    ] = "respond"
+    target_question_id: str | None = None
+    candidate_text: str | None = None
+    candidate: Candidate | None = None
+    rephrase: RephraseResponse | None = None
+    reconciliation: (
+        Literal["reserved", "committed", "unrecoverable", "canceled", "expired", "exhausted"] | None
+    ) = None
 
 
 class HealthResponse(TransportModel):

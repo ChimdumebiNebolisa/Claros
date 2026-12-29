@@ -27,29 +27,21 @@ import {
   mapExportState,
   mapQuestionSetup,
   mutateQuestionSetup,
-  requestRephrase as requestRephraseMutation,
+  type TutorTurnResult,
   toRecoverableError,
   type ApiCandidateRequest,
   type ApiQuestionSetupOperation,
 } from "./api/client";
 import { useWorkspaceActor, useWorkspaceSnapshot } from "./domain/useWorkspace";
-import {
-  appendixCandidateText,
-  directCandidateText,
-  directSuggestionText,
-  fixtureExportResult,
-  guidedCandidateText,
-} from "./domain/fixtures";
+import { directSuggestionText, fixtureExportResult } from "./domain/fixtures";
 import {
   fixtureScenarios,
   type FixtureScenario,
   type WorkspaceContext,
 } from "./domain/workspaceMachine";
-import {
-  CANONICAL_CONFIRMATION_PHRASE,
-  isCanonicalVoiceConfirmation,
-  type Candidate,
-} from "./domain/contracts";
+import type { Candidate } from "./domain/contracts";
+import { useTutor } from "./useTutor";
+import { ReadbackOptions } from "./features/answer-paths/ReadbackOptions";
 import {
   ConversationWorkspace,
   DirectAnswerPanel,
@@ -69,22 +61,6 @@ import {
 } from "./features/completion";
 import { IntakeFlow } from "./features/intake";
 import { StatusNotice } from "./components/StatusNotice";
-import { loadOpenAIRealtimeAdapter } from "./realtime/loadOpenAIRealtime";
-import { loadRealtimeAdapter } from "./realtime/loadRealtime";
-import type {
-  FakeRealtimeAdapter,
-  FakeRealtimeInteraction,
-  FakeRealtimeScenario,
-  RealtimeAdapter,
-  RealtimeActionContext,
-  RealtimeApplicationActionOutcome,
-  RealtimeApplicationState,
-  RealtimeCandidateEvidence,
-  RealtimeEvent,
-  RealtimeNavigationDestination,
-} from "./realtime/realtime-adapter";
-import answerPathStyles from "./features/answer-paths/answer-paths.module.css";
-
 const DocumentCrop = lazy(() => import("./document/DocumentCrop"));
 const WorksheetDialog = lazy(() => import("./document/WorksheetDialog"));
 const CheckingWorksheetPreview = lazy(() =>
@@ -102,26 +78,12 @@ type WorkspaceShellProps = {
   mode?: "upload" | "question" | "review" | "export";
 };
 
-type ApplicationActionResult = Pick<
-  RealtimeApplicationActionOutcome,
-  "status" | "message"
->;
-
+type ApplicationActionResult = {
+  status: "failed" | "accepted" | "superseded";
+  message: string;
+};
 const isFixtureScenario = (value: string | null): value is FixtureScenario =>
   fixtureScenarios.some((scenario) => scenario === value);
-
-const realtimeFixtureScenarios = [
-  "disconnect",
-  "mic-denied",
-  "casual",
-  "confirm",
-  "duplicate",
-] as const satisfies readonly FakeRealtimeScenario[];
-
-const isRealtimeFixtureScenario = (
-  value: string | null,
-): value is (typeof realtimeFixtureScenarios)[number] =>
-  realtimeFixtureScenarios.some((scenario) => scenario === value);
 
 const isAbortError = (error: unknown) =>
   typeof error === "object" &&
@@ -156,32 +118,9 @@ export default function WorkspaceShell({
   const snapshot = useWorkspaceSnapshot();
   const { context } = snapshot;
   const taskRef = useRef<HTMLElement>(null);
-  const visibleReview = useRef<WorkspaceContext["review"]>(null);
-  const reviewSpeechTurn = useRef<string | null>(null);
   const editorFocusRequested = useRef(false);
-  const realtimeAdapterRef = useRef<RealtimeAdapter | null>(null);
-  const realtimeAdapterKindRef = useRef<"fake" | "real" | null>(null);
-  const realtimeMicrophoneRef = useRef(false);
-  const realtimeCandidateEvidenceRef = useRef<
-    (RealtimeCandidateEvidence & { questionId: string; text: string }) | null
-  >(null);
-  const realtimeActionHandlersRef = useRef<{
-    requestRephrase: () => Promise<ApplicationActionResult>;
-    requestReview: () => Promise<ApplicationActionResult>;
-    navigateQuestion: (
-      destination: RealtimeNavigationDestination,
-    ) => ApplicationActionResult;
-  } | null>(null);
-  const realtimeConnectionKeyRef = useRef<string | null>(null);
-  const realtimeConnectRef = useRef<Promise<unknown> | null>(null);
-  const realtimeConnectionGenerationRef = useRef(0);
-  const realtimeUnsubscribeRef = useRef<(() => void) | null>(null);
-  const realtimeAdvanceTimerRef = useRef<number | null>(null);
-  const realtimeRunSequenceRef = useRef(0);
-  const exactReviewFixtureRef = useRef<string | null>(null);
   const routeLoadSequenceRef = useRef(0);
   const mutationPendingRef = useRef(false);
-  const typedTurnPendingRef = useRef(false);
   const exportPollRetryRef = useRef(false);
   const analysisPollControllerRef = useRef<AbortController | null>(null);
   const exportIdempotencyRef = useRef<{
@@ -195,22 +134,32 @@ export default function WorkspaceShell({
     assignmentVersion: number;
     candidate: Candidate;
   } | null>(null);
-  const revisionSourceRef = useRef<{
-    questionId: string;
-    candidateId: string;
-    candidateVersion: number;
-  } | null>(null);
   const [isWorksheetOpen, setWorksheetOpen] = useState(false);
   const [validationMessage, setValidationMessage] = useState<string>();
-  const [guidedDraft, setGuidedDraft] = useState("");
-  const [isHearing, setHearing] = useState(false);
+  const [questionMessages, setQuestionMessages] = useState<
+    Record<string, string>
+  >({});
+  const messageKey = `${context.assignment?.id ?? ""}:${context.assignment?.questions[context.activeQuestionIndex]?.id ?? ""}`;
+  const guidedDraft = questionMessages[messageKey] ?? "";
+  const [undo, setUndo] = useState<{
+    key: string;
+    before: string;
+    after: string;
+  }>();
+  const retainPrevious = (before: string, after: string) => {
+    if (before !== after) setUndo({ key: messageKey, before, after });
+  };
+  const setGuidedDraft = (change: string | ((previous: string) => string)) => {
+    setQuestionMessages((messages) => ({
+      ...messages,
+      [messageKey]:
+        typeof change === "string"
+          ? change
+          : change(messages[messageKey] ?? ""),
+    }));
+  };
   const [autoAdvance, setAutoAdvance] = useState(false);
-  const [captionsVisible, setCaptionsVisible] = useState(true);
-  const [captions, setCaptions] = useState<{
-    questionId?: string;
-    student: string;
-    claros: string;
-  }>({ student: "", claros: "" });
+  const [endRequested, setEndRequested] = useState(false);
   const [exportPollAttempt, setExportPollAttempt] = useState(0);
   const [analysisPreview, setAnalysisPreview] = useState<{
     url: string;
@@ -221,11 +170,6 @@ export default function WorkspaceShell({
     if (!import.meta.env.DEV) return null;
     const value = new URLSearchParams(location.search).get("fixture");
     return isFixtureScenario(value) ? value : null;
-  }, [location.search]);
-  const realtimeFixtureScenario = useMemo(() => {
-    if (!import.meta.env.DEV) return null;
-    const value = new URLSearchParams(location.search).get("realtime");
-    return isRealtimeFixtureScenario(value) ? value : null;
   }, [location.search]);
   const usesRealApi = !fixtureScenario;
   const runtimeSearch = "";
@@ -509,19 +453,15 @@ export default function WorkspaceShell({
   ]);
 
   const stateKey = JSON.stringify(snapshot.value);
-  const reviewOnScreen =
-    snapshot.matches("exactReview") && !isWorksheetOpen ? context.review : null;
-  useLayoutEffect(() => {
-    visibleReview.current = reviewOnScreen;
-    reviewSpeechTurn.current = null;
-  }, [reviewOnScreen]);
   const answeringQuestionId = snapshot.matches("conversation")
     ? context.assignment?.questions[context.activeQuestionIndex]?.id
     : undefined;
   useLayoutEffect(() => {
     if (editorFocusRequested.current) {
       editorFocusRequested.current = false;
-      const editor = taskRef.current?.querySelector("textarea");
+      const editor = taskRef.current?.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Message Claros"]',
+      );
       if (editor) {
         editor.focus();
         return;
@@ -549,7 +489,30 @@ export default function WorkspaceShell({
   const isQuestionSetup =
     snapshot.matches("questionCheck") || snapshot.matches("questionEditing");
   const usesWideTask = isQuestionSetup || Boolean(analysisPreview);
-  const showsSourcePane = hasWorksheet && !isQuestionSetup;
+  const showsSourcePane =
+    hasWorksheet &&
+    (snapshot.matches("worksheetReview") ||
+      snapshot.matches("exporting") ||
+      snapshot.matches("exportFailed") ||
+      snapshot.matches("exportComplete"));
+  const conversationIsVisible =
+    snapshot.matches("conversation") ||
+    snapshot.matches("exactReview") ||
+    snapshot.matches("answerAdded");
+  const questionTurns = context.guidedTurns.filter(
+    (turn) => !turn.questionId || turn.questionId === question?.id,
+  );
+  const viewOriginal = (
+    <Button
+      color="link-gray"
+      size="sm"
+      className="min-h-11"
+      iconLeading={Eye}
+      onPress={() => setWorksheetOpen(true)}
+    >
+      View original worksheet
+    </Button>
+  );
   const answeredCount = Object.keys(context.confirmedAnswers).length;
   const showsCompletedPreview = usesRealApi
     ? snapshot.matches("exportComplete") && Boolean(context.exportResult)
@@ -578,636 +541,50 @@ export default function WorkspaceShell({
       snapshot.matches("answerAdded") ||
       snapshot.matches("worksheetReview"));
 
-  const getRealtimeApplicationState =
-    useCallback((): RealtimeApplicationState | null => {
-      const current = actor.getSnapshot();
-      const currentContext = current.context;
-      const currentAssignment = currentContext.assignment;
-      const currentQuestion =
-        currentAssignment?.questions[currentContext.activeQuestionIndex];
-      if (!currentAssignment || !currentQuestion) return null;
-      const candidate = currentContext.candidate;
-      const draft = currentContext.drafts[currentQuestion.id];
-      const persisted = Boolean(
-        candidate &&
-        draft?.acknowledgedCandidate?.id === candidate.id &&
-        draft.acknowledgedCandidate.version === candidate.version &&
-        draft.acknowledgedCandidate.text === candidate.text &&
-        !draft.dirty,
-      );
-      const approved = currentContext.confirmedAnswers[currentQuestion.id];
-      const readyReview = currentContext.review;
-      const exportStatus = current.matches("exportComplete")
-        ? "complete"
-        : current.matches("exporting")
-          ? "pending"
-          : current.matches("exportFailed")
-            ? "failed"
-            : "not_started";
-      return {
-        assignmentId: currentAssignment.id,
-        assignmentVersion: currentAssignment.version,
-        questionId: currentQuestion.id,
-        contextEpoch: currentContext.contextEpoch,
-        activeQuestionIndex: currentQuestion.index,
-        activeQuestionText: currentQuestion.prompt,
-        draft: candidate
-          ? {
-              status: persisted ? "persisted" : "local",
-              exactText: candidate.text,
-              candidateId: candidate.id,
-              candidateVersion: candidate.version,
-            }
-          : { status: "none" },
-        reviewStatus:
-          current.matches("exactReview") &&
-          readyReview?.candidateId === candidate?.id &&
-          readyReview?.candidateVersion === candidate?.version
-            ? "ready"
-            : "not_ready",
-        approvalStatus: approved ? "approved" : "not_approved",
-        approvedExactText: approved?.text,
-        exportStatus,
-        failureCode: currentContext.error?.code,
-      };
-    }, [actor]);
-
-  const completeRealtimeAction = useCallback(
-    (
-      event: Extract<
-        RealtimeEvent,
-        {
-          type:
-            | "candidate"
-            | "request_rephrase"
-            | "enter_exact_review"
-            | "navigate_question";
-        }
-      >,
-      result: ApplicationActionResult,
-    ) => {
-      const state = getRealtimeApplicationState();
-      const origin =
-        event.actionContext ??
-        (state && {
-          assignmentId: state.assignmentId,
-          assignmentVersion: state.assignmentVersion,
-          questionId: state.questionId,
-          contextEpoch: state.contextEpoch,
-        });
-      if (!origin) return;
-      realtimeAdapterRef.current?.completeApplicationAction?.({
-        actionId: event.id,
-        origin,
-        ...result,
-        ...(state ? { state } : {}),
-      });
-    },
-    [getRealtimeApplicationState],
+  const tutor = useTutor(usesRealApi, isWorksheetOpen, (text) =>
+    setGuidedDraft((draft) => (draft ? draft + " " + text : text)),
   );
-
-  const actionOriginIsCurrent = useCallback(
-    (event: { actionContext?: RealtimeActionContext }) => {
-      if (!event.actionContext) return true;
-      const state = getRealtimeApplicationState();
-      return Boolean(
-        state &&
-        state.assignmentId === event.actionContext.assignmentId &&
-        state.assignmentVersion === event.actionContext.assignmentVersion &&
-        state.questionId === event.actionContext.questionId &&
-        state.contextEpoch === event.actionContext.contextEpoch,
-      );
-    },
-    [getRealtimeApplicationState],
-  );
-
-  const handleRealtimeEvent = useCallback(
-    (event: RealtimeEvent) => {
-      const current = actor.getSnapshot();
-
-      if (event.type === "voice_state") {
-        if (event.state === "listening" && event.sourceTurnId) {
-          if (current.context.captureState !== "active") return;
-          setCaptions((previous) => ({ ...previous, student: "" }));
-          reviewSpeechTurn.current =
-            current.matches("exactReview") &&
-            current.context.review === visibleReview.current
-              ? event.sourceTurnId
-              : null;
-        }
-        if (event.state === "thinking") {
-          setCaptions((previous) => ({ ...previous, claros: "" }));
-        }
-        if (
-          event.state === "speaking" &&
-          (current.matches("guided") || current.matches("conversation"))
-        ) {
-          actor.send({ type: "VOICE_SPEAKING" });
-        } else {
-          actor.send({ type: "VOICE_STATE_CHANGED", state: event.state });
-        }
-        return;
-      }
-
-      if (event.type === "transcript") {
-        const activeQuestionId =
-          current.context.assignment?.questions[
-            current.context.activeQuestionIndex
-          ]?.id;
-        setCaptions((previous) => {
-          const scoped =
-            previous.questionId === activeQuestionId
-              ? previous
-              : { questionId: activeQuestionId, student: "", claros: "" };
-          return {
-            ...scoped,
-            [event.speaker]: event.final
-              ? event.text
-              : `${scoped[event.speaker]}${event.text}`,
-          };
-        });
-        if (!event.final) return;
-
-        if (event.speaker === "student" && current.matches("exactReview")) {
-          if (
-            event.input === "voice" &&
-            event.sourceTurnId === reviewSpeechTurn.current &&
-            current.context.captureState === "active" &&
-            current.context.review &&
-            current.context.review === visibleReview.current
-          ) {
-            reviewSpeechTurn.current = null;
-            if (isCanonicalVoiceConfirmation(event.text)) {
-              actor.send({
-                type: "VOICE_CONFIRMATION",
-                phrase: CANONICAL_CONFIRMATION_PHRASE,
-              });
-            }
-          }
-          return;
-        }
-
-        if (
-          event.speaker === "student" &&
-          (current.matches("guided") || current.matches("conversation"))
-        ) {
-          actor.send({
-            type: "GUIDED_STUDENT_TURN",
-            text: event.text,
-            sourceTurnId: event.sourceTurnId,
-            sessionId: event.sessionId,
-            input: event.input,
-          });
-        }
-        if (
-          event.speaker === "claros" &&
-          (current.matches("conversation") ||
-            current.matches({ guided: "thinking" }) ||
-            current.matches({ guided: "speaking" }) ||
-            current.matches({ guided: "ready" }))
-        ) {
-          actor.send({
-            type: "GUIDED_REPLY",
-            text: event.text,
-            sourceTurnId: event.sourceTurnId,
-            sessionId: event.sessionId,
-          });
-        }
-        return;
-      }
-
-      if (event.type === "candidate") {
-        if (!actionOriginIsCurrent(event)) {
-          completeRealtimeAction(event, {
-            status: "superseded",
-            message:
-              "The active worksheet context changed before the draft was accepted.",
-          });
-          return;
-        }
-        const activeQuestion =
-          current.context.assignment?.questions[
-            current.context.activeQuestionIndex
-          ];
-        if (
-          activeQuestion &&
-          event.sessionId &&
-          event.sourceTurnIds?.length &&
-          event.normalization
-        ) {
-          realtimeCandidateEvidenceRef.current = {
-            questionId: activeQuestion.id,
-            text: event.text,
-            sessionId: event.sessionId,
-            sourceTurnIds: event.sourceTurnIds,
-            input: event.input,
-            normalization: event.normalization,
-          };
-        }
-        actor.send({ type: "VOICE_CAPTURED", text: event.text });
-        const updated = actor.getSnapshot().context;
-        completeRealtimeAction(event, {
-          status:
-            updated.candidate?.text === event.text ? "accepted" : "failed",
-          message:
-            updated.candidate?.text === event.text
-              ? `A local draft is ready for Question ${activeQuestion?.index}. It is not persisted, in exact review, or approved.`
-              : "The application did not accept the proposed draft.",
-        });
-        return;
-      }
-
-      if (event.type === "request_rephrase") {
-        if (!actionOriginIsCurrent(event)) {
-          completeRealtimeAction(event, {
-            status: "superseded",
-            message:
-              "The active worksheet context changed before rephrasing began.",
-          });
-        } else if (current.context.candidate) {
-          void realtimeActionHandlersRef.current
-            ?.requestRephrase()
-            .then((result) => completeRealtimeAction(event, result));
-        } else {
-          completeRealtimeAction(event, {
-            status: "rejected",
-            message: "There is no current draft to rephrase.",
-          });
-        }
-        return;
-      }
-
-      if (event.type === "enter_exact_review") {
-        if (!actionOriginIsCurrent(event)) {
-          completeRealtimeAction(event, {
-            status: "superseded",
-            message:
-              "The active worksheet context changed before review began.",
-          });
-        } else if (current.context.candidate) {
-          void realtimeActionHandlersRef.current
-            ?.requestReview()
-            .then((result) => completeRealtimeAction(event, result));
-        } else {
-          completeRealtimeAction(event, {
-            status: "rejected",
-            message: "There is no current draft to review.",
-          });
-        }
-        return;
-      }
-
-      if (event.type === "navigate_question") {
-        if (!actionOriginIsCurrent(event)) {
-          completeRealtimeAction(event, {
-            status: "superseded",
-            message:
-              "The active worksheet context changed before navigation was resolved.",
-          });
-          return;
-        }
-        const result = realtimeActionHandlersRef.current?.navigateQuestion(
-          event.destination,
-        ) ?? {
-          status: "failed" as const,
-          message: "Navigation is unavailable.",
-        };
-        completeRealtimeAction(event, result);
-        return;
-      }
-
-      if (event.type === "confirmation_phrase") {
-        if (import.meta.env.DEV && realtimeAdapterKindRef.current === "fake") {
-          actor.send({ type: "VOICE_CONFIRMATION", phrase: event.phrase });
-        }
-        return;
-      }
-
-      if (event.type === "error") {
-        reviewSpeechTurn.current = null;
-        actor.send({
-          type:
-            event.code === "microphone_unavailable"
-              ? "MICROPHONE_UNAVAILABLE"
-              : "VOICE_DISCONNECTED",
-        });
-        return;
-      }
-
-      setHearing(false);
-    },
-    [actionOriginIsCurrent, actor, completeRealtimeAction],
-  );
-
-  const clearRealtimeAdvanceTimer = useCallback(() => {
-    if (realtimeAdvanceTimerRef.current === null) return;
-    window.clearTimeout(realtimeAdvanceTimerRef.current);
-    realtimeAdvanceTimerRef.current = null;
-  }, []);
-
-  const releaseRealtimeAdapter = useCallback(() => {
-    reviewSpeechTurn.current = null;
-    realtimeConnectionGenerationRef.current += 1;
-    clearRealtimeAdvanceTimer();
-    realtimeUnsubscribeRef.current?.();
-    realtimeUnsubscribeRef.current = null;
-    realtimeAdapterRef.current?.destroy();
-    realtimeAdapterRef.current = null;
-    realtimeAdapterKindRef.current = null;
-    realtimeMicrophoneRef.current = false;
-    realtimeCandidateEvidenceRef.current = null;
-    realtimeConnectionKeyRef.current = null;
-    realtimeConnectRef.current = null;
-  }, [clearRealtimeAdvanceTimer]);
-
-  const ensureRealtimeAdapter = useCallback(
-    async (
-      answerPath: "conversation" | "direct" | "guided",
-      microphone = true,
-    ) => {
-      const current = actor.getSnapshot().context;
-      const currentAssignment = current.assignment;
-      const currentQuestion =
-        currentAssignment?.questions[current.activeQuestionIndex];
-      if (!currentAssignment || !currentQuestion) return null;
-
-      const connectionKey = `${currentAssignment.id}:${currentQuestion.id}:${currentAssignment.version}:${answerPath}:${microphone ? "audio" : "text"}`;
-      if (
-        realtimeAdapterRef.current &&
-        realtimeConnectionKeyRef.current === connectionKey
-      ) {
-        if (realtimeAdapterKindRef.current === "real") {
-          const adapter = realtimeAdapterRef.current;
-          try {
-            await realtimeConnectRef.current;
-          } catch {
-            return null;
-          }
-          return realtimeAdapterRef.current === adapter
-            ? { kind: "real" as const, adapter }
-            : null;
-        }
-        if (!import.meta.env.DEV) return null;
-        const existingAdapter = realtimeAdapterRef.current;
-        const existingGeneration = realtimeConnectionGenerationRef.current;
-        const realtime = await loadRealtimeAdapter();
-        if (
-          existingGeneration !== realtimeConnectionGenerationRef.current ||
-          existingAdapter !== realtimeAdapterRef.current
-        ) {
-          return null;
-        }
-        return {
-          kind: "fake" as const,
-          adapter: existingAdapter as FakeRealtimeAdapter,
-          realtime,
-        };
-      }
-
-      releaseRealtimeAdapter();
-      const connectionGeneration = realtimeConnectionGenerationRef.current;
-      const latestBoundContext = () => {
-        const latest = actor.getSnapshot().context;
-        const latestQuestion =
-          latest.assignment?.questions[latest.activeQuestionIndex];
-        return connectionGeneration ===
-          realtimeConnectionGenerationRef.current &&
-          latest.assignment?.id === currentAssignment.id &&
-          latest.assignment.version === currentAssignment.version &&
-          latestQuestion?.id === currentQuestion.id
-          ? latest
-          : null;
-      };
-      const handleBoundRealtimeEvent = (event: RealtimeEvent) => {
-        if (event.type === "playback_complete" || latestBoundContext()) {
-          handleRealtimeEvent(event);
-        }
-      };
-      if (usesRealApi) {
-        let adapter: RealtimeAdapter;
-        try {
-          const realtime = await loadOpenAIRealtimeAdapter();
-          if (!latestBoundContext()) return null;
-          adapter = realtime.createOpenAIRealtimeAdapter();
-        } catch {
-          if (
-            connectionGeneration === realtimeConnectionGenerationRef.current
-          ) {
-            actor.send({ type: "VOICE_DISCONNECTED" });
-          }
-          return null;
-        }
-        const connectContext = latestBoundContext();
-        if (!connectContext) return null;
-        realtimeUnsubscribeRef.current = adapter.subscribe(
-          handleBoundRealtimeEvent,
-        );
-        realtimeAdapterRef.current = adapter;
-        realtimeAdapterKindRef.current = "real";
-        realtimeMicrophoneRef.current = microphone;
-        realtimeConnectionKeyRef.current = connectionKey;
-        setCaptions({
-          questionId: currentQuestion.id,
-          student: "",
-          claros: "",
-        });
-        try {
-          const connection = adapter.connect({
-            assignmentId: currentAssignment.id,
-            questionId: currentQuestion.id,
-            assignmentVersion: currentAssignment.version,
-            mode: answerPath,
-            exactQuestion: currentQuestion.prompt,
-            relevantContext: [currentQuestion.instruction],
-            conversationHistory: connectContext.guidedTurns,
-            availableQuestions: currentAssignment.questions.map((item) => ({
-              id: item.id,
-              index: item.index,
-              prompt: item.prompt,
-            })),
-            currentCandidate: connectContext.candidate
-              ? {
-                  id: connectContext.candidate.id,
-                  version: connectContext.candidate.version,
-                  exactText: connectContext.candidate.text,
-                }
-              : undefined,
-            applicationState: getRealtimeApplicationState() ?? undefined,
-            microphone,
-            captureActive: connectContext.captureState === "active",
-          });
-          realtimeConnectRef.current = Promise.resolve(connection);
-          await connection;
-          const latestAfterConnect = latestBoundContext();
-          if (!latestAfterConnect) {
-            if (realtimeAdapterRef.current === adapter) {
-              releaseRealtimeAdapter();
-            } else {
-              adapter.destroy();
-            }
-            return null;
-          }
-          realtimeConnectRef.current = null;
-          if (latestAfterConnect.muted) adapter.setMuted(true);
-          return { kind: "real" as const, adapter };
-        } catch {
-          if (realtimeAdapterRef.current === adapter) {
-            releaseRealtimeAdapter();
-          } else {
-            adapter.destroy();
-          }
-          return null;
-        }
-      }
-
-      if (!import.meta.env.DEV) return null;
-      const realtime = await loadRealtimeAdapter();
-      const connectContext = latestBoundContext();
-      if (!connectContext) return null;
-      const adapter = realtime.createFakeRealtimeAdapter();
-      realtimeUnsubscribeRef.current = adapter.subscribe(
-        handleBoundRealtimeEvent,
-      );
-      adapter.connect({
-        assignmentId: currentAssignment.id,
-        questionId: currentQuestion.id,
-        assignmentVersion: currentAssignment.version,
-        mode: answerPath,
-        exactQuestion: currentQuestion.prompt,
-        relevantContext: [currentQuestion.instruction],
-        conversationHistory: connectContext.guidedTurns,
-        availableQuestions: currentAssignment.questions.map((item) => ({
-          id: item.id,
-          index: item.index,
-          prompt: item.prompt,
-        })),
-        applicationState: getRealtimeApplicationState() ?? undefined,
-        microphone,
-        captureActive: connectContext.captureState === "active",
-      });
-      if (connectContext.muted) adapter.setMuted(true);
-      realtimeAdapterRef.current = adapter;
-      realtimeAdapterKindRef.current = "fake";
-      realtimeMicrophoneRef.current = microphone;
-      realtimeConnectionKeyRef.current = connectionKey;
-      setCaptions({
-        questionId: currentQuestion.id,
-        student: "",
-        claros: "",
-      });
-      return { kind: "fake" as const, adapter, realtime };
-    },
-    [
-      actor,
-      getRealtimeApplicationState,
-      handleRealtimeEvent,
-      releaseRealtimeAdapter,
-      usesRealApi,
-    ],
-  );
-
-  const nextRealtimeRunId = useCallback(() => {
-    realtimeRunSequenceRef.current += 1;
-    return String(realtimeRunSequenceRef.current);
-  }, []);
-
-  const advanceRealtimeNow = useCallback(
-    (adapter: FakeRealtimeAdapter) => {
-      clearRealtimeAdvanceTimer();
-      while (adapter.getPendingCount() > 0) adapter.advance();
-    },
-    [clearRealtimeAdvanceTimer],
-  );
-
-  const advanceRealtimeSequence = useCallback(
-    (adapter: FakeRealtimeAdapter) => {
-      clearRealtimeAdvanceTimer();
-      const advance = () => {
-        if (realtimeAdapterRef.current !== adapter) return;
-        const event = adapter.advance();
-        if (adapter.getPendingCount() === 0) {
-          realtimeAdvanceTimerRef.current = null;
-          return;
-        }
-        const delay =
-          event?.type === "voice_state" && event.state === "speaking"
-            ? 1_000
-            : 180;
-        realtimeAdvanceTimerRef.current = window.setTimeout(advance, delay);
-      };
-      advance();
-    },
-    [clearRealtimeAdvanceTimer],
-  );
-
-  useEffect(() => {
-    return () => releaseRealtimeAdapter();
-  }, [assignment?.id, question?.id, releaseRealtimeAdapter]);
-
-  const hasVoiceControls =
-    snapshot.matches("conversation") ||
-    snapshot.matches("direct") ||
-    snapshot.matches("guided") ||
-    snapshot.matches("confirming") ||
-    snapshot.matches("answerAdded") ||
-    snapshot.matches("exactReview");
-  const shouldMaintainCapture =
-    context.captureState === "active" &&
-    Boolean(assignment && question) &&
-    hasVoiceControls;
-
-  // Conversation controls disappear during worksheet review and export.
-  // Invalidate pending connections as well as already-open microphones.
-  const pauseVoice = isWorksheetOpen || !hasVoiceControls;
+  const beginVoice = tutor.micControls.onStart;
+  const retryVoice = tutor.micControls.onRetry;
+  const stopVoice = tutor.micControls.onStop;
+  const interruptVoice = tutor.micControls.onInterrupt;
+  const toggleMute = tutor.micControls.onToggleMute;
+  const liveCaptions = tutor.partial ? (
+    <p
+      aria-label="Live captions"
+      className="whitespace-pre-wrap break-words text-sm"
+    >
+      Unfinished transcript · {tutor.partial}
+    </p>
+  ) : null;
+  const cancelReview = () => {
+    tutor.cancel(context.review?.token);
+    actor.send({ type: "CHANGE_ANSWER" });
+  };
+  const previousReview = useRef(context.review);
   useLayoutEffect(() => {
-    if (!pauseVoice) return;
-    releaseRealtimeAdapter();
-    if (actor.getSnapshot().context.captureState === "active") {
-      actor.send({ type: "VOICE_STOP" });
+    if (previousReview.current && snapshot.matches("worksheetReview"))
+      tutor.cancel(previousReview.current.token);
+    previousReview.current = snapshot.matches("worksheetReview")
+      ? null
+      : context.review;
+  }, [snapshot, context.review, tutor]);
+  const endSession = async () => {
+    if (!assignment || !question || !tutor.session) return;
+    tutor.closeMic();
+    tutor.cancel();
+    try {
+      await tutor.session.end(assignment.version, question.id);
+      setQuestionMessages({});
+      setUndo(undefined);
+      setEndRequested(false);
+      persistedCandidateRef.current = null;
+      actor.send({ type: "RESET" });
+      navigate("/app", { replace: true });
+    } catch (error) {
+      tutor.failure(error);
     }
-  }, [actor, pauseVoice, releaseRealtimeAdapter]);
-
-  useEffect(() => {
-    if (!shouldMaintainCapture) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      void ensureRealtimeAdapter("conversation", true).then((session) => {
-        if (
-          !cancelled &&
-          session &&
-          actor.getSnapshot().context.captureState === "active"
-        ) {
-          session.adapter.startListening();
-        }
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    actor,
-    assignment?.id,
-    assignment?.version,
-    ensureRealtimeAdapter,
-    question?.id,
-    shouldMaintainCapture,
-  ]);
-
-  const realtimeApplicationStateKey = JSON.stringify(
-    getRealtimeApplicationState(),
-  );
-  useEffect(() => {
-    if (realtimeAdapterKindRef.current !== "real") return;
-    const state = getRealtimeApplicationState();
-    if (!state) return;
-    void Promise.resolve(
-      realtimeAdapterRef.current?.updateApplicationState?.(state),
-    ).catch(() => {
-      actor.send({ type: "VOICE_DISCONNECTED" });
-    });
-  }, [actor, getRealtimeApplicationState, realtimeApplicationStateKey]);
-
+  };
   useEffect(
     () => () => {
       analysisPollControllerRef.current?.abort();
@@ -1321,41 +698,21 @@ export default function WorkspaceShell({
     const candidate = current.candidate;
     if (!currentAssignment || !currentQuestion || !candidate) return null;
 
-    const revision = revisionSourceRef.current;
-    if (revision?.questionId === currentQuestion.id) {
+    const draft = current.drafts[currentQuestion.id]?.acknowledgedCandidate;
+    const approved = current.confirmedAnswers[currentQuestion.id];
+    const priorId = draft?.id ?? approved?.candidateId;
+    const priorVersion = draft?.version ?? approved?.candidateVersion;
+    if (priorId && priorVersion) {
       return {
         assignment_version: currentAssignment.version,
         text: candidate.text,
         origin: "student_edited",
         interaction: {
           kind: "student_edit",
-          prior_candidate_id: revision.candidateId,
-          prior_candidate_version: revision.candidateVersion,
+          prior_candidate_id: priorId,
+          prior_candidate_version: priorVersion,
         },
       };
-    }
-
-    const evidence = realtimeCandidateEvidenceRef.current;
-    if (
-      evidence?.questionId === currentQuestion.id &&
-      evidence.text === candidate.text
-    ) {
-      if (evidence.input === "voice") {
-        return {
-          assignment_version: currentAssignment.version,
-          text: candidate.text,
-          origin:
-            evidence.normalization === "none"
-              ? "student_verbatim"
-              : "student_normalized",
-          interaction: {
-            kind: "direct_voice",
-            realtime_session_id: evidence.sessionId,
-            source_turn_ids: [...evidence.sourceTurnIds],
-            normalization: evidence.normalization,
-          },
-        };
-      }
     }
 
     return {
@@ -1383,6 +740,15 @@ export default function WorkspaceShell({
     const localRevision =
       current.drafts[currentQuestion.id]?.localRevision ?? 0;
     const contextEpoch = current.contextEpoch;
+    const acknowledged =
+      current.drafts[currentQuestion.id]?.acknowledgedCandidate;
+    if (
+      acknowledged &&
+      !current.drafts[currentQuestion.id].dirty &&
+      candidate.id === acknowledged.id &&
+      candidate.text === acknowledged.text
+    )
+      return { version: currentAssignment.version, candidate };
     const remembered = persistedCandidateRef.current;
     if (
       remembered?.assignmentId === currentAssignment.id &&
@@ -1401,7 +767,15 @@ export default function WorkspaceShell({
     const persisted = await createCandidateRequest(
       currentAssignment.id,
       currentQuestion.id,
-      request,
+      {
+        ...request,
+        context_epoch: (
+          await tutor.session?.activate(
+            currentAssignment.version,
+            currentQuestion.id,
+          )
+        )?.context_epoch,
+      },
     );
     if (
       actor.getSnapshot().context.assignment?.id !== currentAssignment.id ||
@@ -1435,155 +809,16 @@ export default function WorkspaceShell({
       assignmentVersion: persisted.version,
       candidate: persisted.candidate,
     };
-    if (revisionSourceRef.current?.questionId === currentQuestion.id) {
-      revisionSourceRef.current = {
-        questionId: currentQuestion.id,
-        candidateId: persisted.candidate.id,
-        candidateVersion: persisted.candidate.version,
-      };
-    }
     return persisted;
   };
 
-  const beginVoice = async () => {
-    const current = actor.getSnapshot();
-    const answerPath =
-      current.matches("conversation") ||
-      current.matches("exactReview") ||
-      current.matches("answerAdded")
-        ? "conversation"
-        : current.matches("guided")
-          ? "guided"
-          : "direct";
-    const interaction: FakeRealtimeInteraction = current.matches({
-      guided: "finalizing",
-    })
-      ? "guided-final-answer"
-      : answerPath === "guided"
-        ? "guided-turn"
-        : "direct-answer";
-    const session = await ensureRealtimeAdapter(answerPath, true);
-    if (!session) return;
-
-    if (session.kind === "fake") {
-      session.adapter.enqueue(
-        ...session.realtime.createFakeRealtimeScript({
-          interaction,
-          runId: nextRealtimeRunId(),
-          scenario: realtimeFixtureScenario ?? "normal",
-          ...(interaction === "direct-answer"
-            ? {
-                studentText:
-                  question?.id === "q_03"
-                    ? appendixCandidateText
-                    : question?.id === "q_02"
-                      ? directSuggestionText
-                      : directCandidateText,
-              }
-            : interaction === "guided-final-answer"
-              ? { studentText: guidedCandidateText }
-              : {}),
-        }),
-      );
-    }
-    session.adapter.startListening();
-    if (session.kind === "fake") session.adapter.advance();
-  };
-
-  const stopVoice = () => {
-    reviewSpeechTurn.current = null;
-    actor.send({ type: "VOICE_STOP" });
-    const adapter = realtimeAdapterRef.current;
-    if (!adapter) return;
-    adapter.stopListening();
-    if (realtimeAdapterKindRef.current === "fake") {
-      advanceRealtimeSequence(adapter as FakeRealtimeAdapter);
-    }
-  };
-
-  const requestRephrase = async (): Promise<ApplicationActionResult> => {
-    if (usesRealApi && mutationPendingRef.current) {
-      return {
-        status: "failed",
-        message: "Another worksheet change is still in progress.",
-      };
-    }
-    actor.send({ type: "REQUEST_REPHRASE" });
+  const requestRephrase = async () => {
     if (!usesRealApi) {
+      actor.send({ type: "REQUEST_REPHRASE" });
       setAutoAdvance(true);
-      return {
-        status: "accepted",
-        message: "The wording comparison is ready.",
-      };
+      return;
     }
-    mutationPendingRef.current = true;
-    try {
-      const current = actor.getSnapshot().context;
-      const assignment = current.assignment;
-      const question = assignment?.questions[current.activeQuestionIndex];
-      if (!assignment || !question) throw new Error("Assignment unavailable");
-      const persisted = await persistCurrentCandidate();
-      const requestState = actor.getSnapshot().context;
-      const requestDraft = requestState.drafts[question.id];
-      const requestContextEpoch = requestState.contextEpoch;
-      const comparison = await requestRephraseMutation(
-        assignment.id,
-        question.id,
-        {
-          assignment_version: persisted.version,
-          candidate_id: persisted.candidate.id,
-          candidate_version: persisted.candidate.version,
-        },
-      );
-      const latest = actor.getSnapshot().context;
-      const latestQuestion =
-        latest.assignment?.questions[latest.activeQuestionIndex];
-      const latestDraft = latest.drafts[question.id];
-      if (
-        latest.assignment?.id !== assignment.id ||
-        latestQuestion?.id !== question.id ||
-        latestDraft?.localRevision !== requestDraft?.localRevision ||
-        latestDraft?.text !== requestDraft?.text ||
-        latest.contextEpoch !== requestContextEpoch
-      ) {
-        throw new DOMException("Draft changed", "AbortError");
-      }
-      persistedCandidateRef.current = {
-        assignmentId: assignment.id,
-        assignmentVersion: comparison.version,
-        candidate: persisted.candidate,
-      };
-      actor.send({
-        type: "REPHRASE_READY",
-        text: comparison.suggestion.text,
-        original: mapCandidate(comparison.original),
-        suggestion: mapCandidate(comparison.suggestion),
-        rephraseId: comparison.rephrase_id,
-        version: comparison.version,
-      });
-      return {
-        status: "accepted",
-        message: `The wording comparison is ready for Question ${question.index}. No suggestion has been selected or approved.`,
-      };
-    } catch (error) {
-      if (isAbortError(error)) {
-        return {
-          status: "superseded",
-          message:
-            "The draft or active question changed before rephrasing completed.",
-        };
-      }
-      actor.send({
-        type: "REPHRASE_FAILED",
-        error: toRecoverableError(error),
-      });
-      return {
-        status: "failed",
-        message: "The application could not prepare a wording comparison.",
-      };
-    } finally {
-      mutationPendingRef.current = false;
-    }
+    await sendGuidedTurn(true);
   };
 
   const requestReview = async (): Promise<ApplicationActionResult> => {
@@ -1600,17 +835,21 @@ export default function WorkspaceShell({
         message: "Another worksheet change is still in progress.",
       };
     }
+    tutor.closeMic();
+    tutor.cancel();
     mutationPendingRef.current = true;
     try {
       const current = actor.getSnapshot().context;
       const assignment = current.assignment;
       const question = assignment?.questions[current.activeQuestionIndex];
       if (!assignment || !question) throw new Error("Assignment unavailable");
+      await tutor.session?.activate(assignment.version, question.id);
       const persisted = await persistCurrentCandidate();
       const requestState = actor.getSnapshot().context;
       const requestDraft = requestState.drafts[question.id];
       const requestContextEpoch = requestState.contextEpoch;
       const reviewed = await createReviewRequest(assignment.id, question.id, {
+        context_epoch: tutor.session?.epoch,
         assignment_version: persisted.version,
         candidate_id: persisted.candidate.id,
         candidate_version: persisted.candidate.version,
@@ -1627,6 +866,12 @@ export default function WorkspaceShell({
         latestDraft?.text !== requestDraft?.text ||
         latest.contextEpoch !== requestContextEpoch
       ) {
+        if (
+          latest.assignment?.id === assignment.id &&
+          latestQuestion?.id === question.id
+        ) {
+          await tutor.session?.cancel(reviewed.version, reviewed.review.token);
+        }
         throw new DOMException("Draft changed", "AbortError");
       }
       persistedCandidateRef.current = {
@@ -1662,62 +907,6 @@ export default function WorkspaceShell({
       mutationPendingRef.current = false;
     }
   };
-
-  const navigateConversationQuestion = (
-    destination: RealtimeNavigationDestination,
-  ): ApplicationActionResult => {
-    const current = actor.getSnapshot().context;
-    const questions = current.assignment?.questions ?? [];
-    const target =
-      destination.kind === "index"
-        ? questions.find((item) => item.index === destination.questionIndex)
-        : questions[
-            current.activeQuestionIndex +
-              (destination.direction === "next" ? 1 : -1)
-          ];
-    if (!target) {
-      return {
-        status: "rejected",
-        message: "That worksheet question is not available.",
-      };
-    }
-    if (
-      current.assignment?.questions[current.activeQuestionIndex]?.id ===
-      target.id
-    ) {
-      return {
-        status: "accepted",
-        message: `Already on Question ${target.index}: ${target.prompt}`,
-      };
-    }
-    setGuidedDraft("");
-    realtimeCandidateEvidenceRef.current = null;
-    persistedCandidateRef.current = null;
-    actor.send({ type: "GO_TO_QUESTION", questionId: target.id });
-    const updated = actor.getSnapshot().context;
-    const active = updated.assignment?.questions[updated.activeQuestionIndex];
-    if (active?.id !== target.id) {
-      return {
-        status: "superseded",
-        message:
-          "The active worksheet context changed before navigation completed.",
-      };
-    }
-    const message = `Now on Question ${target.index}: ${target.prompt}`;
-    actor.send({ type: "GUIDED_REPLY", text: message });
-    return { status: "accepted", message };
-  };
-
-  useEffect(() => {
-    realtimeActionHandlersRef.current = {
-      requestRephrase,
-      requestReview,
-      navigateQuestion: navigateConversationQuestion,
-    };
-    return () => {
-      realtimeActionHandlersRef.current = null;
-    };
-  });
 
   const reviewComparisonSelection = async (
     selection: "original" | "suggestion",
@@ -1776,6 +965,7 @@ export default function WorkspaceShell({
               assignment_version: version,
               text: selected.text,
               origin: "claros_rephrase",
+              context_epoch: tutor.session?.epoch,
               interaction: {
                 kind: "selected_rephrase",
                 rephrase_id: current.rephraseId,
@@ -1799,14 +989,11 @@ export default function WorkspaceShell({
             contextEpoch: current.contextEpoch,
             preserveDraft: !selectionActive,
           });
-          if (revisionSourceRef.current?.questionId === question.id) {
-            revisionSourceRef.current = {
-              questionId: question.id,
-              candidateId: persisted.candidate.id,
-              candidateVersion: persisted.candidate.version,
-            };
-          }
           if (!selectionActive) return;
+          retainPrevious(
+            current.originalCandidate?.text ?? "",
+            persisted.candidate.text,
+          );
           persistedCandidateRef.current = {
             assignmentId: assignment.id,
             assignmentVersion: persisted.version,
@@ -1818,6 +1005,7 @@ export default function WorkspaceShell({
       }
 
       const reviewed = await createReviewRequest(assignment.id, question.id, {
+        context_epoch: tutor.session?.epoch,
         assignment_version: version,
         candidate_id: selected.id,
         candidate_version: selected.version,
@@ -1827,8 +1015,18 @@ export default function WorkspaceShell({
         reviewed.candidate.id !== selected.id ||
         reviewed.candidate.version !== selected.version ||
         reviewed.candidate.text !== selected.text
-      )
+      ) {
+        const latest = actor.getSnapshot().context;
+        if (
+          latest.assignment?.id === assignment.id &&
+          latest.assignment?.questions[latest.activeQuestionIndex]?.id ===
+            question.id &&
+          tutor.session?.epoch
+        ) {
+          await tutor.session.cancel(reviewed.version, reviewed.review.token);
+        }
         return;
+      }
       persistedCandidateRef.current = {
         assignmentId: assignment.id,
         assignmentVersion: reviewed.version,
@@ -1848,6 +1046,8 @@ export default function WorkspaceShell({
   };
 
   const confirmAnswer = () => {
+    if (tutor.stale) return;
+    tutor.stop();
     actor.send({ type: "CONFIRM" });
     if (!usesRealApi) {
       setAutoAdvance(true);
@@ -1869,6 +1069,7 @@ export default function WorkspaceShell({
     if (!assignment || !review || !candidate) return;
     mutationPendingRef.current = true;
     void confirmAnswerRequest(assignment.id, review.questionId, {
+      context_epoch: tutor.session?.epoch,
       assignment_version: review.assignmentVersion,
       review_token: review.token,
       candidate_id: candidate.id,
@@ -1884,9 +1085,9 @@ export default function WorkspaceShell({
         ) {
           throw new Error("The confirmation did not match this review.");
         }
-        revisionSourceRef.current = null;
         persistedCandidateRef.current = null;
         exportIdempotencyRef.current = null;
+        setUndo(undefined);
         actor.send({ type: "CONFIRM_SUCCEEDED", ...confirmed });
       })
       .catch((error: unknown) => {
@@ -1900,7 +1101,7 @@ export default function WorkspaceShell({
       .finally(() => {
         mutationPendingRef.current = false;
       });
-  }, [actor, snapshot, usesRealApi]);
+  }, [actor, snapshot, usesRealApi, tutor.session]);
 
   const editAnswer = async (questionId: string, navigateAfter = false) => {
     const current = actor.getSnapshot().context;
@@ -1914,16 +1115,16 @@ export default function WorkspaceShell({
     if (mutationPendingRef.current) return;
     mutationPendingRef.current = true;
     try {
+      const active = await tutor.session?.activate(
+        assignment.version,
+        questionId,
+      );
       const revision = await beginRevision(
         assignment.id,
         questionId,
         assignment.version,
+        active?.context_epoch,
       );
-      revisionSourceRef.current = {
-        questionId,
-        candidateId: revision.prior_confirmed_answer.candidate_id,
-        candidateVersion: revision.prior_confirmed_answer.candidate_version,
-      };
       persistedCandidateRef.current = null;
       actor.send({
         type: "REVISION_READY",
@@ -1943,6 +1144,19 @@ export default function WorkspaceShell({
   };
 
   const exportAssignment = async () => {
+    if (
+      usesRealApi &&
+      (mutationPendingRef.current ||
+        !actor.getSnapshot().context.assignment ||
+        tutor.stale)
+    ) {
+      if (!tutor.stale)
+        tutor.setNotice(
+          "Please wait for the current change to finish, then choose Download again.",
+        );
+      return;
+    }
+    tutor.setNotice("");
     if (
       usesRealApi &&
       mode === "export" &&
@@ -1965,7 +1179,7 @@ export default function WorkspaceShell({
     }
     const current = actor.getSnapshot().context;
     const assignment = current.assignment;
-    if (!assignment || mutationPendingRef.current) return;
+    if (!assignment) return;
     mutationPendingRef.current = true;
     let exportAttempt = exportIdempotencyRef.current;
     if (
@@ -1985,6 +1199,12 @@ export default function WorkspaceShell({
         assignment.id,
         exportAttempt.requestVersion,
         exportAttempt.key,
+        tutor.session?.epoch,
+        Object.values(current.confirmedAnswers).flatMap((a) =>
+          a.pending && !a.pendingLocalOnly && a.confirmationId
+            ? [a.confirmationId]
+            : [],
+        ),
       );
       const mapped = mapExportState(exported, assignment.id);
       exportIdempotencyRef.current = {
@@ -2024,246 +1244,167 @@ export default function WorkspaceShell({
     }
   };
 
-  const hearExact = async () => {
-    if (!context.candidate) return;
-    if (usesRealApi) {
-      let adapter = realtimeAdapterRef.current;
-      if (!adapter) {
-        try {
-          const realtime = await loadOpenAIRealtimeAdapter();
-          adapter = realtime.createOpenAIRealtimeAdapter();
-        } catch {
-          setHearing(false);
-          return;
-        }
-        realtimeUnsubscribeRef.current = adapter.subscribe(handleRealtimeEvent);
-        realtimeAdapterRef.current = adapter;
-        realtimeAdapterKindRef.current = "real";
-      }
-      setHearing(true);
-      adapter.hearExact(context.candidate.text);
-      return;
-    }
-    const answerPath = context.path ?? "direct";
-    const session = await ensureRealtimeAdapter(answerPath);
-    if (!session || session.kind !== "fake") return;
-
-    setHearing(true);
-    session.adapter.hearExact(context.candidate.text);
-    session.adapter.enqueue(
-      ...session.realtime.createFakeRealtimeScript({
-        interaction: "playback",
-        runId: nextRealtimeRunId(),
-        studentText: context.candidate.text,
-      }),
-    );
-    clearRealtimeAdvanceTimer();
-    realtimeAdvanceTimerRef.current = window.setTimeout(() => {
-      advanceRealtimeNow(session.adapter);
-    }, 300);
+  const hearExact = () => {
+    if (context.review)
+      void tutor.speak("Answer under review. " + context.review.exactText);
   };
-
-  const sendGuidedTurn = async () => {
-    if (!/\S/u.test(guidedDraft) || typedTurnPendingRef.current) return;
-    const text = guidedDraft;
-    const origin = actor.getSnapshot().context;
-    const preserveAudioSession = Boolean(
-      realtimeAdapterRef.current && realtimeMicrophoneRef.current,
-    );
-    typedTurnPendingRef.current = true;
-    try {
-      const session = await ensureRealtimeAdapter(
-        "conversation",
-        preserveAudioSession || !usesRealApi,
-      );
-      const latest = actor.getSnapshot().context;
-      if (
-        !session ||
-        session.adapter !== realtimeAdapterRef.current ||
-        latest.contextEpoch !== origin.contextEpoch ||
-        latest.assignment?.id !== origin.assignment?.id ||
-        latest.assignment?.version !== origin.assignment?.version ||
-        latest.activeQuestionIndex !== origin.activeQuestionIndex
-      ) {
-        return;
-      }
-      try {
-        session.adapter.sendTypedTurn(text);
-      } catch {
-        actor.send({ type: "VOICE_DISCONNECTED" });
-        return;
-      }
-      actor.send({ type: "GUIDED_STUDENT_TURN", text });
-      setGuidedDraft((draft) => (draft === text ? "" : draft));
-      if (session.kind === "fake") {
-        session.adapter.enqueue(
-          ...session.realtime.createFakeRealtimeScript({
-            interaction: "guided-typed-turn",
-            runId: nextRealtimeRunId(),
-            scenario: realtimeFixtureScenario ?? "normal",
-            clarosText:
-              "What does sunlight provide that helps the plant make food?",
-          }),
-        );
-        advanceRealtimeSequence(session.adapter);
-      }
-    } finally {
-      typedTurnPendingRef.current = false;
-    }
-  };
-
-  const retryVoice = async () => {
-    actor.send({ type: "RETRY_VOICE" });
-    const current = actor.getSnapshot();
-    const answerPath =
-      current.matches("conversation") ||
-      current.matches("exactReview") ||
-      current.matches("answerAdded")
-        ? "conversation"
-        : current.matches("guided")
-          ? "guided"
-          : "direct";
-    if (usesRealApi) {
-      const adapter = realtimeAdapterRef.current;
-      if (adapter && realtimeAdapterKindRef.current === "real") {
-        try {
-          await adapter.retry();
-        } catch {
-          // The adapter already emitted the stable recoverable error.
-        }
-      } else {
-        await ensureRealtimeAdapter(answerPath, true);
-      }
-      return;
-    }
-    const session = await ensureRealtimeAdapter(answerPath);
-    if (!session || session.kind !== "fake") return;
-    session.adapter.retry();
-    session.adapter.enqueue({
-      event: {
-        id: `fixture-${nextRealtimeRunId()}-retry-ready`,
-        type: "voice_state",
-        state: "ready",
-      },
-    });
-    advanceRealtimeNow(session.adapter);
-  };
-
-  const toggleMute = () => {
-    const nextMuted = !actor.getSnapshot().context.muted;
-    realtimeAdapterRef.current?.setMuted(nextMuted);
-    actor.send({ type: "TOGGLE_MUTE" });
-  };
-
-  const interruptVoice = () => {
-    clearRealtimeAdvanceTimer();
-    realtimeAdapterRef.current?.interrupt();
-    actor.send({ type: "INTERRUPT" });
-  };
-
-  useEffect(() => {
+  function showComparison(result: TutorTurnResult) {
+    if (!result.rephrase || !assignment || !question) return;
+    const comparison = result.rephrase;
+    const local = actor.getSnapshot().context.candidate;
     if (
-      !realtimeFixtureScenario ||
-      !["casual", "confirm", "duplicate"].includes(realtimeFixtureScenario) ||
-      !snapshot.matches("exactReview") ||
-      !context.candidate
-    ) {
-      return;
-    }
-
-    const fixtureKey = `${context.candidate.id}:${context.candidate.version}:${realtimeFixtureScenario}`;
-    if (exactReviewFixtureRef.current === fixtureKey) return;
-    exactReviewFixtureRef.current = fixtureKey;
-    let cancelled = false;
-    let dispatched = false;
-
-    void (async () => {
-      const session = await ensureRealtimeAdapter(context.path ?? "direct");
-      if (!session || session.kind !== "fake" || cancelled) return;
-      session.adapter.enqueue(
-        ...session.realtime.createFakeRealtimeScript({
-          interaction: "exact-review",
-          runId: nextRealtimeRunId(),
-          scenario: realtimeFixtureScenario,
-        }),
-      );
-      if (
-        realtimeFixtureScenario === "confirm" ||
-        realtimeFixtureScenario === "duplicate"
-      ) {
-        setAutoAdvance(true);
-      }
-      advanceRealtimeNow(session.adapter);
-      dispatched = true;
-    })();
-
-    return () => {
-      cancelled = true;
-      if (!dispatched && exactReviewFixtureRef.current === fixtureKey) {
-        exactReviewFixtureRef.current = null;
-      }
+      local?.id !== comparison.original.candidate_id ||
+      local.text !== comparison.original.text ||
+      comparison.suggestion.text !== result.candidate_text
+    )
+      throw new Error("Stale comparison");
+    persistedCandidateRef.current = {
+      assignmentId: assignment.id,
+      assignmentVersion: comparison.version,
+      candidate: local,
     };
-  }, [
-    advanceRealtimeNow,
-    context.candidate,
-    context.path,
-    ensureRealtimeAdapter,
-    nextRealtimeRunId,
-    realtimeFixtureScenario,
-    snapshot,
-  ]);
-
-  const displayedCaptions =
-    captions.questionId === question?.id
-      ? captions
-      : { student: "", claros: "" };
-  const liveCaptions = (
-    <section
-      className={answerPathStyles.liveCaptions}
-      aria-label="Live captions"
-    >
-      <div className={answerPathStyles.liveCaptionsHeader}>
-        <strong>Live captions</strong>
-        <Button
-          color="link-gray"
-          size="sm"
-          onPress={() => setCaptionsVisible((visible) => !visible)}
-          aria-expanded={captionsVisible}
-          aria-controls="v2-live-captions"
-          className={answerPathStyles.minimumTarget}
-        >
-          {captionsVisible ? "Hide live captions" : "View live captions"}
-        </Button>
-      </div>
-      {captionsVisible ? (
-        <div
-          id="v2-live-captions"
-          className={answerPathStyles.captionList}
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {displayedCaptions.student ? (
-            <p className={answerPathStyles.captionLine}>
-              <strong>You</strong>
-              <span>{displayedCaptions.student}</span>
-            </p>
-          ) : null}
-          {displayedCaptions.claros ? (
-            <p className={answerPathStyles.captionLine}>
-              <strong>Claros</strong>
-              <span>{displayedCaptions.claros}</span>
-            </p>
-          ) : null}
-          {!displayedCaptions.student && !displayedCaptions.claros ? (
-            <p className={answerPathStyles.captionPlaceholder}>
-              Spoken words will appear here without changing your answer.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </section>
-  );
+    actor.send({
+      type: "REPHRASE_READY",
+      text: comparison.suggestion.text,
+      original: mapCandidate(comparison.original),
+      suggestion: mapCandidate(comparison.suggestion),
+      rephraseId: comparison.rephrase_id,
+      version: comparison.version,
+    });
+  }
+  const sendGuidedTurn = async (rephrase = false) => {
+    const text = rephrase ? "Make my current draft clearer." : guidedDraft;
+    if (
+      !assignment ||
+      !question ||
+      !tutor.session ||
+      !text.trim() ||
+      mutationPendingRef.current ||
+      tutor.stale ||
+      tutor.restricted ||
+      tutor.paused
+    )
+      return;
+    tutor.cancel();
+    const attempt = tutor.generation();
+    const playback = tutor.playbackGeneration();
+    tutor.closeMic();
+    tutor.setNotice("");
+    const voice = !rephrase && !!tutor.heard && text.endsWith(tutor.heard);
+    const startingEpoch = context.contextEpoch;
+    const revision = context.drafts[question.id]?.localRevision;
+    const valid = () => {
+      const snapshot = actor.getSnapshot();
+      return (
+        attempt === tutor.generation() &&
+        snapshot.matches("conversation") &&
+        snapshot.context.assignment?.id === assignment.id &&
+        snapshot.context.contextEpoch === startingEpoch &&
+        snapshot.context.drafts[question.id]?.localRevision === revision
+      );
+    };
+    try {
+      let version = assignment.version;
+      if (
+        context.candidate?.text.trim() &&
+        context.drafts[question.id]?.dirty
+      ) {
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "thinking" });
+        mutationPendingRef.current = true;
+        try {
+          const saved = await persistCurrentCandidate();
+          version = saved.version;
+        } finally {
+          mutationPendingRef.current = false;
+        }
+        if (!valid()) return;
+      }
+      actor.send({
+        type: "GUIDED_STUDENT_TURN",
+        text,
+        input: voice ? "voice" : "typed",
+      });
+      if (!rephrase) {
+        setGuidedDraft((value) => (value === text ? "" : value));
+        tutor.setHeard(undefined);
+      }
+      const result = await tutor.session.send(
+        version,
+        question.id,
+        text,
+        voice ? "voice_final" : "typed",
+        rephrase ? "rephrase" : "none",
+        voice && tutor.uncertain,
+      );
+      if (!valid()) return;
+      if (
+        result.action === "navigate" &&
+        result.target_question_id &&
+        assignment.questions.some(
+          (item) => item.id === result.target_question_id,
+        )
+      ) {
+        actor.send({
+          type: "GO_TO_QUESTION",
+          questionId: result.target_question_id,
+        });
+        actor.send({ type: "GUIDED_REPLY", text: result.released_text! });
+        return;
+      }
+      actor.send({
+        type: "GUIDED_REPLY",
+        text: result.released_text!,
+        sourceTurnId: result.turn_id,
+      });
+      if (
+        result.candidate &&
+        (result.action === "compose" || result.action === "edit")
+      ) {
+        const candidate = mapCandidate(result.candidate);
+        retainPrevious(context.candidate?.text ?? "", candidate.text);
+        actor.send({
+          type: "CANDIDATE_PERSISTED",
+          candidate,
+          version: result.assignment_version,
+          questionId: question.id,
+          localRevision: revision,
+          contextEpoch: startingEpoch,
+        });
+        persistedCandidateRef.current = {
+          assignmentId: assignment.id,
+          assignmentVersion: result.assignment_version,
+          candidate,
+        };
+      } else if (result.action === "suggest" && result.candidate_text)
+        actor.send({ type: "DRAFT_ALTERNATIVE", text: result.candidate_text });
+      else if (result.action === "review" && context.candidate) {
+        await requestReview();
+        return;
+      } else if (result.action === "rephrase") {
+        showComparison(result);
+        return;
+      } else if (result.action === "stop") {
+        tutor.setPaused(true);
+        return;
+      }
+      if (
+        playback === tutor.playbackGeneration() &&
+        (voice ||
+          result.action === "readback" ||
+          (tutor.readReplies && result.action === "respond")) &&
+        result.released_text &&
+        !context.muted
+      )
+        void tutor.speak(result);
+    } catch (error) {
+      if (!valid()) return;
+      if (!rephrase) setGuidedDraft((value) => value || text);
+      if (!isAbortError(error)) {
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
+        tutor.failure(error);
+      }
+    }
+  };
 
   const openReview = () => {
     actor.send({ type: "OPEN_WORKSHEET_REVIEW" });
@@ -2325,7 +1466,7 @@ export default function WorkspaceShell({
           onTrySample={() =>
             void startAnalysis({ sampleId: "biology-short-answer" })
           }
-          onShowLimitations={() => navigate("/#accessibility")}
+          onShowLimitations={() => navigate("/#pdf-support")}
         />
       );
     }
@@ -2372,7 +1513,7 @@ export default function WorkspaceShell({
           onTrySample={() =>
             void startAnalysis({ sampleId: "biology-short-answer" })
           }
-          onShowLimitations={() => navigate("/#accessibility")}
+          onShowLimitations={() => navigate("/#pdf-support")}
         />
       );
     }
@@ -2441,19 +1582,122 @@ export default function WorkspaceShell({
           <ConversationWorkspace
             question={question}
             totalQuestions={assignment.questions.length}
-            turns={context.guidedTurns.filter(
-              (turn) => !turn.questionId || turn.questionId === question.id,
-            )}
+            turns={questionTurns}
+            sourceAction={viewOriginal}
+            readback={
+              <ReadbackOptions
+                key={question.id}
+                conversation
+                assignment={assignment}
+                question={question}
+                tutor={tutor}
+                label={
+                  snapshot.matches("answerAdded")
+                    ? "Approved answer"
+                    : snapshot.matches("exactReview")
+                      ? "Answer under review"
+                      : "Draft"
+                }
+                answer={context.candidate?.text}
+              />
+            }
+            voiceAvailable={tutor.status?.voice_available}
+            onPause={tutor.micControls.onPause}
+            onCancelCapture={tutor.micControls.onCancelCapture}
+            paused={tutor.paused}
+            onResume={() => tutor.setPaused(false)}
+            additionalControls={
+              <>
+                {tutor.preparing ? (
+                  <Button color="secondary" onPress={tutor.stop}>
+                    Cancel playback
+                  </Button>
+                ) : null}
+                {activeAnswer ? (
+                  <div className="my-3 border-l-2 border-[var(--claros-line)] pl-3">
+                    <p className="text-sm font-semibold">
+                      Previously approved answer
+                    </p>
+                    <p className="whitespace-pre-wrap break-words">
+                      {activeAnswer.text}
+                    </p>
+                    <p className="text-sm">
+                      Edits need a new approval to replace it.
+                    </p>
+                  </div>
+                ) : null}
+                {tutor.status?.policy === "scribe_only" ? (
+                  <p>Only verbatim editing is available for this worksheet.</p>
+                ) : null}
+                {tutor.status?.history_incomplete ? (
+                  <p>I don’t have the full earlier conversation.</p>
+                ) : null}
+                {context.suggestion?.origin === "student_verbatim" ? (
+                  <section className="my-3" aria-label="Suggested draft">
+                    <p className="whitespace-pre-wrap break-words">
+                      {context.suggestion.text}
+                    </p>
+                    <Button
+                      color="secondary"
+                      onPress={() => {
+                        tutor.cancel();
+                        retainPrevious(
+                          context.candidate?.text ?? "",
+                          context.suggestion!.text,
+                        );
+                        actor.send({
+                          type: "CANDIDATE_CHANGED",
+                          value: context.suggestion!.text,
+                        });
+                      }}
+                    >
+                      Use these words in my draft
+                    </Button>
+                    <Button
+                      color="tertiary"
+                      onPress={() =>
+                        actor.send({ type: "DISMISS_ALTERNATIVE" })
+                      }
+                    >
+                      Dismiss suggestion
+                    </Button>
+                  </section>
+                ) : null}
+                {undo?.key === messageKey &&
+                undo.after === context.candidate?.text ? (
+                  <Button
+                    color="secondary"
+                    onPress={() => {
+                      tutor.cancel();
+                      actor.send({
+                        type: "CANDIDATE_CHANGED",
+                        value: undo.before,
+                      });
+                      setUndo(undefined);
+                    }}
+                  >
+                    Undo draft change
+                  </Button>
+                ) : null}
+              </>
+            }
             message={guidedDraft}
             candidateText={context.candidate?.text ?? ""}
             voiceState={context.voiceState}
             captureState={context.captureState}
             muted={context.muted}
-            onMessageChange={setGuidedDraft}
-            onSendMessage={sendGuidedTurn}
-            onCandidateChange={(value) =>
-              actor.send({ type: "CANDIDATE_CHANGED", value })
-            }
+            onMessageChange={(value) => {
+              if (tutor.readReplies) tutor.stop();
+              tutor.setHeard(undefined);
+              setGuidedDraft(value);
+            }}
+            onSendMessage={() => void sendGuidedTurn()}
+            onCandidateChange={(value) => {
+              setUndo(undefined);
+              tutor.closeMic();
+              tutor.cancel();
+              actor.send({ type: "CANDIDATE_CHANGED", value });
+            }}
             onStart={beginVoice}
             onStop={stopVoice}
             onRetry={retryVoice}
@@ -2500,9 +1744,10 @@ export default function WorkspaceShell({
             voiceState={context.voiceState}
             captureState={context.captureState}
             muted={context.muted}
-            onCandidateChange={(value) =>
-              actor.send({ type: "CANDIDATE_CHANGED", value })
-            }
+            onCandidateChange={(value) => {
+              tutor.cancel();
+              actor.send({ type: "CANDIDATE_CHANGED", value });
+            }}
             onStart={beginVoice}
             onStop={stopVoice}
             onRetry={retryVoice}
@@ -2525,7 +1770,7 @@ export default function WorkspaceShell({
           <GuidedReasoningPanel
             question={question}
             totalQuestions={assignment.questions.length}
-            turns={context.guidedTurns}
+            turns={questionTurns}
             draft={isFinal ? (context.candidate?.text ?? "") : guidedDraft}
             voiceState={context.voiceState}
             captureState={context.captureState}
@@ -2581,7 +1826,7 @@ export default function WorkspaceShell({
           error={context.error}
           onKeepOriginal={() => void reviewComparisonSelection("original")}
           onUseSuggestion={() => void reviewComparisonSelection("suggestion")}
-          onChangeAnswer={() => actor.send({ type: "CHANGE_ANSWER" })}
+          onChangeAnswer={cancelReview}
         />
       );
     }
@@ -2591,17 +1836,36 @@ export default function WorkspaceShell({
           <ConversationWorkspace
             question={question}
             totalQuestions={assignment.questions.length}
-            turns={context.guidedTurns}
+            turns={questionTurns}
+            sourceAction={viewOriginal}
+            readback={
+              <ReadbackOptions
+                key={question.id}
+                assignment={assignment}
+                question={question}
+                tutor={tutor}
+                label={
+                  snapshot.matches("answerAdded")
+                    ? "Approved answer"
+                    : "Answer under review"
+                }
+                answer={context.candidate?.text}
+              />
+            }
             message={guidedDraft}
             candidateText={context.candidate.text}
             voiceState={context.voiceState}
             captureState={context.captureState}
             muted={context.muted}
-            onMessageChange={setGuidedDraft}
-            onSendMessage={sendGuidedTurn}
-            onCandidateChange={(value) =>
-              actor.send({ type: "CANDIDATE_CHANGED", value })
-            }
+            onMessageChange={(value) => {
+              tutor.setHeard(undefined);
+              setGuidedDraft(value);
+            }}
+            onSendMessage={() => void sendGuidedTurn()}
+            onCandidateChange={(value) => {
+              tutor.cancel();
+              actor.send({ type: "CANDIDATE_CHANGED", value });
+            }}
             onStart={beginVoice}
             onStop={stopVoice}
             onRetry={retryVoice}
@@ -2617,10 +1881,10 @@ export default function WorkspaceShell({
               <ExactAnswerReview
                 candidate={context.candidate}
                 placement={context.review?.placement ?? question.placement}
-                isHearing={isHearing}
+                isHearing={tutor.hearing}
                 error={isVoiceInlineError ? null : context.error}
                 onHear={hearExact}
-                onChangeAnswer={() => actor.send({ type: "CHANGE_ANSWER" })}
+                onChangeAnswer={cancelReview}
                 onConfirm={() => void confirmAnswer()}
               />
             }
@@ -2656,14 +1920,32 @@ export default function WorkspaceShell({
           <ConversationWorkspace
             question={question}
             totalQuestions={assignment.questions.length}
-            turns={context.guidedTurns}
+            turns={questionTurns}
+            sourceAction={viewOriginal}
+            readback={
+              <ReadbackOptions
+                key={question.id}
+                assignment={assignment}
+                question={question}
+                tutor={tutor}
+                label={
+                  snapshot.matches("answerAdded")
+                    ? "Approved answer"
+                    : "Answer under review"
+                }
+                answer={context.candidate?.text}
+              />
+            }
             message={guidedDraft}
             candidateText={context.candidate?.text ?? answer.text}
             voiceState={context.voiceState}
             captureState={context.captureState}
             muted={context.muted}
-            onMessageChange={setGuidedDraft}
-            onSendMessage={sendGuidedTurn}
+            onMessageChange={(value) => {
+              tutor.setHeard(undefined);
+              setGuidedDraft(value);
+            }}
+            onSendMessage={() => void sendGuidedTurn()}
             onCandidateChange={() => undefined}
             onStart={beginVoice}
             onStop={stopVoice}
@@ -2701,9 +1983,16 @@ export default function WorkspaceShell({
       return (
         <WorksheetReview
           assignment={assignment}
+          drafts={context.drafts}
           confirmedAnswers={context.confirmedAnswers}
           onEdit={(questionId) => {
-            void editAnswer(questionId, true);
+            if (
+              context.confirmedAnswers[questionId]?.pending &&
+              context.drafts[questionId]
+            ) {
+              actor.send({ type: "GO_TO_QUESTION", questionId });
+              navigate(`/app/${assignment.id}`);
+            } else void editAnswer(questionId, true);
           }}
           onGoToQuestion={(questionId) => {
             actor.send({ type: "GO_TO_QUESTION", questionId });
@@ -2757,6 +2046,14 @@ export default function WorkspaceShell({
         </span>
         <span className="v2-topbar-progress" role="status">
           {progress}
+          {question && conversationIsVisible && assignment ? (
+            <progress
+              aria-hidden="true"
+              max={assignment.questions.length}
+              value={question.index}
+              className="v2-question-progress"
+            />
+          ) : null}
         </span>
         {assignment &&
         !snapshot.matches("worksheetReview") &&
@@ -2785,12 +2082,74 @@ export default function WorkspaceShell({
           <div
             className={`v2-task-inner${usesWideTask ? " v2-task-inner--wide" : ""}`}
           >
-            {taskContent}
+            {tutor.notice ? (
+              <p role="status" className="mb-2 text-sm">
+                {tutor.notice}
+              </p>
+            ) : null}
+            {tutor.stale ? (
+              <Button color="secondary" onPress={() => void tutor.reclaim()}>
+                Reclaim this tab
+              </Button>
+            ) : null}
+            {tutor.restricted ? (
+              <p role="alert">
+                {tutor.status?.policy === "excluded"
+                  ? "Please stop and ask a parent or trusted adult for help."
+                  : "Ask your teacher about approved support for this assessment."}
+              </p>
+            ) : (
+              taskContent
+            )}
+            {tutor.speechError ? (
+              <p role="status">{tutor.speechError}</p>
+            ) : null}
+            {tutor.session && !snapshot.matches("confirming") ? (
+              <div className="mt-5 border-t border-[var(--claros-line)] pt-2 text-sm">
+                {endRequested ? (
+                  <>
+                    <p>
+                      End access to this worksheet and clear the conversation
+                      from this tab? Saved worksheet records follow their
+                      existing retention period.
+                    </p>
+                    <Button color="secondary" onPress={() => void endSession()}>
+                      End worksheet session
+                    </Button>
+                    <Button
+                      color="tertiary"
+                      onPress={() => setEndRequested(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    color="link-gray"
+                    onPress={() => {
+                      tutor.closeMic();
+                      tutor.cancel();
+                      setEndRequested(true);
+                    }}
+                  >
+                    End session
+                  </Button>
+                )}
+              </div>
+            ) : null}
             {showsStandaloneRequestError && context.error ? (
               <StatusNotice title="That action did not finish" tone="error">
                 {context.error.message}
               </StatusNotice>
             ) : null}
+            {assignment &&
+            question &&
+            !showsSourcePane &&
+            !usesWideTask &&
+            !snapshot.matches("questionChoice") &&
+            !conversationIsVisible
+              ? viewOriginal
+              : null}
             {showsSourcePane ? (
               <div className="v2-mobile-document-action">
                 <Button

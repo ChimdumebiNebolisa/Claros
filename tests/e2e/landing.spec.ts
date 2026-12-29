@@ -148,7 +148,7 @@ test("sample selection creates a real assignment and opens one conversation", as
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeInViewport({ ratio: 1 });
   await expect(
-    page.getByRole("textbox", { name: "Proposed answer" }),
+    page.getByRole("textbox", { name: "Your answer" }),
   ).toBeInViewport({ ratio: 1 });
   await expect(
     page.getByRole("button", { name: "Start a guided conversation" }),
@@ -158,6 +158,9 @@ test("sample selection creates a real assignment and opens one conversation", as
   ).toHaveCount(0);
   await expect(
     page.getByRole("img", { name: /original worksheet excerpt/i }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "View original worksheet" }),
   ).toBeVisible();
 });
 
@@ -200,15 +203,17 @@ test("mobile worksheet dialog restores focus, reflows, and remains accessible", 
     }),
   ).toBeInViewport({ ratio: 1 });
   await expect(
-    page.getByRole("textbox", { name: "Proposed answer" }),
+    page.getByRole("textbox", { name: "Your answer" }),
   ).toBeInViewport({ ratio: 1 });
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeInViewport({ ratio: 1 });
 
-  const viewWorksheet = page
-    .locator(".v2-mobile-document-action")
-    .getByRole("button", { name: "View worksheet" });
+  const viewWorksheet = page.getByRole("button", {
+    name: "View original worksheet",
+  });
+  const answer = page.getByRole("textbox", { name: "Your answer" });
+  await answer.fill("My own worksheet answer, saved in the editor.");
   await viewWorksheet.focus();
   await viewWorksheet.press("Enter");
   const dialog = page.getByRole("dialog");
@@ -219,6 +224,9 @@ test("mobile worksheet dialog restores focus, reflows, and remains accessible", 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(viewWorksheet).toBeFocused();
+  await expect(answer).toHaveValue(
+    "My own worksheet answer, saved in the editor.",
+  );
   await expect
     .poll(() =>
       page.evaluate(
@@ -230,3 +238,58 @@ test("mobile worksheet dialog restores focus, reflows, and remains accessible", 
     .toBeLessThanOrEqual(0);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+  test(`PDF support lands in view on ${width}px direct and route navigation`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const section = page.locator("#accessibility");
+    const support = page.getByRole("heading", {
+      name: "Works with text-based short-answer PDFs",
+    });
+    await page.goto("/#pdf-support");
+    await expect(support).toBeFocused();
+    await expect(support).toBeInViewport();
+    await page.reload();
+    await expect(support).toBeFocused();
+    await page.goto("/");
+    await page.getByRole("link", { name: "Which PDFs work?" }).press("Enter");
+    await expect(support).toBeFocused();
+    await expect(support).toBeInViewport();
+    await page.goto("/#accessibility");
+    await expect(section).toBeFocused();
+    await expect(
+      section.getByRole("heading", { name: "Speak or type at your own pace." }),
+    ).toBeInViewport();
+    await page.reload();
+    await expect(section).toBeFocused();
+
+    await page.goto("/");
+    if (width < 768)
+      await page.getByRole("button", { name: "Open navigation" }).click();
+    const accessibility = page.getByRole("link", {
+      name: "Accessibility",
+      exact: true,
+    });
+    await accessibility.focus();
+    await page.keyboard.press("Enter");
+    await expect(section).toBeFocused();
+
+    await page.goto("/app");
+    await page.getByRole("button", { name: "Which PDFs work?" }).press("Enter");
+    await expect(page).toHaveURL("/#pdf-support");
+    await expect(support).toBeFocused();
+    await expect(support).toBeInViewport({ ratio: 1 });
+    expect(
+      await support.evaluate((heading) => heading.getBoundingClientRect().top),
+    ).toBeGreaterThanOrEqual(0);
+    await page.goBack();
+    await expect(
+      page.getByRole("button", { name: "Which PDFs work?" }),
+    ).toBeVisible();
+    await page.goForward();
+    await expect(support).toBeFocused();
+    await expect(support).toBeInViewport({ ratio: 1 });
+  });
+}

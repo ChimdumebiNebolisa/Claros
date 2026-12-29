@@ -128,6 +128,18 @@
             "minimum": 1.0,
             "title": "Assignment Version",
             "type": "integer"
+          },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
           }
         },
         "required": [
@@ -223,6 +235,18 @@
           "origin": {
             "$ref": "#/components/schemas/CandidateOrigin"
           },
+          "provenance": {
+            "default": "unknown",
+            "enum": [
+              "learner_provided",
+              "source_derived",
+              "tutor_origin_known",
+              "mixed",
+              "unknown"
+            ],
+            "title": "Provenance",
+            "type": "string"
+          },
           "question_id": {
             "maxLength": 96,
             "minLength": 1,
@@ -264,6 +288,18 @@
             "minimum": 1.0,
             "title": "Assignment Version",
             "type": "integer"
+          },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
           },
           "interaction": {
             "discriminator": {
@@ -350,6 +386,18 @@
             "title": "Candidate Version",
             "type": "integer"
           },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
+          },
           "review_token": {
             "maxLength": 256,
             "minLength": 32,
@@ -414,6 +462,17 @@
             "title": "Candidate Version",
             "type": "integer"
           },
+          "confirmation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Id"
+          },
           "confirmed_at": {
             "format": "date-time",
             "title": "Confirmed At",
@@ -428,6 +487,18 @@
           },
           "placement": {
             "$ref": "#/components/schemas/Placement"
+          },
+          "provenance": {
+            "default": "unknown",
+            "enum": [
+              "learner_provided",
+              "source_derived",
+              "tutor_origin_known",
+              "mixed",
+              "unknown"
+            ],
+            "title": "Provenance",
+            "type": "string"
           },
           "question_id": {
             "maxLength": 96,
@@ -510,11 +581,32 @@
             "title": "Assignment Version",
             "type": "integer"
           },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
+          },
           "idempotency_key": {
             "maxLength": 128,
             "minLength": 16,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "retain_confirmation_ids": {
+            "items": {
+              "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Retain Confirmation Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -578,6 +670,33 @@
           "normalization"
         ],
         "title": "DirectVoiceInteraction",
+        "type": "object"
+      },
+      "EndSession": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "minimum": 1.0,
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "confirm": {
+            "const": true,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "context_epoch": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Context Epoch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_version",
+          "context_epoch",
+          "confirm"
+        ],
+        "title": "EndSession",
         "type": "object"
       },
       "ErrorDetail": {
@@ -753,6 +872,19 @@
             "title": "Assignment Version",
             "type": "integer"
           },
+          "draft_source_turn": {
+            "anyOf": [
+              {
+                "maximum": 79.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Source Turn"
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/GuidanceTurn"
@@ -763,7 +895,7 @@
             "type": "array"
           },
           "proposed": {
-            "maxLength": 600,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Proposed",
             "type": "string"
@@ -784,7 +916,9 @@
             "enum": [
               "released",
               "redirected",
-              "unavailable"
+              "unavailable",
+              "draft_allowed",
+              "draft_rejected"
             ],
             "title": "Outcome",
             "type": "string"
@@ -804,6 +938,21 @@
       "GuidanceTurn": {
         "additionalProperties": false,
         "properties": {
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "typed",
+                  "voice"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
           "speaker": {
             "enum": [
               "student",
@@ -813,10 +962,21 @@
             "type": "string"
           },
           "text": {
-            "maxLength": 1200,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Text",
             "type": "string"
+          },
+          "uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertain"
           }
         },
         "required": [
@@ -1118,6 +1278,11 @@
             "minLength": 1,
             "title": "Question Id",
             "type": "string"
+          },
+          "revision_pending": {
+            "default": false,
+            "title": "Revision Pending",
+            "type": "boolean"
           },
           "wording_comparison": {
             "anyOf": [
@@ -1455,8 +1620,27 @@
             "title": "Assignment Version",
             "type": "integer"
           },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
+          },
           "mode": {
             "$ref": "#/components/schemas/RealtimeMode"
+          },
+          "offer_sdp": {
+            "maxLength": 65536,
+            "minLength": 3,
+            "pattern": "^v=0",
+            "title": "Offer Sdp",
+            "type": "string"
           },
           "question_id": {
             "maxLength": 96,
@@ -1466,6 +1650,7 @@
           }
         },
         "required": [
+          "offer_sdp",
           "assignment_id",
           "assignment_version",
           "question_id",
@@ -1477,9 +1662,10 @@
       "RealtimeCredentialResponse": {
         "additionalProperties": false,
         "properties": {
-          "client_secret": {
-            "minLength": 1,
-            "title": "Client Secret",
+          "answer_sdp": {
+            "maxLength": 65536,
+            "minLength": 3,
+            "title": "Answer Sdp",
             "type": "string"
           },
           "expires_at": {
@@ -1515,7 +1701,7 @@
         "required": [
           "version",
           "session_id",
-          "client_secret",
+          "answer_sdp",
           "expires_at",
           "model"
         ],
@@ -1596,6 +1782,18 @@
             "minimum": 1.0,
             "title": "Candidate Version",
             "type": "integer"
+          },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
           }
         },
         "required": [
@@ -1727,6 +1925,18 @@
             "minimum": 1.0,
             "title": "Candidate Version",
             "type": "integer"
+          },
+          "context_epoch": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Epoch"
           }
         },
         "required": [
@@ -1926,6 +2136,534 @@
           "prior_candidate_version"
         ],
         "title": "StudentEditInteraction",
+        "type": "object"
+      },
+      "StudentEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "receipt": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Receipt",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "text",
+          "receipt"
+        ],
+        "title": "StudentEvidence",
+        "type": "object"
+      },
+      "TutorActivation": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "minimum": 1.0,
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "expected_tutor_revision": {
+            "minimum": 0.0,
+            "title": "Expected Tutor Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assignment_version",
+          "expected_tutor_revision"
+        ],
+        "title": "TutorActivation",
+        "type": "object"
+      },
+      "TutorCancel": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "minimum": 1.0,
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "context_epoch": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Context Epoch",
+            "type": "string"
+          },
+          "review_token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Token"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "assignment_version",
+          "context_epoch",
+          "turn_id"
+        ],
+        "title": "TutorCancel",
+        "type": "object"
+      },
+      "TutorSpeech": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "minimum": 1.0,
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "context_epoch": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Context Epoch",
+            "type": "string"
+          },
+          "released_text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Released Text",
+            "type": "string"
+          },
+          "speech_receipt": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Speech Receipt",
+            "type": "string"
+          },
+          "turn_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "tutor_revision": {
+            "minimum": 1.0,
+            "title": "Tutor Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assignment_version",
+          "context_epoch",
+          "tutor_revision",
+          "turn_id",
+          "released_text",
+          "speech_receipt"
+        ],
+        "title": "TutorSpeech",
+        "type": "object"
+      },
+      "TutorState": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "context_epoch": {
+            "title": "Context Epoch",
+            "type": "string"
+          },
+          "generation_available": {
+            "title": "Generation Available",
+            "type": "boolean"
+          },
+          "history_incomplete": {
+            "title": "History Incomplete",
+            "type": "boolean"
+          },
+          "latest_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Turn Id"
+          },
+          "pending_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Turn Id"
+          },
+          "policy": {
+            "enum": [
+              "active",
+              "scribe_only",
+              "closed",
+              "excluded"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "tutor_revision": {
+            "title": "Tutor Revision",
+            "type": "integer"
+          },
+          "voice_available": {
+            "title": "Voice Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "context_epoch",
+          "question_id",
+          "tutor_revision",
+          "assignment_version",
+          "pending_turn_id",
+          "latest_turn_id",
+          "policy",
+          "generation_available",
+          "voice_available",
+          "history_incomplete"
+        ],
+        "title": "TutorState",
+        "type": "object"
+      },
+      "TutorTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_version": {
+            "minimum": 1.0,
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "context_epoch": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Context Epoch",
+            "type": "string"
+          },
+          "expected_tutor_revision": {
+            "minimum": 0.0,
+            "title": "Expected Tutor Revision",
+            "type": "integer"
+          },
+          "explicit_intent": {
+            "default": "none",
+            "enum": [
+              "none",
+              "compose",
+              "help",
+              "rephrase"
+            ],
+            "title": "Explicit Intent",
+            "type": "string"
+          },
+          "final_text": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Final Text",
+            "type": "string"
+          },
+          "modality": {
+            "enum": [
+              "typed",
+              "voice_final"
+            ],
+            "title": "Modality",
+            "type": "string"
+          },
+          "turn_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "uncertain": {
+            "default": false,
+            "title": "Uncertain",
+            "type": "boolean"
+          },
+          "verified_student_history": {
+            "items": {
+              "$ref": "#/components/schemas/StudentEvidence"
+            },
+            "maxItems": 511,
+            "title": "Verified Student History",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignment_version",
+          "expected_tutor_revision",
+          "turn_id",
+          "context_epoch",
+          "modality",
+          "final_text"
+        ],
+        "title": "TutorTurn",
+        "type": "object"
+      },
+      "TutorTurnResult": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "respond",
+            "enum": [
+              "respond",
+              "compose",
+              "edit",
+              "suggest",
+              "rephrase",
+              "review",
+              "navigate",
+              "stop",
+              "readback"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "assignment_version": {
+            "title": "Assignment Version",
+            "type": "integer"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Candidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidate_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Text"
+          },
+          "context_epoch": {
+            "title": "Context Epoch",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "generation_available": {
+            "title": "Generation Available",
+            "type": "boolean"
+          },
+          "history_incomplete": {
+            "title": "History Incomplete",
+            "type": "boolean"
+          },
+          "latest_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Turn Id"
+          },
+          "pending_turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Turn Id"
+          },
+          "policy": {
+            "enum": [
+              "active",
+              "scribe_only",
+              "closed",
+              "excluded"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt"
+          },
+          "reconciliation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reserved",
+                  "committed",
+                  "unrecoverable",
+                  "canceled",
+                  "expired",
+                  "exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciliation"
+          },
+          "released_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released Text"
+          },
+          "rephrase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RephraseResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speech_receipt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Receipt"
+          },
+          "status": {
+            "enum": [
+              "released",
+              "clarify",
+              "recovery",
+              "stale",
+              "duplicate",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Question Id"
+          },
+          "turn_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "tutor_revision": {
+            "title": "Tutor Revision",
+            "type": "integer"
+          },
+          "voice_available": {
+            "title": "Voice Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "context_epoch",
+          "question_id",
+          "tutor_revision",
+          "assignment_version",
+          "pending_turn_id",
+          "latest_turn_id",
+          "policy",
+          "generation_available",
+          "voice_available",
+          "history_incomplete",
+          "status",
+          "turn_id"
+        ],
+        "title": "TutorTurnResult",
         "type": "object"
       },
       "WordingComparison": {
@@ -5356,6 +6094,809 @@
         "summary": "Create Review"
       }
     },
+    "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context": {
+      "post": {
+        "operationId": "activate_tutor_context",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorActivation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorState"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Opaque validator for the returned assignment version.",
+                "schema": {
+                  "example": "\"assignment-version-2\"",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Activate Tutor Context"
+      }
+    },
+    "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-context/cancel": {
+      "post": {
+        "operationId": "cancel_tutor_context",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorCancel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorState"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Opaque validator for the returned assignment version.",
+                "schema": {
+                  "example": "\"assignment-version-2\"",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Cancel Tutor Context"
+      }
+    },
+    "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-speech": {
+      "post": {
+        "operationId": "render_tutor_speech",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorSpeech"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "NDJSON base64 PCM16LE mono 24 kHz strings, then completion boolean."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Render Tutor Speech"
+      }
+    },
+    "/api/v2/assignments/{assignment_id}/questions/{question_id}/tutor-turns": {
+      "post": {
+        "operationId": "create_tutor_turn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TutorTurn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorTurnResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Opaque validator for the returned assignment version.",
+                "schema": {
+                  "example": "\"assignment-version-2\"",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Create Tutor Turn"
+      }
+    },
     "/api/v2/assignments/{assignment_id}/source": {
       "get": {
         "operationId": "get_assignment_source",
@@ -5762,6 +7303,384 @@
           }
         },
         "summary": "Head Assignment Source"
+      }
+    },
+    "/api/v2/assignments/{assignment_id}/tutor-session/end": {
+      "post": {
+        "operationId": "end_tutor_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorState"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Opaque validator for the returned assignment version.",
+                "schema": {
+                  "example": "\"assignment-version-2\"",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "End Tutor Session"
+      }
+    },
+    "/api/v2/assignments/{assignment_id}/tutor-state": {
+      "get": {
+        "operationId": "get_tutor_state",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "title": "Assignment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "claros_owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claros Owner"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TutorState"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Opaque validator for the returned assignment version.",
+                "schema": {
+                  "example": "\"assignment-version-2\"",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "416": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested Range Not Satisfiable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Tutor State"
       }
     },
     "/api/v2/realtime/client-secret": {

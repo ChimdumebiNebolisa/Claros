@@ -13,7 +13,7 @@ export default defineConfig({
       resolveId(source, importer) {
         if (
           source === "./realtime/loadOpenAIRealtime" &&
-          importer?.endsWith("WorkspaceShell.tsx")
+          importer?.endsWith("useTutor.ts")
         ) {
           return resolve(
             import.meta.dirname,

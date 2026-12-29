@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +17,6 @@ from backend.realtime import (
     RealtimeCredentialIssuer,
     RealtimeSessionContext,
 )
-from backend.realtime.guidance import GuidanceAssessment
 from backend.service import AssignmentApplicationService, build_assignment_service
 from backend.storage import LocalObjectStore
 from backend.tests.integration.test_assignment_flow import _create_sample
@@ -38,10 +36,15 @@ class MutableClock:
 
 @dataclass
 class CapturingIssuer:
-    calls: list[tuple[RealtimeSessionContext, str]] = field(default_factory=list)
+    calls: list[tuple[RealtimeSessionContext | None, str]] = field(default_factory=list)
+
+    async def exchange_offer(self, credential, offer):
+        assert credential.session_id == "sess_service_integration"
+        assert offer == "v=0"
+        return "v=0 test answer"
 
     async def issue(
-        self, *, context: RealtimeSessionContext, safety_subject: str
+        self, *, context: RealtimeSessionContext | None = None, safety_subject: str
     ) -> IssuedRealtimeCredential:
         self.calls.append((context, safety_subject))
         return IssuedRealtimeCredential(
@@ -83,51 +86,139 @@ def test_realtime_configuration_requires_a_server_key_and_wires_the_issuer(
     assert isinstance(service.realtime_credential_issuer, RealtimeCredentialIssuer)
 
 
-def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(
-    tmp_path: Path,
-) -> None:
+def _activate(owner, body):
+    aid = body["assignment_id"]
+    qid = body["question_id"]
+    base = f"/api/v2/assignments/{aid}"
+    state = owner.get(base + "/tutor-state").json()
+    response = owner.post(
+        f"{base}/questions/{qid}/tutor-context",
+        json={
+            "assignment_version": body["assignment_version"],
+            "expected_tutor_revision": state["tutor_revision"],
+        },
+        headers=MUTATION_HEADERS,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["context_epoch"]
+
+
+def test_guidance_route_uses_owned_verified_source_and_withholds_leaked_text(tmp_path):
+    from backend.tests.tutoring.test_semantics import Script, plan, verdict
+
     settings = _settings(tmp_path / "objects")
-    assessor = AsyncMock()
-    assessor.assess.return_value = GuidanceAssessment(
-        disclosure="complete", sound=True, useful=True, preserves_student_work=False
-    )
-    service = AssignmentApplicationService(
-        settings=settings,
-        store=LocalObjectStore(settings.local_storage_path),
-        guidance_assessor=assessor,
-    )
+    service = build_assignment_service(settings)
     app = create_app(settings=settings, assignment_service=service)
     with TestClient(app) as owner:
-        assignment = _create_sample(owner)
-        question = assignment["questions"][0]
-        path = f"/api/v2/assignments/{assignment['assignment_id']}/questions"
-        path += f"/{question['question_id']}/guidance"
-        body = {
-            "assignment_version": assignment["version"],
-            "history": [{"speaker": "student", "text": "Can you give me a short hint?"}],
-            "proposed": "Sunlight supplies energy for photosynthesis.",
+        a = _create_sample(owner)
+        q = a["questions"][0]
+        aid, qid = a["assignment_id"], q["question_id"]
+        base = f"/api/v2/assignments/{aid}/questions/{qid}"
+        leaked = "Sunlight supplies energy for photosynthesis."
+        old = {
+            "assignment_version": a["version"],
+            "history": [{"speaker": "student", "text": "Hint?"}],
+            "proposed": leaked,
         }
         with TestClient(app) as visitor:
-            assert visitor.post(path, json=body, headers=MUTATION_HEADERS).status_code == 404
-        stale = {**body, "assignment_version": assignment["version"] + 1}
-        assert owner.post(path, json=stale, headers=MUTATION_HEADERS).status_code == 409
-        response = owner.post(path, json=body, headers=MUTATION_HEADERS)
-        assert response.status_code == 200, response.text
-        assert response.json()["outcome"] == "redirected"
-        assert body["proposed"] not in response.text
-        assessor.assess.assert_awaited_once()
-        assert assessor.assess.call_args.kwargs["question"] == question["prompt"]
-        assert assessor.assess.call_args.kwargs["released_guidance"] == ()
-
-        # A freshly loaded worksheet has no copy of the earlier reply.
-        next_body = {
-            **body,
-            "history": [{"speaker": "student", "text": "Where should I start?"}],
+            assert (
+                visitor.post(base + "/guidance", json=old, headers=MUTATION_HEADERS).status_code
+                == 404
+            )
+        assert owner.post(base + "/guidance", json=old, headers=MUTATION_HEADERS).status_code == 410
+        epoch = _activate(
+            owner, {"assignment_id": aid, "assignment_version": a["version"], "question_id": qid}
+        )
+        body = {
+            "assignment_version": a["version"],
+            "context_epoch": epoch,
+            "turn_id": "hint",
+            "expected_tutor_revision": 1,
+            "modality": "typed",
+            "final_text": "Can I have a hint?",
         }
-        next_response = owner.post(path, json=next_body, headers=MUTATION_HEADERS)
-        assert next_response.status_code == 200, next_response.text
-        assert next_response.json()["text"] != response.json()["text"]
-        assert assessor.assess.call_args.kwargs["released_guidance"] == (response.json()["text"],)
+        provider = Script(
+            plan(leaked, target_refs=[qid]),
+            verdict(
+                target_refs=[qid],
+                decision="abstain",
+                missing_assessed_component_disclosure="direct",
+            ),
+        )
+        service.tutor.provider = provider
+        with TestClient(app) as visitor:
+            assert (
+                visitor.post(base + "/tutor-turns", json=body, headers=MUTATION_HEADERS).status_code
+                == 404
+            )
+        stale = {**body, "assignment_version": a["version"] + 1}
+        assert (
+            owner.post(base + "/tutor-turns", json=stale, headers=MUTATION_HEADERS).status_code
+            == 409
+        )
+        assert not provider.calls
+        response = owner.post(base + "/tutor-turns", json=body, headers=MUTATION_HEADERS)
+        assert response.json()["status"] == "recovery" and leaked not in response.text
+        assert (
+            len(provider.calls) == 2
+            and provider.data(0)["evidence"]["questions"][0]["prompt"] == q["prompt"]
+        )
+        assert not service.manifests.load(aid).manifest.tutor.exposures
+        help_text = "Try comparing two different experimental conditions."
+        provider.outputs.extend([plan(help_text, target_refs=[qid]), verdict(target_refs=[qid])])
+        second = {
+            **body,
+            "turn_id": "retry",
+            "expected_tutor_revision": response.json()["tutor_revision"],
+        }
+        released = owner.post(base + "/tutor-turns", json=second, headers=MUTATION_HEADERS).json()
+        assert released["released_text"] == help_text
+        assert (
+            owner.post(base + "/tutor-turns", json=second, headers=MUTATION_HEADERS).json()[
+                "status"
+            ]
+            == "duplicate"
+        )
+        assert len(provider.calls) == 4
+        third = {
+            **second,
+            "turn_id": "again",
+            "expected_tutor_revision": released["tutor_revision"],
+        }
+        provider.outputs.append("malformed")
+        owner.post(base + "/tutor-turns", json=third, headers=MUTATION_HEADERS)
+        evidence = provider.data(4)["evidence"]
+        assert (
+            evidence["exposures"][0]["assembled"] == help_text and not evidence["history_complete"]
+        )
+
+
+def test_draft_check_requires_recent_student_evidence_and_never_persists(tmp_path):
+    settings = _settings(tmp_path / "objects")
+    service = build_assignment_service(settings)
+    with TestClient(create_app(settings=settings, assignment_service=service)) as owner:
+        a = _create_sample(owner)
+        aid, qid = a["assignment_id"], a["questions"][0]["question_id"]
+        path = f"/api/v2/assignments/{aid}/questions/{qid}/guidance"
+        quote = "Light helps the plant make sugar."
+        body = {
+            "assignment_version": a["version"],
+            "history": [{"speaker": "student", "text": quote}],
+            "draft_source_turn": 0,
+            "proposed": quote,
+        }
+        for change in (
+            {},
+            {"proposed": "Invented by the tutor."},
+            {"draft_source_turn": 2},
+            {"history": [{"speaker": "claros", "text": quote}]},
+            {"history": [{"speaker": "student", "text": quote, "uncertain": True}]},
+        ):
+            rejected = owner.post(path, json={**body, **change}, headers=MUTATION_HEADERS)
+            assert rejected.status_code == 410 and quote not in rejected.text
+        manifest = service.manifests.load(aid).manifest
+        assert manifest.version == a["version"] and not manifest.questions[0].current_candidate
+        assert quote not in manifest.model_dump_json()
 
 
 def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> None:
@@ -160,12 +251,13 @@ def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> No
                 "assignment_id": assignment_id,
                 "assignment_version": saved.json()["version"],
                 "question_id": question_id,
+                "offer_sdp": "v=0",
                 "mode": "direct",
             },
             headers=MUTATION_HEADERS,
         )
         assert response.status_code == 503
-        assert response.json()["error"]["code"] == "realtime_configuration_invalid"
+        assert response.json()["error"]["code"] == "realtime_provider_unavailable"
         assert text not in response.text
         assert not issuer.calls
         manifest = service.manifests.load(assignment_id).manifest
@@ -175,7 +267,9 @@ def test_oversized_voice_context_preserves_the_typed_draft(tmp_path: Path) -> No
 def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limit(
     tmp_path: Path,
 ) -> None:
-    settings = _settings(tmp_path / "objects", realtime_rate_limit=2)
+    settings = _settings(
+        tmp_path / "objects", realtime_rate_limit=2, transcription_scope_verified=True
+    )
     clock = MutableClock()
     issuer = CapturingIssuer()
     service = AssignmentApplicationService(
@@ -232,34 +326,29 @@ def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limi
             "assignment_id": assignment["assignment_id"],
             "assignment_version": setup["version"],
             "question_id": setup["questions"][0]["question_id"],
+            "offer_sdp": "v=0",
             "mode": "guided",
         }
 
+        body["context_epoch"] = _activate(owner, body)
         issued = owner.post("/api/v2/realtime/client-secret", json=body, headers=MUTATION_HEADERS)
         assert issued.status_code == 200, issued.text
         payload = issued.json()
         assert payload == {
             "version": setup["version"],
             "session_id": "sess_service_integration",
-            "client_secret": "ek_service_integration",
+            "answer_sdp": "v=0 test answer",
             "expires_at": "2040-01-01T00:01:00Z",
-            "model": "gpt-realtime-2.1",
+            "model": "gpt-live-transcribe",
             "question_context": [],
         }
 
         context, safety_subject = issuer.calls[0]
-        assert context.assignment_id == assignment["assignment_id"]
-        assert context.assignment_version == setup["version"]
-        assert context.question_id == setup["questions"][0]["question_id"]
-        assert context.mode == "guided"
-        assert context.exact_question == setup["questions"][0]["prompt"]
-        assert context.exact_question == (
+        assert context is None  # Only the app may hold assignment, draft and source content.
+        assert setup["questions"][0]["prompt"] == (
             "Why do plants need sunlight?\nUse evidence from the lesson in one or two sentences."
         )
-        assert [item.exact_question for item in context.available_questions] == [
-            item["prompt"] for item in setup["questions"]
-        ]
-        assert context.current_candidate is None
+        assert all(q["prompt"] not in issued.text for q in setup["questions"])
         assert safety_subject not in issued.text
 
         with TestClient(app) as intruder:
@@ -289,7 +378,9 @@ def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limi
 
 
 def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
-    settings = _settings(tmp_path / "shared", realtime_rate_limit=20)
+    settings = _settings(
+        tmp_path / "shared", realtime_rate_limit=20, transcription_scope_verified=True
+    )
     issuer = CapturingIssuer()
     service = AssignmentApplicationService(
         settings=settings,
@@ -319,8 +410,10 @@ def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
                 "assignment_id": assignment_id,
                 "assignment_version": setup_response.json()["version"],
                 "question_id": assignment["questions"][0]["question_id"],
+                "offer_sdp": "v=0",
                 "mode": "guided",
             }
+            payload["context_epoch"] = _activate(owner, payload)
             for _ in range(6):
                 issued = owner.post(
                     "/api/v2/realtime/client-secret", json=payload, headers=MUTATION_HEADERS

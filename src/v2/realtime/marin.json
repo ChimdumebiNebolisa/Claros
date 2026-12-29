@@ -1,0 +1,92 @@
+[
+  {
+    "text": "Hi, I'm here. What's on your mind?",
+    "start": 0,
+    "length": 129600,
+    "digest": "03dba1d91eef4abf13c1a0f1d5d255c46379bb025bad880e651fdbaee56df5d6"
+  },
+  {
+    "text": "I'm here. Go ahead when you're ready.",
+    "start": 129600,
+    "length": 151200,
+    "digest": "36964de95082f4687a3e42722958b73083517cea903fd5fc6fdd58a716da5a6e"
+  },
+  {
+    "text": "I missed part of that. Could you repeat just that part or type it?",
+    "start": 280800,
+    "length": 225600,
+    "digest": "920605099c645c62464e94623e9a6e0e072828bdd48da073d15bcc426c1a6fd7"
+  },
+  {
+    "text": "I may have misunderstood. Which part did I miss? Your answer hasn't changed.",
+    "start": 506400,
+    "length": 211200,
+    "digest": "f595f828fc5e10fb293033c4e83bd43fe6737d25d4ab8dfa62071ec001f86e3c"
+  },
+  {
+    "text": "I can read your typed message. That doesn't test your microphone.",
+    "start": 717600,
+    "length": 168000,
+    "digest": "1563afaf3eb4169c6d63cecc6a02e008c25bcabd63e0fdf5ea5bda8b8990358d"
+  },
+  {
+    "text": "Sorry this is frustrating. We can pause, try another approach or go straight to your answer.",
+    "start": 885600,
+    "length": 271200,
+    "digest": "9ebe15b29cf9820baa3efbee781d5d724400b507621ad17da3022a6b8c931771"
+  },
+  {
+    "text": "You can type here. No microphone needed.",
+    "start": 1156800,
+    "length": 117600,
+    "digest": "5cb3d9ad83a0670a4e8b2a413674df4746461ab0756fd04e0e294205af415259"
+  },
+  {
+    "text": "I got those same words twice. Do you want them in your answer or help developing the idea?",
+    "start": 1274400,
+    "length": 326400,
+    "digest": "e22d5193c992b3dd12814cb4ff9030e38180e7f3996b7d9a22907ae79584953d"
+  },
+  {
+    "text": "I may have missed the last word. Could you repeat just that word or type it?",
+    "start": 1600800,
+    "length": 196800,
+    "digest": "0117fcee72d267017a424c35215832ba1c31a6dc726d705facc26c116d77b163"
+  },
+  {
+    "text": "I received a voice transcript. You can go ahead.",
+    "start": 1797600,
+    "length": 141600,
+    "digest": "fc6937d0d20dfed8916ad0eca8bc5a6c1b21aaf5165016a4c76c8811a59ae04f"
+  },
+  {
+    "text": "What exact words should I use?",
+    "start": 1939200,
+    "length": 108000,
+    "digest": "86fc110f5420bdd3ed87eba5900722015c6904acadca5ff7c2cda72303fe1cb9"
+  },
+  {
+    "text": "I'm an AI, so I didn't attend school.",
+    "start": 2047200,
+    "length": 112800,
+    "digest": "10a611bc0aa6be97d490a346c105d86b9c9b065408b0c46052f1a02145da1cc8"
+  },
+  {
+    "text": "I received your earlier typed message. Sorry I missed your point. What should I correct? You can repeat just that part.",
+    "start": 2160000,
+    "length": 314400,
+    "digest": "d4cff8e34753252c8ede4ec864ba08d4aa1aa450f45eaca8d853cfd1decd8a6e"
+  },
+  {
+    "text": "I couldn't check a reply. You can retry, skip or enter your own answer.",
+    "start": 2474400,
+    "length": 259200,
+    "digest": "a84dd9de5230bd231893aa68935a2417e28526d46199ecb288594797b3c0db31"
+  },
+  {
+    "text": "I received the earlier transcript. Sorry I missed your point. What should I correct? You can repeat just that part.",
+    "start": 2733600,
+    "length": 312000,
+    "digest": "fb036a3adb2ad3eceedc5aed7add2779dbd80887b8df1dd33e05247c1192f2eb"
+  }
+]

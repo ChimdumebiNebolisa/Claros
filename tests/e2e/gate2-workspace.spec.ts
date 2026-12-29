@@ -9,6 +9,14 @@ const questionOne = "Why do plants need sunlight?";
 const questionTwo = "How does sunlight help a plant make food?";
 
 async function openWorkspace(page: Page, search = "?replay=controls") {
+  if (search)
+    await page.route(/\/tutor-(state|context)$/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), voice_available: true },
+      });
+    });
   const created = await createSample(page);
   await page.getByRole("button", { name: "Looks right. Start" }).click();
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
@@ -30,7 +38,7 @@ async function openWorkspace(page: Page, search = "?replay=controls") {
 }
 
 async function enterReview(page: Page, answer: string) {
-  await page.getByRole("textbox", { name: "Proposed answer" }).fill(answer);
+  await page.getByRole("textbox", { name: "Your answer" }).fill(answer);
   await page.getByRole("button", { name: "Review answer" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Review your exact answer" }),
@@ -49,7 +57,7 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
 }) => {
   await openWorkspace(page);
   const draft = "Plants use light energy to make food.";
-  await page.getByRole("textbox", { name: "Proposed answer" }).fill(draft);
+  await page.getByRole("textbox", { name: "Your answer" }).fill(draft);
 
   await page.getByRole("button", { name: "Start speaking" }).click();
   const stopListening = page.getByRole("button", { name: "Stop listening" });
@@ -58,31 +66,32 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
     page.getByLabel("Voice controls").getByRole("status"),
   ).toContainText("Listening");
 
-  await sendMessage(page, "Can you give me one short hint?");
-  await expect(
-    page.getByLabel("Voice controls").getByRole("status"),
-  ).toContainText("Claros is speaking");
-  await expect(stopListening).toBeVisible();
-  await expect(page.getByLabel("Live captions")).toContainText(
-    "Can you give me one short hint?",
+  await page.getByRole("button", { name: "Pause microphone" }).click();
+  await expect(page.getByLabel("Voice controls")).toContainText(
+    "Microphone paused",
   );
-  await expect(page.getByLabel("Live captions")).toContainText(
-    "What detail from the question supports your answer?",
-  );
-
+  await page.getByRole("button", { name: "Resume microphone" }).click();
   await page.getByRole("button", { name: "Mute spoken output" }).click();
   await expect(
     page.getByRole("button", { name: "Unmute spoken output" }),
   ).toBeVisible();
-  await expect(stopListening).toBeVisible();
-  await page.getByRole("button", { name: "Unmute spoken output" }).click();
-  await page.getByRole("button", { name: "Interrupt Claros" }).click();
-  await expect(
-    page.getByLabel("Voice controls").getByRole("status"),
-  ).toContainText("Speech stopped");
-  await expect(stopListening).toBeVisible();
-
   await stopListening.click();
+  const message = page.getByRole("textbox", { name: "Message Claros" });
+  await expect(message).toHaveValue("Can you hear me?");
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    draft,
+  );
+  await page.getByRole("button", { name: "Send to Claros" }).click();
+  await expect(page.getByLabel("Conversation with Claros")).toContainText(
+    "voice transcript",
+  );
+  await page.getByText("Conversation transcript").click();
+  await expect(page.getByLabel("Conversation transcript")).toContainText(
+    "Can you hear me?",
+  );
+  await expect(page.getByLabel("Conversation transcript")).toContainText(
+    "voice transcript",
+  );
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeVisible();
@@ -90,9 +99,9 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
   await expect(
     page.getByRole("heading", { level: 1, name: questionTwo }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("textbox", { name: "Proposed answer" }),
-  ).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    "",
+  );
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeVisible();
@@ -101,9 +110,9 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
   await expect(
     page.getByRole("heading", { level: 1, name: questionOne }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("textbox", { name: "Proposed answer" }),
-  ).toHaveValue(draft);
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    draft,
+  );
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeVisible();
@@ -124,7 +133,7 @@ test("refresh retains a confirmed answer and restores the reviewed draft only on
   await expect(
     page.getByRole("heading", { level: 1, name: questionTwo }),
   ).toBeVisible();
-  const editor = page.getByRole("textbox", { name: "Proposed answer" });
+  const editor = page.getByRole("textbox", { name: "Your answer" });
   await expect(editor).toHaveValue(draft);
   await expect(
     page.getByRole("button", { name: "Use this exact answer" }),
@@ -150,7 +159,7 @@ test("disconnect preserves the question-bound draft and hands control to typing"
   const draft = "Plants need sunlight because my current thought is";
   const completed =
     "Plants need sunlight because it supplies energy for photosynthesis.";
-  const candidate = page.getByRole("textbox", { name: "Proposed answer" });
+  const candidate = page.getByRole("textbox", { name: "Your answer" });
   await candidate.fill(draft);
 
   await page.getByRole("button", { name: "Start speaking" }).click();
@@ -179,10 +188,14 @@ test("disconnect preserves the question-bound draft and hands control to typing"
   await expect(
     page.getByLabel("Voice controls").getByRole("status"),
   ).toContainText("Connection lost");
+  await page.evaluate(() =>
+    history.replaceState({}, "", location.pathname + "?replay=controls"),
+  );
   await page.getByRole("button", { name: "Retry voice" }).click();
   await expect(
     page.getByLabel("Voice controls").getByRole("status"),
-  ).toContainText("Ready");
+  ).toContainText("Listening");
+  await page.getByRole("button", { name: "Cancel microphone" }).click();
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
   ).toBeVisible();
@@ -228,7 +241,7 @@ test("review is exact, stale approval is invalidated by revision, and acknowledg
   };
   await expect(
     page.getByRole("button", { name: "Stop listening" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByText(
       /answer (?:fits on the original worksheet|will appear on an attached answer page)/i,
@@ -242,14 +255,19 @@ test("review is exact, stale approval is invalidated by revision, and acknowledg
   await expect(page.getByLabel("Conversation workspace")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Stop listening" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 
   await page.getByRole("button", { name: "Edit answer" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Proposed answer" }),
-  ).toHaveValue(original);
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    original,
+  );
   const staleAttempt = await page.evaluate(
     async ({ assignmentId, questionId, review }) => {
+      // Keep this tab's active epoch valid, so the check specifically exercises
+      // the invalidated approval rather than the missing-epoch guard.
+      const state = await (
+        await fetch(`/api/v2/assignments/${assignmentId}/tutor-state`)
+      ).json();
       const response = await fetch(
         `/api/v2/assignments/${assignmentId}/questions/${questionId}/confirm`,
         {
@@ -257,6 +275,7 @@ test("review is exact, stale approval is invalidated by revision, and acknowledg
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            context_epoch: state.context_epoch,
             assignment_version: review.version,
             review_token: review.review_token,
             candidate_id: review.candidate.candidate_id,
@@ -283,7 +302,7 @@ test("review is exact, stale approval is invalidated by revision, and acknowledg
   await expect.poll(() => confirmationStatuses).toEqual([200, 409, 200]);
 });
 
-test("spoken confirmation replay accepts only the narrow exact-review command and approves once", async ({
+test("RT02 never interprets readback or captured phrases as intentional approval", async ({
   page,
 }) => {
   await openWorkspace(page);
@@ -295,6 +314,9 @@ test("spoken confirmation replay accepts only the narrow exact-review command an
     }
   });
   await page.getByRole("button", { name: "Start speaking" }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop listening" }),
+  ).toBeVisible();
   await enterReview(page, answer);
 
   for (const rejected of [
@@ -302,11 +324,12 @@ test("spoken confirmation replay accepts only the narrow exact-review command an
     "Don't use this exact answer",
     "Use this exact answer?",
     "Please use this exact answer",
+    "Use this exact answer",
   ]) {
     await page.evaluate((phrase) => {
-      const url = new URL(window.location.href);
-      url.searchParams.set("confirmation", phrase);
-      window.history.replaceState({}, "", url);
+      window.dispatchEvent(
+        new CustomEvent("test:late-final", { detail: phrase }),
+      );
     }, rejected);
     await page.getByRole("button", { name: "Hear it" }).click();
     await expect(
@@ -317,11 +340,18 @@ test("spoken confirmation replay accepts only the narrow exact-review command an
   }
 
   await page.evaluate(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("confirmation", "Use this exact answer!");
-    window.history.replaceState({}, "", url);
+    window.dispatchEvent(
+      new CustomEvent("test:late-final", { detail: "Use this exact answer!" }),
+    );
   });
   await page.getByRole("button", { name: "Hear it" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review your exact answer" }),
+  ).toBeVisible();
+  expect(confirmationRequests).toHaveLength(0);
+  await page
+    .getByRole("button", { name: "Use this exact answer" })
+    .press("Enter");
   await expect(
     page.getByRole("heading", { name: /Answer added/ }),
   ).toBeVisible();
@@ -353,9 +383,7 @@ test("OpenPDF export contains confirmed answers only and preserves the source", 
   await expect(
     page.getByRole("heading", { level: 1, name: questionTwo }),
   ).toBeVisible();
-  await page
-    .getByRole("textbox", { name: "Proposed answer" })
-    .fill(unconfirmed);
+  await page.getByRole("textbox", { name: "Your answer" }).fill(unconfirmed);
   await page.getByRole("link", { name: "Review answers" }).click();
   await expect(
     page.getByRole("heading", { name: "Review answers" }),
@@ -422,7 +450,7 @@ test("workspace supports keyboard-only review and has no automated axe violation
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openWorkspace(page);
   const answer = "Plants use light energy to make glucose.";
-  const editor = page.getByRole("textbox", { name: "Proposed answer" });
+  const editor = page.getByRole("textbox", { name: "Your answer" });
   await editor.focus();
   await page.keyboard.insertText(answer);
   const review = page.getByRole("button", { name: "Review answer" });
@@ -438,4 +466,55 @@ test("workspace supports keyboard-only review and has no automated axe violation
   await expect(
     page.getByRole("heading", { name: /Answer added/ }),
   ).toBeVisible();
+});
+
+test("C05 C06 RT03 pending revision needs explicit retention and ending access clears this worksheet", async ({
+  page,
+}, testInfo) => {
+  const created = await openWorkspace(page, "");
+  const approved = "The leaves capture energy.";
+  const later = "Unapproved edit, invisible in the completed PDF.";
+  await enterReview(page, approved);
+  await page.getByRole("button", { name: "Use this exact answer" }).click();
+  await page.getByRole("button", { name: "Edit answer" }).click();
+  await enterReview(page, later);
+  const canceled = page.waitForResponse((r) =>
+    r.url().endsWith("/tutor-context/cancel"),
+  );
+  await page.getByRole("button", { name: "Change answer" }).click();
+  expect((await canceled).ok()).toBeTruthy();
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    later,
+  );
+  await page.getByRole("link", { name: "Review answers" }).click();
+  const create = page.getByRole("button", { name: "Download completed PDF" });
+  await expect(page.getByText(approved, { exact: true })).toBeVisible();
+  await expect(page.getByText(later, { exact: true })).toBeVisible();
+  await expect(create).toBeDisabled();
+  await page
+    .getByRole("checkbox", { name: "Use approved version 1 in the PDF" })
+    .check();
+  await expect(create).toBeEnabled();
+  await create.click();
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download completed PDF" }).click();
+  const file = await waiting;
+  const destination = testInfo.outputPath("retained-approval.pdf");
+  await file.saveAs(destination);
+  const { text, warnings } = inspectPdf(destination);
+  expect(warnings).toEqual([]);
+  expect(text).toContain(approved);
+  expect(text).not.toContain(later);
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("button", { name: "End worksheet session" }).click();
+  await expect(page).toHaveURL("/app");
+  expect(
+    (
+      await page.request.get(`/api/v2/assignments/${created.assignment_id}`)
+    ).status(),
+  ).toBe(404);
+  await expect(page.getByText(later, { exact: true })).toHaveCount(0);
 });

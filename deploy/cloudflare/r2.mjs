@@ -9,7 +9,7 @@ export function objectKey(request) {
   const key = url.searchParams.get("key");
   if (
     url.host !== STORAGE_HOST || url.pathname !== "/object" ||
-    url.searchParams.getAll("key").length !== 1 || !key?.startsWith("assignments/") ||
+    url.searchParams.getAll("key").length !== 1 || (!key?.startsWith("assignments/") && key !== "billing/speech.json") ||
     key.length > 512 || !key.split("/").every((segment) => SEGMENT.test(segment))
   ) return null;
   return key;
