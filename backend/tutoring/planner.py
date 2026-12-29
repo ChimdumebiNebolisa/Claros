@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.tutoring.prompts import ASSESSOR, ILLUSTRATION, PLANNER, VERSION
+from backend.tutoring.prompts import ASSESSOR, ILLUSTRATION, ILLUSTRATION_REVIEW, PLANNER, VERSION
 from backend.tutoring.provider import IncompleteReply, Provider, encode, request_for, strict_output
 from backend.tutoring.semantics import (
     Context,
@@ -511,15 +511,17 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
     evidence = data["evidence"]
     voice_turn = evidence["learners"][-1]["modality"] == "voice_final"
     if (
-        stage == "planner"
-        and voice_turn
+        voice_turn
         and evidence["history_complete"]
         and not any(turn["uncertain"] for turn in evidence["learners"])
         and "demonstration_requested" in data["checks"]
         and {"explain_direction", "shorter_illustration"}.intersection(data["checks"])
         and "explanation_attempt" not in data["checks"]
     ):
-        schema, instructions = Illustration, ILLUSTRATION
+        if stage == "planner":
+            schema, instructions = Illustration, ILLUSTRATION
+        else:
+            instructions += ILLUSTRATION_REVIEW
     request = request_for(
         stage,
         schema,

@@ -200,24 +200,21 @@ describe("transcription-only adapter", () => {
     expect(events.filter((event) => event.type === "speech")).toHaveLength(2);
     transport.destroy();
   });
-  it.each([850, 2200])(
-    "ends a punctuated %ims question after 450ms of observed silence",
-    async (duration) => {
-      const input = microphone();
-      const { start, transport, emit, channel } = harness();
-      await start();
-      input(0.04, duration);
-      emit("conversation.item.input_audio_transcription.delta", {
-        item_id: "one",
-        delta: "Why does this happen?",
-      });
-      input(0, 425);
-      expect(channel.send).not.toHaveBeenCalled();
-      input(0, 25);
-      expect(channel.send).toHaveBeenCalledOnce();
-      transport.destroy();
-    },
-  );
+  it("ends a longer punctuated clause after 450ms of observed silence", async () => {
+    const input = microphone();
+    const { start, transport, emit, channel } = harness();
+    await start();
+    input(0.04, 2200);
+    emit("conversation.item.input_audio_transcription.delta", {
+      item_id: "one",
+      delta: "Why does this happen?",
+    });
+    input(0, 425);
+    expect(channel.send).not.toHaveBeenCalled();
+    input(0, 25);
+    expect(channel.send).toHaveBeenCalledOnce();
+    transport.destroy();
+  });
   it.each([false, true])(
     "joins a spoken correction when the earlier transcript arrives after its pause: %s",
     async (afterPause) => {

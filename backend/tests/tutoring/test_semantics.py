@@ -193,6 +193,10 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
     result = await decide(first, fake)
     assert result.academic and verified(first, result)
     assert [item[0] for item in fake.calls] == ["planner", "assessor"]
+    for _, req in fake.calls:
+        refs = req["text"]["format"]["schema"]["properties"]["target_refs"]
+        assert refs["items"]["enum"] == ["@", "q2", "q3"]
+        assert refs["maxItems"] == 3
     prior = Exposure(
         question_id="q1", event_id="e1", segments=result.segments, strategy=result.strategy
     )
@@ -678,6 +682,12 @@ async def test_actual_sdk_transport_options_and_refusal_handling(
         assert real.last_usage == (312, 104)
         assert all(not r["store"] and r["model"] == provider.MODEL for r in seen)
         assert all(r["text"]["format"]["strict"] for r in seen)
+        for request in seen:
+            refs = request["text"]["format"]["schema"]["properties"]["target_refs"]
+            if modality == "voice_final":
+                assert refs["items"]["enum"] == ["@", "q2"]
+            else:
+                assert "enum" not in refs["items"]
         assert (await decide(context(sentinel), real)).status == "recovery"
         assert real.last_usage is None
         assert len(seen) == 3

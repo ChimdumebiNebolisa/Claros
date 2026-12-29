@@ -61,6 +61,23 @@ def request_for(
     spoken_help: bool = False,
     voice_turn: bool = False,
 ) -> dict:
+    wire = _strict_schema(schema.model_json_schema())
+    if voice_turn:
+        # Both readers see the complete worksheet. Constrain decoding so a
+        # miscopied opaque ID cannot waste the one repair or veto a good reply.
+        refs = wire["properties"]["target_refs"]
+        allowed = ["@"] + [
+            task["question_id"]
+            for task in data["evidence"]["questions"]
+            if task["question_id"] != data["active_question_id"]
+        ]
+        refs["items"]["enum"] = allowed
+        refs["maxItems"] = min(refs["maxItems"], len(allowed))
+        instructions += (
+            '\nIn target_refs always include "@" once. Use only ["@"] for an unrelated '
+            "illustration. Include other IDs only when the operation affects their tasks. "
+            "Check every worksheet task regardless of which IDs you return."
+        )
     request = {
         "model": MODEL,
         "service_tier": "priority" if voice_turn else "default",
@@ -70,7 +87,7 @@ def request_for(
             "format": {
                 "type": "json_schema",
                 "name": schema.__name__,
-                "schema": _strict_schema(schema.model_json_schema()),
+                "schema": wire,
                 "strict": True,
             },
         },

@@ -84,7 +84,7 @@ runtime or worksheet start cap. It ignores old runtime and upload counters.
 Request and upload rate limits still apply. The Worker counts up to 120
 guidance or tutoring requests combined, 120 spoken replies, 16 rephrases,
 24 exports and 12 transcription sessions per UTC day across all visitors.
-The transcription limit is 16 on December 29, 2026 UTC only.
+The transcription limit is 18 on December 29, 2026 UTC only.
 Refusals before dispatch leave daily action allowances intact. Once forwarded,
 an action counts even if the browser loses its response.
 Monitor allocated Container time, Worker and read/write usage, and OpenAI

@@ -185,10 +185,10 @@ function simulatedContainer(t) {
   return { records, calls, post, worker, container, storage, clock };
 }
 
-test("four extra transcription sessions apply only on the approved UTC date", async t => {
+test("six extra transcription sessions apply only on the approved UTC date", async t => {
   const { post, clock } = simulatedContainer(t);
   const start = Date.UTC(2026, 11, 29);
-  for (const [day, limit] of [[start - 86_400_000, 12], [start, 16], [start + 86_400_000, 12]]) {
+  for (const [day, limit] of [[start - 86_400_000, 12], [start, 18], [start + 86_400_000, 12]]) {
     clock.now = day + 100_000;
     for (let i = 0; i < limit; i++) {
       assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
