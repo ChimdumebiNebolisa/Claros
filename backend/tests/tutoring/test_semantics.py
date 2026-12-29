@@ -130,6 +130,33 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     assert fake.data(1)["evidence"] == fake.data(0)["evidence"]
 
 
+async def test_example_label_repair_keeps_the_requested_direction_and_setting():
+    ctx = context(
+        "What does use evidence mean? Show me using a weather example.",
+        modality="voice_final",
+        questions=(
+            Task(
+                question_id="q1",
+                prompt="Why do plants need sunlight?",
+                directions="Use evidence from the lesson.",
+            ),
+        ),
+    )
+    lead = plan("For a weather example, a falling temperature suggests colder air.")
+    fresh = "A thermometer fell five degrees. That reading backs up the claim that it got colder."
+    for review, expected in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
+        fake = Script(lead, plan(fresh), review)
+        result = await decide(ctx, fake)
+        assert [stage for stage, _ in fake.calls] == ["planner", "planner", "assessor"]
+        assert "explain_direction" in fake.data(0)["checks"]
+        assert fake.data(1)["verified_word_offsets"] == []
+        assert "avoid_three_word_labels" in fake.data(1)["repair"]
+        assert fake.data(2)["actual_operation"]["released_text"] == fresh
+        assert "a falling temperature" not in fake.calls[2][1]["input"]
+        assert result.status == expected
+        assert (result.released_text == fresh) == (expected == "released")
+
+
 async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_a_repair():
     ctx = context(modality="voice_final")
     proposal = plan(target_refs=["@", "q2"])

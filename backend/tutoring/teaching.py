@@ -68,6 +68,11 @@ def teaching_checks(ctx: Context) -> list[str]:
         return []
     query = current.text
     checks = []
+    meaning = re.search(r"\bwhat does (.{2,64}?) mean\b", query, re.I)
+    if meaning and task.directions:
+        phrase = meaning[1].strip(" \"'“”\u2018\u2019")
+        if phrase and re.search(r"\b" + re.escape(phrase) + r"\b", task.directions, re.I):
+            checks.append("explain_direction")
     if re.search(
         r"\b(?:explain|describe|state|give|identify|name)\b[^?.!]{0,42}"
         r"\b(?:role|purpose|function|mechanism|how)\b",

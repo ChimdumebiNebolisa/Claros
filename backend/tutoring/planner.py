@@ -602,6 +602,8 @@ async def decide(
                 record("assembly." + repair["repair"][0])
                 if str(exc) == "Learner words in retained text":
                     repair["verified_word_offsets"] = _echo_offsets(ctx)
+                    if "demonstration_requested" in evidence["checks"]:
+                        repair["repair"].append("avoid_three_word_labels")
                 continue
             if (
                 plan.academic
