@@ -46,9 +46,9 @@ const helpForState: Record<VoiceState, string> = {
   permission: "Allow microphone access or keep typing.",
   paused: "Resume when you’re ready.",
   unavailable: "You can still type, review and export.",
-  listening: "Your words stay editable.",
+  listening: "Pause for a reply. Speak again to interrupt.",
   transcribing: "",
-  captured: "Review or keep talking.",
+  captured: "Review your words, then send your message.",
   thinking: "Checking this turn.",
   speaking: "Interrupt at any time.",
   interrupted: "You can continue when ready.",
@@ -121,7 +121,10 @@ export function VoiceStateControl({
           </strong>
           {(!inAnswer || state !== "ready") && (
             <small className="block break-words text-xs text-[var(--claros-muted)]">
-              {helpForState[label]}
+              {captureState === "active" &&
+              (state === "ready" || state === "interrupted")
+                ? helpForState.listening
+                : helpForState[label]}
             </small>
           )}
         </span>

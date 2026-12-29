@@ -112,6 +112,53 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 describe("transcription-only adapter", () => {
+  it("reports a capacity refusal and releases the microphone", async () => {
+    const { transport, fetch, events, track } = harness();
+    const message = "Try again after midnight UTC.";
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "demo_capacity", message, recoverable: true } },
+        { status: 429 },
+      ),
+    );
+    await transport.connect(authorized);
+    expect(events).toContainEqual({
+      type: "state",
+      state: "disconnected",
+      limitMessage: message,
+    });
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+  it("commits only after a pause and keeps listening for the next turn", async () => {
+    const { start, channel, emit, events, track, transport } = harness();
+    await start();
+    vi.advanceTimersByTime(5000);
+    expect(channel.send).not.toHaveBeenCalled();
+    for (const id of ["turn1", "turn2"]) {
+      emit("conversation.item.input_audio_transcription.delta", {
+        delta: "one",
+      });
+      vi.advanceTimersByTime(900);
+      emit("conversation.item.input_audio_transcription.delta", {
+        delta: "two",
+      });
+      vi.advanceTimersByTime(900);
+      expect(track.enabled).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(track.enabled).toBe(false);
+      emit("input_audio_buffer.committed", { item_id: id });
+      const completed = { item_id: id, transcript: "one two" };
+      emit("conversation.item.input_audio_transcription.completed", completed);
+      emit("conversation.item.input_audio_transcription.completed", completed);
+      expect(track.enabled).toBe(true);
+    }
+    expect(
+      events.filter((e) => e.type === "final" && e.automatic),
+    ).toHaveLength(2);
+    expect(channel.send).toHaveBeenCalledTimes(2);
+    transport.destroy();
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
   it("RT05 binds a server-negotiated session and requires effective transcription before listening", async () => {
     const { transport, track, events, fetch, emit, addTransceiver } = harness();
     await transport.connect(authorized);

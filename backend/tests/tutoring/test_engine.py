@@ -85,6 +85,23 @@ class Waiting:
         await asyncio.sleep(30)
 
 
+async def test_slow_voice_turn_recovers_without_reclaim_or_unchecked_content(worksheet):
+    service, cookie, a = worksheet
+    engine = service.tutor
+    engine.provider = Waiting()
+    state = await activate(engine, cookie, a)
+    aid, qid = a["assignment_id"], state.question_id
+    request = turn(state, "Could you give an example?").model_copy(
+        update={"modality": "voice_final"}
+    )
+    result = await engine.turn(aid, qid, request, cookie)
+    assert result.status == "recovery" and result.released_text and result.receipt
+    assert not result.pending_turn_id and not result.candidate and not engine.running
+    assert not service.manifests.load(aid).manifest.tutor.exposures
+    followup = await engine.turn(aid, qid, turn(result, "Hello", tid="transport2"), cookie)
+    assert followup.status == "released" and followup.released_text
+
+
 @pytest.mark.parametrize("action", ["cancel", "navigate", "expire"])
 async def test_tab_race_and_pending_retry(worksheet, action):
     service, cookie, a = worksheet

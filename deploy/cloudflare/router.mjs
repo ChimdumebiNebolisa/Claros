@@ -121,6 +121,8 @@ export function backendWindow(previous, now) {
   const day = Math.floor(now / DAY_MS);
   if (previous?.endsAt > now) return previous;
   const windows = previous?.day === day ? previous.windows : 0;
-  if (windows >= DAILY_WINDOWS || (day + 1) * DAY_MS - now < WINDOW_MS) return null;
+  // Two one-time windows for verification and the owner's retry on Dec 29 UTC.
+  const limit = day === Date.UTC(2026, 11, 29) / DAY_MS ? DAILY_WINDOWS + 2 : DAILY_WINDOWS;
+  if (windows >= limit || (day + 1) * DAY_MS - now < WINDOW_MS) return null;
   return { day, windows: windows + 1, endsAt: now + WINDOW_MS };
 }

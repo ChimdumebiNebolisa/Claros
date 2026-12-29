@@ -358,7 +358,9 @@ class TutorEngine:
         job = asyncio.create_task(planner.decide(ctx, self.provider, deadline=deadline))
         self.running[event.event_id] = job
         try:
-            return await asyncio.wait_for(job, max(0, deadline - monotonic()))
+            # Leave time to re-read the reservation and commit the safe recovery
+            # reply. The original deadline and cancellation checks still apply.
+            return await asyncio.wait_for(job, max(0, deadline - monotonic() - 1))
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
                 raise

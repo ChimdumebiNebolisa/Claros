@@ -541,8 +541,12 @@ export default function WorkspaceShell({
       snapshot.matches("answerAdded") ||
       snapshot.matches("worksheetReview"));
 
-  const tutor = useTutor(usesRealApi, isWorksheetOpen, (text) =>
-    setGuidedDraft((draft) => (draft ? draft + " " + text : text)),
+  const spokenTurn = useRef<((text: string) => boolean) | undefined>(undefined);
+  const tutor = useTutor(
+    usesRealApi,
+    isWorksheetOpen,
+    (text) => setGuidedDraft((draft) => (draft ? draft + " " + text : text)),
+    (text) => spokenTurn.current?.(text) ?? false,
   );
   const beginVoice = tutor.micControls.onStart;
   const retryVoice = tutor.micControls.onRetry;
@@ -1272,8 +1276,10 @@ export default function WorkspaceShell({
       version: comparison.version,
     });
   }
-  const sendGuidedTurn = async (rephrase = false) => {
-    const text = rephrase ? "Make my current draft clearer." : guidedDraft;
+  const sendGuidedTurn = async (rephrase = false, transcript?: string) => {
+    const text = rephrase
+      ? "Make my current draft clearer."
+      : (transcript ?? guidedDraft);
     if (
       !assignment ||
       !question ||
@@ -1288,9 +1294,11 @@ export default function WorkspaceShell({
     tutor.cancel();
     const attempt = tutor.generation();
     const playback = tutor.playbackGeneration();
-    tutor.closeMic();
+    if (transcript === undefined) tutor.closeMic();
     tutor.setNotice("");
-    const voice = !rephrase && !!tutor.heard && text.endsWith(tutor.heard);
+    const voice =
+      transcript !== undefined ||
+      (!rephrase && !!tutor.heard && text.endsWith(tutor.heard));
     const startingEpoch = context.contextEpoch;
     const revision = context.drafts[question.id]?.localRevision;
     const valid = () => {
@@ -1334,7 +1342,7 @@ export default function WorkspaceShell({
         text,
         voice ? "voice_final" : "typed",
         rephrase ? "rephrase" : "none",
-        voice && tutor.uncertain,
+        voice && transcript === undefined && tutor.uncertain,
       );
       if (!valid()) return;
       if (
@@ -1395,7 +1403,7 @@ export default function WorkspaceShell({
         result.released_text &&
         !context.muted
       )
-        void tutor.speak(result);
+        void tutor.speak(result, transcript !== undefined);
     } catch (error) {
       if (!valid()) return;
       if (!rephrase) setGuidedDraft((value) => value || text);
@@ -1405,6 +1413,24 @@ export default function WorkspaceShell({
       }
     }
   };
+
+  // A live microphone can span many turns. Submit with the current draft,
+  // question and revision, never the render that first opened the device.
+  useLayoutEffect(() => {
+    spokenTurn.current = (text) => {
+      if (
+        guidedDraft ||
+        tutor.paused ||
+        tutor.stale ||
+        tutor.restricted ||
+        mutationPendingRef.current ||
+        !snapshot.matches("conversation")
+      )
+        return false;
+      void sendGuidedTurn(false, text);
+      return true;
+    };
+  });
 
   const openReview = () => {
     actor.send({ type: "OPEN_WORKSHEET_REVIEW" });
@@ -1687,6 +1713,7 @@ export default function WorkspaceShell({
             captureState={context.captureState}
             muted={context.muted}
             onMessageChange={(value) => {
+              tutor.closeMic();
               if (tutor.readReplies) tutor.stop();
               tutor.setHeard(undefined);
               setGuidedDraft(value);

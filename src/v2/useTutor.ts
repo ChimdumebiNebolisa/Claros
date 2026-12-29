@@ -27,6 +27,7 @@ export function useTutor(
   enabled: boolean,
   dialog: boolean,
   appendVoice: (text: string) => void,
+  submitVoice: (text: string) => boolean,
 ) {
   const actor = useWorkspaceActor();
   const snapshot = useWorkspaceSnapshot();
@@ -87,6 +88,7 @@ export function useTutor(
       actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
     }
   }, [actor, current]);
+  useLayoutEffect(() => closeMic, [assignment?.version, closeMic]);
   const failure = useCallback(
     (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -108,7 +110,9 @@ export function useTutor(
             ? error.message
             : "This worksheet changed or opened in another tab. Your local words are still here. Reclaim this tab to check the current version.",
         );
-      } else
+      } else if (error instanceof ClarosApiError && error.status === 429)
+        setNotice(error.detail.message);
+      else
         setNotice(
           "Claros couldn’t check that action. Keep typing or try again.",
         );
@@ -231,14 +235,19 @@ export function useTutor(
       cancel(current().review?.token);
       if (current().review) actor.send({ type: "CHANGE_ANSWER" });
     };
+    const hide = () => {
+      if (document.hidden) closeMic();
+    };
+    document.addEventListener("visibilitychange", hide);
     window.addEventListener("focus", reconcile);
     window.addEventListener("online", reconcile);
     window.addEventListener("pagehide", leave);
     const timer =
       hearing || context.captureState === "active"
-        ? window.setInterval(reconcile, 1500)
+        ? window.setInterval(reconcile, hearing ? 1500 : 6000)
         : undefined;
     return () => {
+      document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("focus", reconcile);
       window.removeEventListener("online", reconcile);
       window.removeEventListener("pagehide", leave);
@@ -268,7 +277,10 @@ export function useTutor(
       );
     }
   }
-  async function speak(content: string | TutorTurnResult) {
+  async function speak(
+    content: string | TutorTurnResult,
+    conversational = false,
+  ) {
     const reply = typeof content === "string" ? undefined : content;
     const text = typeof content === "string" ? content : content.released_text;
     const version = reply?.assignment_version ?? current().assignment?.version;
@@ -277,7 +289,7 @@ export function useTutor(
       setSpeechError("Spoken output is muted. Unmute to listen.");
       return;
     }
-    closeMic();
+    if (!conversational) closeMic();
     stop();
     setSpeechError("");
     const generation = audio.current;
@@ -423,7 +435,16 @@ export function useTutor(
           !actor.getSnapshot().matches("conversation")
         )
           return;
-        if (event.type === "state") {
+        if (event.type === "speech") {
+          if (
+            stopSpeech.current ||
+            session.busy ||
+            current().voiceState === "thinking"
+          )
+            cancel();
+          actor.send({ type: "VOICE_STATE_CHANGED", state: "listening" });
+        } else if (event.type === "state") {
+          if (event.limitMessage) setNotice(event.limitMessage);
           if (event.state === "stale") {
             failure(new StaleContext());
             return;
@@ -447,6 +468,10 @@ export function useTutor(
         } else if (event.type === "partial")
           setPartial((old) => (old + event.text).slice(-8192));
         else {
+          if (event.automatic && !event.uncertain && submitVoice(event.text)) {
+            setPartial("");
+            return;
+          }
           closeMic();
           setPartial("");
           appendVoice(event.text);
@@ -470,7 +495,11 @@ export function useTutor(
       });
     } catch (e) {
       if (generation !== live.current) return;
-      if (e instanceof StaleContext) failure(e);
+      if (
+        e instanceof StaleContext ||
+        (e instanceof ClarosApiError && e.status === 429)
+      )
+        failure(e);
       else {
         closeMic();
         actor.send({ type: "VOICE_DISCONNECTED" });
@@ -486,7 +515,10 @@ export function useTutor(
     onStart: begin,
     onRetry: begin,
     onPause: () => microphone.current?.pause(context.voiceState !== "paused"),
-    onStop: () => microphone.current?.finish(),
+    onStop: () => {
+      if (microphone.current?.idle) closeMic();
+      else microphone.current?.finish();
+    },
     onCancelCapture: closeMic,
     onToggleMute: toggleMute,
     onInterrupt: () => cancel(),

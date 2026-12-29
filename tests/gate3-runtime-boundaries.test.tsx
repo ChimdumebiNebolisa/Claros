@@ -10,7 +10,11 @@ import RootApp from "../src/v2/RootApp";
 import { WorksheetReview } from "../src/v2/features/completion/CompletionStates";
 import { fixtureAssignment } from "../src/v2/domain/fixtures";
 import type { InputEvent } from "../src/v2/realtime/openai-realtime-adapter";
-import type { TutorState, TutorTurn } from "../src/v2/api/client";
+import {
+  ClarosApiError,
+  type TutorState,
+  type TutorTurn,
+} from "../src/v2/api/client";
 const realtimeMocks = vi.hoisted(() => ({
   load: vi.fn(),
   loadOpenAI: vi.fn(),
@@ -701,6 +705,97 @@ describe("Gate 3 runtime boundaries", () => {
     expect(realtimeMocks.loadOpenAI).not.toHaveBeenCalled();
     expect(realtimeMocks.load).not.toHaveBeenCalled();
     expect(sessionStorage.length + localStorage.length).toBe(0);
+  });
+  it("explains a daily capacity refusal before microphone capture", async () => {
+    const { user } = await openTutor();
+    const message =
+      "The demo has reached its daily capacity. Try again after midnight UTC.";
+    apiMocks.tutorState.mockRejectedValueOnce(
+      new ClarosApiError(
+        { code: "demo_capacity", message, recoverable: true },
+        429,
+      ),
+    );
+    await user.click(button("Start speaking"));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(realtimeMocks.loadOpenAI).not.toHaveBeenCalled();
+  });
+  it("sends two completed voice turns on one microphone session and stops on cancel", async () => {
+    const { send, adapter } = voice();
+    const { user, message } = await openTutor();
+    await user.click(button("Start speaking"));
+    await screen.findByText("Listening");
+    send({ type: "partial", text: "Can you" });
+    expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
+    send({
+      type: "final",
+      text: "Can you hear me?",
+      uncertain: false,
+      automatic: true,
+    });
+    await screen.findByText("I received your message.");
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    send({ type: "speech" });
+    send({
+      type: "final",
+      text: "And now?",
+      uncertain: false,
+      automatic: true,
+    });
+    await waitFor(() =>
+      expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2),
+    );
+    expect(apiMocks.submitTutorTurn.mock.calls[1][2]).toMatchObject({
+      final_text: "And now?",
+      modality: "voice_final",
+      verified_student_history: [
+        expect.objectContaining({ text: "Can you hear me?" }),
+      ],
+    });
+    expect(message).toHaveValue("");
+    await user.click(button("Cancel microphone"));
+    send({ type: "final", text: "Late", uncertain: false, automatic: true });
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2);
+    expect(adapter.destroy).toHaveBeenCalledOnce();
+  });
+  it("cuts off a spoken reply when the learner starts talking again", async () => {
+    const { send, adapter } = voice();
+    const { user } = await openTutor();
+    const synth = {
+      speak: vi.fn((u) => u.onstart()),
+      cancel: vi.fn(),
+      getVoices: () => [{ lang: "en-US", localService: true }],
+    };
+    vi.stubGlobal("speechSynthesis", synth);
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        constructor(public text: string) {}
+      },
+    );
+    await user.click(button("Start speaking"));
+    await screen.findByText("Listening");
+    send({
+      type: "final",
+      text: "Are you there?",
+      uncertain: false,
+      automatic: true,
+    });
+    await screen.findByText("Claros is speaking");
+    send({ type: "speech" });
+    expect(synth.cancel).toHaveBeenCalledOnce();
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    expect(screen.getByText("Listening")).toBeVisible();
+  });
+  it("keeps an uncertain automatic transcript for review", async () => {
+    const { send, adapter } = voice();
+    const { user, message } = await openTutor();
+    await user.click(button("Start speaking"));
+    await screen.findByText("Listening");
+    send({ type: "final", text: "Six…", uncertain: true, automatic: true });
+    expect(message).toHaveValue("Six…");
+    expect(adapter.destroy).toHaveBeenCalledOnce();
+    expect(apiMocks.submitTutorTurn).not.toHaveBeenCalled();
   });
   it("DEV-S10-03 supports a pause and manual finish without mutating the answer or sending partials", async () => {
     const { send, adapter } = voice();

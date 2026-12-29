@@ -210,7 +210,9 @@ export function ConversationWorkspace({
               OpenAI may process messages, worksheet details and drafts for
               help, and audio for transcription. This tab keeps your transcript
               in memory. Claros saves answers and academic guidance with the
-              worksheet. Some spoken replies use an AI-generated voice.
+              worksheet. After you start speaking, pause for a reply. The
+              microphone stays on until you stop it. Claros uses an AI-generated
+              voice.
             </p>
             <div className="rounded-xl bg-[var(--claros-blue-mist)]">
               <VoiceStateControl

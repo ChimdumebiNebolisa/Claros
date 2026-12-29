@@ -1,4 +1,8 @@
-import { issueRealtimeCredential, tutorState } from "../api/client";
+import {
+  ClarosApiError,
+  issueRealtimeCredential,
+  tutorState,
+} from "../api/client";
 import type { components } from "../api/generated";
 
 type Capture = Omit<
@@ -8,6 +12,7 @@ type Capture = Omit<
 export type InputEvent =
   | {
       type: "state";
+      limitMessage?: string;
       state:
         | "listening"
         | "paused"
@@ -17,9 +22,10 @@ export type InputEvent =
         | "disconnected";
     }
   | { type: "partial"; text: string }
-  | { type: "final"; text: string; uncertain: boolean };
+  | { type: "speech" }
+  | { type: "final"; text: string; uncertain: boolean; automatic?: boolean };
 
-// One manual capture per connection. Neither provider model output nor tool
+// The browser commits each utterance. Neither provider model output nor tool
 // events have a path from this transport to the application.
 export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let peer: RTCPeerConnection | undefined;
@@ -31,11 +37,57 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let binding: Capture | undefined;
   let checkId = 0;
   let committedId: string | undefined;
+  let automatic = false;
+  let speaking = false;
+  let voicedFrames = 0;
+  let silenceTimer: number | undefined;
+  let meter: AudioContext | undefined;
+  let poll: number | undefined;
+  function resetSpeech() {
+    window.clearTimeout(silenceTimer);
+    voicedFrames = 0;
+    speaking = false;
+  }
+  function activity() {
+    if (closing || committing || !ready || !track?.enabled) return;
+    if (!speaking) {
+      speaking = true;
+      emit({ type: "speech" });
+    }
+    window.clearTimeout(silenceTimer);
+    silenceTimer = window.setTimeout(() => finish(true), 1350);
+  }
+  function monitor(stream: MediaStream) {
+    // No microphone signal is routed to the speakers. Interim transcription
+    // also marks activity on devices where a local meter is unavailable.
+    if (typeof AudioContext === "undefined") return;
+    try {
+      meter = new AudioContext();
+      const analyser = meter.createAnalyser();
+      analyser.fftSize = 2048;
+      meter.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      poll = window.setInterval(() => {
+        if (!ready || committing || !track?.enabled) return;
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        voicedFrames =
+          energy / samples.length > 0.012 ** 2 ? voicedFrames + 1 : 0;
+        if (voicedFrames >= 3) activity();
+      }, 50);
+    } catch {
+      // A partial transcript can still trigger endpointing.
+    }
+  }
   let timeout: number | undefined;
   const controller = new AbortController();
   function destroy() {
     if (closing) return;
     closing = true;
+    resetSpeech();
+    window.clearInterval(poll);
+    void meter?.close().catch(() => {});
     window.clearTimeout(timeout);
     controller.abort();
     track?.stop();
@@ -44,10 +96,15 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   }
   function fail(
     state: "stale" | "microphone_unavailable" | "disconnected" = "disconnected",
+    error?: unknown,
   ) {
     if (closing) return;
     destroy();
-    emit({ type: "state", state });
+    const limitMessage =
+      error instanceof ClarosApiError && error.status === 429
+        ? error.detail.message
+        : undefined;
+    emit({ type: "state", state, limitMessage });
   }
   async function listen() {
     if (!binding || !track || closing || committing) return;
@@ -71,8 +128,8 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       ready = true;
       track.enabled = true;
       emit({ type: "state", state: "listening" });
-    } catch {
-      if (attempt === checkId) fail();
+    } catch (error) {
+      if (attempt === checkId) fail("disconnected", error);
     }
   }
   function message(event: MessageEvent) {
@@ -106,8 +163,10 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
             ready &&
             typeof item.delta === "string" &&
             (!committedId || committedId === item.item_id)
-          )
+          ) {
+            if (item.delta.trim()) activity();
             emit({ type: "partial", text: item.delta });
+          }
           break;
         case "conversation.item.input_audio_transcription.completed": {
           if (!committing || !committedId || item.item_id !== committedId)
@@ -119,9 +178,20 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
             item.logprobs.some(
               (part: { logprob: number }) => part.logprob < -1,
             );
-          destroy();
+          const continuous = automatic;
+          if (continuous) {
+            window.clearTimeout(timeout);
+            committing = false;
+            committedId = undefined;
+            automatic = false;
+            if (!track || track.readyState !== "live")
+              return fail("microphone_unavailable");
+            track.enabled = true;
+            emit({ type: "state", state: "listening" });
+          } else destroy();
           emit({
             type: "final",
+            ...(continuous ? { automatic: true } : {}),
             text: item.transcript,
             uncertain:
               weak ||
@@ -153,6 +223,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       track = stream.getAudioTracks()[0];
       track.enabled = false;
       track.onended = () => fail("microphone_unavailable");
+      monitor(stream);
       timeout = window.setTimeout(() => fail(), 15000);
       peer = new RTCPeerConnection();
       // OpenAI negotiates sendonly offers as inactive. Discard remote audio
@@ -199,6 +270,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
           )
           ? "microphone_unavailable"
           : "disconnected",
+        error,
       );
     }
   }
@@ -207,11 +279,14 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     if (track.readyState !== "live") return fail("microphone_unavailable");
     if (!paused) return listen();
     checkId++;
+    resetSpeech();
     track.enabled = false;
     emit({ type: "state", state: "paused" });
   }
-  function finish() {
+  function finish(continueListening = false) {
     if (closing || committing || !ready || !track) return;
+    automatic = continueListening;
+    resetSpeech();
     committing = true;
     track.enabled = false;
     emit({ type: "state", state: "transcribing" });
@@ -223,5 +298,13 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       fail();
     }
   }
-  return { connect, pause, finish, destroy };
+  return {
+    connect,
+    pause,
+    finish,
+    destroy,
+    get idle() {
+      return !speaking && !committing;
+    },
+  };
 }
