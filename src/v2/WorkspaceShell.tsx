@@ -15,6 +15,7 @@ import { Button } from "@/v2/ui/Button";
 import { Brand } from "./Brand";
 import {
   beginRevision,
+  ClarosApiError,
   confirmAnswer as confirmAnswerRequest,
   createAssignment,
   createCandidate as createCandidateRequest,
@@ -30,6 +31,7 @@ import {
   mutateQuestionSetup,
   type TutorTurnResult,
   toRecoverableError,
+  type ApiAssignment,
   type ApiCandidateRequest,
   type ApiQuestionSetupOperation,
 } from "./api/client";
@@ -91,6 +93,38 @@ const isAbortError = (error: unknown) =>
   error !== null &&
   "name" in error &&
   error.name === "AbortError";
+
+async function loadWorksheetSnapshot(
+  payload: ApiAssignment,
+  signal: AbortSignal,
+) {
+  const setup = await getQuestionSetup(payload.assignment_id, signal);
+  // A different tab may have edited an answer between the two reads.
+  if (payload.version !== setup.version) {
+    payload = await getAssignment(payload.assignment_id, signal);
+    if (payload.version !== setup.version) {
+      throw new ClarosApiError(
+        {
+          code: "assignment_version_conflict",
+          message:
+            "This worksheet changed in another tab. Reload to review the latest answers.",
+          recoverable: true,
+        },
+        409,
+      );
+    }
+  }
+  const restored = mapAssignment(payload);
+  const questionSetup = mapQuestionSetup(setup);
+  return {
+    restored,
+    questionSetup,
+    canonicalAssignment: {
+      ...restored.assignment,
+      questions: questionSetup.questions,
+    },
+  };
+}
 
 const waitForPoll = (signal: AbortSignal, delay = 750) =>
   new Promise<void>((resolve, reject) => {
@@ -239,42 +273,60 @@ export default function WorkspaceShell({
 
     const applyExportStatus = async () => {
       if (!exportId) return;
-      const rememberExportVersion = (version: number) => {
-        const attempt = exportIdempotencyRef.current;
-        if (attempt?.assignmentId === assignmentId) {
-          exportIdempotencyRef.current = {
-            ...attempt,
-            currentVersion: version,
-          };
-        }
-      };
       actor.send({ type: "EXPORT_PENDING" });
-      let payload = await getExport(assignmentId, exportId, controller.signal);
       exportPollRetryRef.current = false;
-      let mapped = mapExportState(payload, assignmentId);
-      rememberExportVersion(mapped.version);
-      while (mapped.kind === "creating" && isCurrentRequest()) {
-        actor.send({ type: "EXPORT_PENDING", version: mapped.version });
-        await waitForPoll(controller.signal);
-        payload = await getExport(assignmentId, exportId, controller.signal);
-        mapped = mapExportState(payload, assignmentId);
-        rememberExportVersion(mapped.version);
-      }
-      if (!isCurrentRequest()) return;
-      if (mapped.kind === "complete") {
-        exportIdempotencyRef.current = null;
-        actor.send({
-          type: "EXPORT_RESTORED",
-          result: mapped.result,
-          version: mapped.version,
-        });
-      } else if (mapped.kind === "failed") {
-        exportIdempotencyRef.current = null;
-        actor.send({
-          type: "EXPORT_FAILED",
-          error: mapped.error,
-          version: mapped.version,
-        });
+      for (let attempt = 0; isCurrentRequest(); attempt++) {
+        const payload = await getExport(
+          assignmentId,
+          exportId,
+          controller.signal,
+        );
+        if (!isCurrentRequest()) return;
+        const mapped = mapExportState(payload, assignmentId);
+        // An export status can never advance the version of the displayed answers.
+        if (mapped.kind === "complete") {
+          exportIdempotencyRef.current = null;
+          actor.send({ type: "EXPORT_RESTORED", result: mapped.result });
+          return;
+        }
+        if (mapped.kind === "failed") {
+          exportIdempotencyRef.current = null;
+          const current = actor.getSnapshot().context;
+          const needsReview =
+            payload.assignment_version !== current.assignment?.version ||
+            Object.values(current.confirmedAnswers).some((a) => a.pending);
+          actor.send({
+            type: "EXPORT_FAILED",
+            error: needsReview
+              ? {
+                  code: "export_review_required",
+                  message:
+                    "Review your current answers before making a new copy.",
+                  recoverable: true,
+                }
+              : mapped.error,
+          });
+          return;
+        }
+        // Back off while the server still owns the export. Its longest lease
+        // is 285 seconds. A status retry never dispatches a second writer.
+        if (attempt >= 28) {
+          exportPollRetryRef.current = true;
+          actor.send({
+            type: "EXPORT_FAILED",
+            error: {
+              code: "export_status_timeout",
+              message:
+                "The PDF is taking longer than expected. Retry to check its progress.",
+              recoverable: true,
+            },
+          });
+          return;
+        }
+        await waitForPoll(
+          controller.signal,
+          Math.min(750 * 2 ** attempt, 12000),
+        );
       }
     };
 
@@ -333,15 +385,9 @@ export default function WorkspaceShell({
             });
             return;
           }
-          const restored = mapAssignment(payload);
-          const questionSetup = mapQuestionSetup(
-            await getQuestionSetup(assignmentId, controller.signal),
-          );
-          const canonicalAssignment = {
-            ...restored.assignment,
-            version: questionSetup.version,
-            questions: questionSetup.questions,
-          };
+          const { restored, questionSetup, canonicalAssignment } =
+            await loadWorksheetSnapshot(payload, controller.signal);
+          if (!isCurrentRequest()) return;
           persistedCandidateRef.current = restored.candidate
             ? {
                 assignmentId: canonicalAssignment.id,
@@ -653,18 +699,9 @@ export default function WorkspaceShell({
         });
         return;
       }
-      const restored = mapAssignment(payload);
-      const questionSetup = mapQuestionSetup(
-        await getQuestionSetup(
-          payload.assignment_id,
-          analysisController.signal,
-        ),
-      );
-      const canonicalAssignment = {
-        ...restored.assignment,
-        version: questionSetup.version,
-        questions: questionSetup.questions,
-      };
+      const { restored, questionSetup, canonicalAssignment } =
+        await loadWorksheetSnapshot(payload, analysisController.signal);
+      if (analysisController.signal.aborted) return;
       persistedCandidateRef.current = restored.candidate
         ? {
             assignmentId: canonicalAssignment.id,
@@ -730,7 +767,7 @@ export default function WorkspaceShell({
     };
   };
 
-  const persistCurrentCandidate = async () => {
+  const persistCurrentCandidate = async (continuousVoice = false) => {
     const current = actor.getSnapshot().context;
     const currentAssignment = current.assignment;
     const currentQuestion =
@@ -791,6 +828,8 @@ export default function WorkspaceShell({
     ) {
       throw new DOMException("Candidate changed", "AbortError");
     }
+    if (continuousVoice)
+      tutor.retainCaptureForDraft(currentAssignment.version, persisted.version);
     actor.send({
       type: "CANDIDATE_PERSISTED",
       ...persisted,
@@ -925,6 +964,20 @@ export default function WorkspaceShell({
       return;
     }
     if (mutationPendingRef.current) return;
+    const { originalCandidate, candidate } = actor.getSnapshot().context;
+    if (
+      selection === "original" &&
+      originalCandidate &&
+      candidate?.origin === "claros_rephrase" &&
+      candidate.id !== originalCandidate.id
+    ) {
+      // The suggestion was saved before its review failed. Restore the
+      // learner's words as an edit against that saved candidate.
+      actor.send({ type: "CHANGE_ANSWER" });
+      actor.send({ type: "CANDIDATE_CHANGED", value: originalCandidate.text });
+      await requestReview();
+      return;
+    }
     mutationPendingRef.current = true;
     try {
       const current = actor.getSnapshot().context;
@@ -1237,9 +1290,12 @@ export default function WorkspaceShell({
         });
       } else {
         actor.send({ type: "EXPORT_PENDING", version: mapped.version });
-        navigate(
-          `/app/${assignment.id}/export/${exported.export_id}${runtimeSearch}`,
-        );
+        if (mode === "export" && exported.export_id === exportId)
+          setExportPollAttempt((attempt) => attempt + 1);
+        else
+          navigate(
+            `/app/${assignment.id}/export/${exported.export_id}${runtimeSearch}`,
+          );
       }
     } catch (error) {
       actor.send({
@@ -1323,7 +1379,7 @@ export default function WorkspaceShell({
         actor.send({ type: "VOICE_STATE_CHANGED", state: "thinking" });
         mutationPendingRef.current = true;
         try {
-          const saved = await persistCurrentCandidate();
+          const saved = await persistCurrentCandidate(transcript !== undefined);
           version = saved.version;
         } finally {
           mutationPendingRef.current = false;
@@ -1373,6 +1429,8 @@ export default function WorkspaceShell({
       ) {
         const candidate = mapCandidate(result.candidate);
         retainPrevious(context.candidate?.text ?? "", candidate.text);
+        if (transcript !== undefined)
+          tutor.retainCaptureForDraft(version, result.assignment_version);
         actor.send({
           type: "CANDIDATE_PERSISTED",
           candidate,
@@ -1395,6 +1453,7 @@ export default function WorkspaceShell({
         showComparison(result);
         return;
       } else if (result.action === "stop") {
+        tutor.closeMic();
         tutor.setPaused(true);
         return;
       }
@@ -1436,7 +1495,7 @@ export default function WorkspaceShell({
   });
 
   const openReview = () => {
-    actor.send({ type: "OPEN_WORKSHEET_REVIEW" });
+    actor.send({ type: "OPEN_REVIEW_ROUTE" });
     navigate(
       `/app/${assignment?.id ?? assignmentId ?? "fixture-biology"}/review${runtimeSearch}`,
     );
@@ -2038,7 +2097,7 @@ export default function WorkspaceShell({
         <ExportFailureState
           error={context.error}
           onRetry={() => void exportAssignment()}
-          onReviewAnswers={() => actor.send({ type: "REVIEW_ANSWERS" })}
+          onReviewAnswers={openReview}
         />
       );
     }

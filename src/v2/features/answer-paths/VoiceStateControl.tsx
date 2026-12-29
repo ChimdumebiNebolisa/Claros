@@ -91,7 +91,8 @@ export function VoiceStateControl({
   const isActive = state === "listening" || state === "speaking";
 
   if (prominent) {
-    const active = captureState === "active";
+    const suspended = captureState === "suspended";
+    const active = captureState === "active" || suspended;
     const pending = state === "permission" || state === "transcribing";
     const retry =
       label === "disconnected" || label === "microphone_unavailable";
@@ -109,7 +110,11 @@ export function VoiceStateControl({
         : retry
           ? onRetry
           : onStart;
-    const status = state === "ready" && active ? "listening" : label;
+    const status = suspended
+      ? "paused"
+      : state === "ready" && active
+        ? "listening"
+        : label;
     return (
       <div aria-label="Voice controls">
         <div className="answer-status" role="status">
@@ -120,6 +125,9 @@ export function VoiceStateControl({
           </strong>
           {active && !["paused", "listening"].includes(status) && (
             <span> · Mic on</span>
+          )}
+          {suspended && (state === "speaking" || state === "thinking") && (
+            <span> · {voiceLabels[state]}</span>
           )}
         </div>
         {caption}
@@ -175,7 +183,7 @@ export function VoiceStateControl({
           )}
           {active && onPause && (
             <Button color="tertiary" onPress={onPause}>
-              {state === "paused" ? "Resume microphone" : "Pause microphone"}
+              {suspended ? "Resume microphone" : "Pause microphone"}
             </Button>
           )}
           {active && !pending && onCancelCapture && (

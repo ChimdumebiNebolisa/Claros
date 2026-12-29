@@ -18,7 +18,10 @@ import {
 } from "./api/tutor-session";
 import { useWorkspaceActor, useWorkspaceSnapshot } from "./domain/useWorkspace";
 import { loadOpenAIRealtimeAdapter } from "./realtime/loadOpenAIRealtime";
-import type { createOpenAIRealtimeAdapter } from "./realtime/openai-realtime-adapter";
+import type {
+  Capture,
+  createOpenAIRealtimeAdapter,
+} from "./realtime/openai-realtime-adapter";
 import { prepareVoice, reviewedLine } from "./realtime/reviewed-voice";
 import { playSpeech, type Recording } from "./realtime/dynamic-voice";
 import { localVoices, readLocally } from "./realtime/readback";
@@ -57,6 +60,7 @@ export function useTutor(
   const microphone = useRef<ReturnType<
     typeof createOpenAIRealtimeAdapter
   > | null>(null);
+  const capture = useRef<Capture | undefined>(undefined);
   const stopSpeech = useRef<(() => void) | undefined>(undefined);
   const session = useMemo(
     () => (id ? new TutorSession(id, setStatus) : undefined),
@@ -78,8 +82,10 @@ export function useTutor(
     setPartial("");
     microphone.current?.destroy();
     microphone.current = null;
+    capture.current = undefined;
     if (
       current().captureState === "active" ||
+      current().captureState === "suspended" ||
       ["listening", "permission", "transcribing", "paused"].includes(
         current().voiceState,
       )
@@ -88,7 +94,26 @@ export function useTutor(
       actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
     }
   }, [actor, current]);
-  useLayoutEffect(() => closeMic, [assignment?.version, closeMic]);
+  useLayoutEffect(() => {
+    if (capture.current?.assignment_version !== assignment?.version) closeMic();
+  }, [assignment?.version, closeMic]);
+  function retainCaptureForDraft(previous: number, next: number) {
+    // Only a confirmed write in this tab can advance the live binding.
+    // The adapter checks this same binding again before resuming audio.
+    const bound = capture.current;
+    const latest = current();
+    if (
+      bound &&
+      bound.assignment_id === id &&
+      bound.question_id === q &&
+      bound.context_epoch === session?.epoch &&
+      bound.assignment_version === previous &&
+      latest.assignment?.version === previous &&
+      latest.contextEpoch === context.contextEpoch &&
+      next === previous + 1
+    )
+      bound.assignment_version = next;
+  }
   const failure = useCallback(
     (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -211,7 +236,17 @@ export function useTutor(
   }, [dialog, chatting, closeMic, cancel]);
   useEffect(() => {
     if (!session || !q) return;
-    const reconcile = () => {
+    let disposed = false;
+    let timer: number | undefined;
+    const delay = hearing ? 1500 : 6000;
+    const schedule = () => {
+      if (!disposed && (hearing || context.captureState === "active"))
+        timer = window.setTimeout(reconcile, delay);
+    };
+    let checking = false;
+    const reconcile = async () => {
+      if (checking || disposed) return;
+      window.clearTimeout(timer);
       const version = current().assignment?.version;
       if (
         !version ||
@@ -219,15 +254,22 @@ export function useTutor(
         session.busy ||
         actor.getSnapshot().matches("confirming")
       )
-        return;
-      void session.check(version, q).catch((e) => {
+        return schedule();
+      checking = true;
+      try {
+        await session.check(version, q);
+      } catch (e) {
         if (
+          !disposed &&
           current().assignment?.version === version &&
           current().assignment?.questions[current().activeQuestionIndex]?.id ===
             q
         )
           failure(e);
-      });
+      } finally {
+        checking = false;
+        schedule();
+      }
     };
     const leave = () => {
       setRecording(undefined);
@@ -242,16 +284,14 @@ export function useTutor(
     window.addEventListener("focus", reconcile);
     window.addEventListener("online", reconcile);
     window.addEventListener("pagehide", leave);
-    const timer =
-      hearing || context.captureState === "active"
-        ? window.setInterval(reconcile, hearing ? 1500 : 6000)
-        : undefined;
+    schedule();
     return () => {
+      disposed = true;
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("focus", reconcile);
       window.removeEventListener("online", reconcile);
       window.removeEventListener("pagehide", leave);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
   }, [
     actor,
@@ -317,7 +357,13 @@ export function useTutor(
         ? await prepareVoice(line, controller.signal, primed)
         : undefined;
       if (controller.signal.aborted) return;
-      const state = await session.check(version, q);
+      // send() just revalidated the released turn. For immediate dynamic
+      // playback the speech endpoint also checks it before the first sample.
+      // Replays, delayed preparation and device speech need a fresh read.
+      const state =
+        dynamic && conversational && dynamic !== recording?.reply
+          ? dynamic
+          : await session.check(version, q);
       if (
         audio.current !== generation ||
         current().muted ||
@@ -428,10 +474,18 @@ export function useTutor(
       }
       const transport = await loadOpenAIRealtimeAdapter();
       if (generation !== live.current) return;
+      const binding: Capture = {
+        assignment_id: assignment.id,
+        question_id: q,
+        assignment_version: assignment.version,
+        context_epoch: state.context_epoch,
+        mode: "conversation",
+      };
+      capture.current = binding;
       const adapter = transport.createOpenAIRealtimeAdapter((event) => {
         if (
           generation !== live.current ||
-          current().assignment?.version !== assignment.version ||
+          current().assignment?.version !== binding.assignment_version ||
           !actor.getSnapshot().matches("conversation")
         )
           return;
@@ -486,13 +540,7 @@ export function useTutor(
         }
       });
       microphone.current = adapter;
-      await adapter.connect({
-        assignment_id: assignment.id,
-        question_id: q,
-        assignment_version: assignment.version,
-        context_epoch: state.context_epoch,
-        mode: "conversation",
-      });
+      await adapter.connect(binding);
     } catch (e) {
       if (generation !== live.current) return;
       if (
@@ -514,7 +562,8 @@ export function useTutor(
   const micControls = {
     onStart: begin,
     onRetry: begin,
-    onPause: () => microphone.current?.pause(context.voiceState !== "paused"),
+    onPause: () =>
+      microphone.current?.pause(context.captureState !== "suspended"),
     onStop: () => {
       if (microphone.current?.idle) closeMic();
       else microphone.current?.finish();
@@ -584,6 +633,7 @@ export function useTutor(
     stop,
     cancel,
     closeMic,
+    retainCaptureForDraft,
     micControls,
     failure,
   };

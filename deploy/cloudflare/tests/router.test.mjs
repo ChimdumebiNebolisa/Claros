@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { backendWindow, dailyCapacityError, route, worksheetLimit } from "../router.mjs";
 
@@ -129,13 +130,13 @@ test("the durable budget reserves three ten-minute windows per UTC day", () => {
   assert.equal(backendWindow(c, 86_400_000).windows, 1);
 });
 
-test("the two additional voice testing windows expire at UTC midnight", () => {
+test("the three additional voice testing windows and starts expire at UTC midnight", () => {
   const day = Date.UTC(2026, 11, 29);
   assert.equal(worksheetLimit(day - 1), 8);
-  assert.equal(worksheetLimit(day), 10);
+  assert.equal(worksheetLimit(day), 11);
   assert.equal(worksheetLimit(day + 86_400_000), 8);
   let window;
-  for (let count = 1; count <= 5; count++) {
+  for (let count = 1; count <= 6; count++) {
     window = backendWindow(window, window?.endsAt ?? day);
     assert.equal(window.windows, count);
   }
@@ -157,4 +158,143 @@ test("daily exhaustion retries at UTC midnight even when no final window fits", 
     assert.equal(error.code, "demo_capacity");
     assert.equal(error.message, "Daily capacity reached. Try again after midnight UTC.");
   }
+});
+
+// Execute the real Worker with only the Cloudflare host interfaces substituted.
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier !== "cloudflare:workers") return next(specifier, context);
+    const source = `export class DurableObject {
+      constructor(ctx, env) { this.ctx = ctx; this.env = env; }
+    }
+    export class WorkerEntrypoint {}`;
+    return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
+  },
+});
+const { ClarosContainer } = await import("../worker.mjs");
+hooks.deregister();
+
+function simulatedContainer(t) {
+  const clock = { now: 100_000 };
+  t.mock.method(Date, "now", () => clock.now);
+  const records = new Map();
+  let pending = Promise.resolve();
+  const storage = {
+    async get(keys) {
+      if (!Array.isArray(keys)) return records.get(keys);
+      return new Map(keys.map(key => [key, records.get(key)]));
+    },
+    async put(key, value) { records.set(key, value); },
+    transaction(action) {
+      pending = pending.then(() => action(storage));
+      return pending;
+    },
+  };
+  const calls = [];
+  const container = {
+    running: false,
+    images: { base: "fixture" },
+    async interceptOutboundHttp() {},
+    async setInactivityTimeout() {},
+    start() { this.running = true; },
+    async destroy() { this.running = false; },
+    getTcpPort() { return this; },
+    async fetch(req) {
+      if (req === "http://container/health") return new Response(null);
+      calls.push(req);
+      return new Response("api");
+    },
+  };
+  const ctx = { storage, container, exports: { PrivateStorage: () => ({}) } };
+  const worker = new ClarosContainer(ctx, { CLAROS_PUBLIC_ORIGIN: origin });
+  worker.runtimeEnvironment = () => ({});
+  const post = (path = "/api/v2/assignments") => worker.fetch(request(path, { method: "POST" }));
+  return { records, calls, post, worker, container, storage, clock };
+}
+
+test("exhausted runtime and exhausted actions never spend each other's remaining allowance", async t => {
+  const { records, calls, post, container } = simulatedContainer(t);
+  records.set("backend-window", { day: 0, windows: 3, endsAt: 90_000 });
+  for (const path of ["assignments", "assignments", "realtime/client-secret", "assignments/a/exports",
+    "assignments/a/questions/q/tutor-turns", "assignments/a/questions/q/tutor-speech"]) {
+    assert.equal((await post("/api/v2/" + path)).status, 429);
+  }
+  assert.equal(records.size, 1);
+  records.delete("backend-window");
+  records.set("upload-budget", { day: 0, count: 8 });
+  assert.equal((await post()).status, 429);
+  assert.equal(records.has("backend-window"), false);
+  assert.equal(container.running, false);
+  assert.equal(calls.length, 0);
+});
+
+test("a closing window refuses slow work without rolling over or blocking shorter calls", async t => {
+  const { records, clock, post, calls, container, worker } = simulatedContainer(t);
+  const window = { day: 0, windows: 2, endsAt: clock.now + 120_000 };
+  records.set("backend-window", window);
+  for (const path of ["/api/v2/assignments", "/api/v2/assignments/a/exports"]) {
+    const blocked = await post(path);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get("Retry-After"), "120");
+  }
+  assert.equal(container.running, false);
+  assert.equal(records.size, 1);
+  assert.equal((await post("/api/v2/assignments/a/questions/q/tutor-turns")).status, 200);
+  assert.equal(records.get("guidance-budget").count, 1);
+  clock.now = window.endsAt - 1;
+  assert.equal((await worker.fetch(request("/api/v2/assignments/a"))).status, 429);
+  assert.equal((await post("/api/v2/assignments/a/questions/q/confirm")).status, 429);
+  assert.equal(records.get("backend-window"), window);
+  assert.equal(calls.length, 1);
+  clock.now = window.endsAt;
+  assert.equal((await post()).status, 200);
+  assert.equal(records.get("backend-window").windows, 3);
+  assert.equal(records.get("upload-budget").count, 1);
+});
+
+test("expiry during startup or a quota write cancels the action before dispatch", async t => {
+  const { records, calls, post, container, storage, clock } = simulatedContainer(t);
+  records.set("upload-budget", { day: 0, count: 5 });
+  records.set("backend-window", { day: 0, windows: 1, endsAt: clock.now + 130_000 });
+  const fetch = container.fetch;
+  container.fetch = async req => {
+    if (req === "http://container/health") clock.now += 6000;
+    return fetch.call(container, req);
+  };
+  assert.equal((await post()).status, 429);
+  assert.equal(records.get("upload-budget").count, 5);
+  const put = storage.put;
+  storage.put = async (key, value) => {
+    if (key === "guidance-budget") clock.now += 95_000;
+    await put(key, value);
+  };
+  assert.equal((await post("/api/v2/assignments/a/questions/q/tutor-turns")).status, 429);
+  assert.equal(records.get("guidance-budget").count, 0);
+  assert.equal(calls.length, 0);
+});
+
+test("concurrent uploads share startup and only one takes the last daily start", async t => {
+  const { records, calls, post } = simulatedContainer(t);
+  records.set("upload-budget", { day: 0, count: 7 });
+  const responses = await Promise.all([post(), post()]);
+  assert.deepEqual(responses.map(res => res.status).sort(), [200, 429]);
+  assert.equal(records.get("upload-budget").count, 8);
+  assert.equal(records.get("backend-window").windows, 1);
+  assert.equal(calls.length, 1);
+});
+
+test("startup failures cost no action, but a lost response after dispatch still counts", async t => {
+  const { records, post, container } = simulatedContainer(t);
+  const start = container.start;
+  container.start = () => { throw new Error("startup failed"); };
+  assert.equal((await post()).status, 503);
+  assert.equal(records.has("upload-budget"), false);
+  container.start = start;
+  container.fetch = async req => {
+    if (req === "http://container/health") return new Response(null);
+    throw new Error("response lost");
+  };
+  assert.equal((await post()).status, 503);
+  assert.equal(records.get("upload-budget").count, 1);
+  assert.equal(records.get("backend-window").windows, 1);
 });

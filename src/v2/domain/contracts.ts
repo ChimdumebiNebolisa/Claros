@@ -29,7 +29,7 @@ export type VoiceState =
   | "microphone_unavailable"
   | "disconnected";
 
-export type CaptureState = "inactive" | "active" | "paused";
+export type CaptureState = "inactive" | "active" | "paused" | "suspended";
 
 export type Question = {
   id: string;
@@ -130,6 +130,7 @@ export type ConfirmedAnswer = {
 
 export type ExportResult = {
   id: string;
+  earlierVersion?: number;
   filename: string;
   sizeLabel: string;
   downloadUrl: string;

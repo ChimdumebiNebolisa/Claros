@@ -241,8 +241,15 @@ export class TutorSession {
     uncertain = false,
   ) {
     const serial = ++this.serial;
-    await this.activate(version, q);
-    const active = await this.check(version, q);
+    const context = await this.activate(version, q);
+    // The turn endpoint checks this epoch, revision, document and question
+    // atomically before reserving work. A new draft still needs a refresh.
+    const active =
+      modality === "voice_final" &&
+      context.assignment_version === version &&
+      !context.pending_turn_id
+        ? context
+        : await this.check(version, q);
     if (this.serial !== serial || this.pending)
       throw new DOMException("Canceled", "AbortError");
     if (active.pending_turn_id) {

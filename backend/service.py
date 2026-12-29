@@ -216,6 +216,7 @@ _SAMPLES = {
     "biology-short-answer": (_ROOT / "public" / "fixtures" / "claros-biology-short-answer.pdf")
 }
 _SAFE_EXPORT_FAILURES = {
+    "export_interrupted": "PDF preparation was interrupted. Retry to finish the same copy.",
     "invalid_export": "The completed PDF could not be validated safely.",
     "placement_changed": "An answer placement changed. Review that answer again.",
     "publish_failed": "The completed PDF could not be saved. Try again.",
@@ -1375,6 +1376,17 @@ class AssignmentApplicationService:
             partial(self._load_owned, assignment_id, owner_cookie)
         )
         export = _find_export(versioned.manifest, export_id)
+        if export.status == DomainExportStatus.CREATING:
+            age = (self._now().astimezone(UTC) - export.created_at).total_seconds()
+            if age >= self.settings.request_timeout_seconds:
+                # Only the idempotent start command can reclaim an abandoned write.
+                # Report its retry state without changing storage on a status read.
+                export = export.model_copy(
+                    update={
+                        "status": DomainExportStatus.FAILED,
+                        "failure_code": "export_interrupted",
+                    }
+                )
         return self._export_response(versioned.manifest, export)
 
     async def read_export(

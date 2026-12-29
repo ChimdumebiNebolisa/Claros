@@ -117,9 +117,9 @@ export function dailyCapacityError(message, now = Date.now()) {
   return apiError(429, "demo_capacity", `${message} Try again after midnight UTC.`, secondsToMidnight);
 }
 
-// One-time replacement capacity for verification and the owner's retry.
+// One-time replacement capacity and a follow-up release verification.
 function additionalStarts(now) {
-  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 2 : 0;
+  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 3 : 0;
 }
 
 export function worksheetLimit(now) {
@@ -133,4 +133,15 @@ export function backendWindow(previous, now) {
   const limit = DAILY_WINDOWS + additionalStarts(now);
   if (windows >= limit || (day + 1) * DAY_MS - now < WINDOW_MS) return null;
   return { day, windows: windows + 1, endsAt: now + WINDOW_MS };
+}
+
+export function windowClosingError(window, requiredMs, now = Date.now()) {
+  const remaining = window.endsAt - now;
+  if (remaining >= requiredMs) return null;
+  // Check the next slot without reserving it or extending the current one.
+  if (!backendWindow(window, Math.max(now, window.endsAt))) {
+    return dailyCapacityError("The last processing window is ending.", now);
+  }
+  const seconds = Math.max(1, Math.ceil(remaining / 1000));
+  return apiError(429, "backend_busy", `The processing window is ending. Try again in ${seconds} seconds.`, seconds);
 }

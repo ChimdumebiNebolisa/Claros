@@ -9,7 +9,10 @@ import { AppProviders } from "../src/v2/AppProviders";
 import RootApp from "../src/v2/RootApp";
 import { WorksheetReview } from "../src/v2/features/completion/CompletionStates";
 import { fixtureAssignment } from "../src/v2/domain/fixtures";
-import type { InputEvent } from "../src/v2/realtime/openai-realtime-adapter";
+import type {
+  Capture,
+  InputEvent,
+} from "../src/v2/realtime/openai-realtime-adapter";
 import {
   ClarosApiError,
   type TutorState,
@@ -497,7 +500,7 @@ describe("Gate 3 runtime boundaries", () => {
     const emitState = (state: "listening" | "paused") =>
       emit({ type: "state", state });
     const adapter = {
-      connect: () => emitState("listening"),
+      connect: vi.fn((_capture: Capture) => emitState("listening")),
       destroy: vi.fn(),
       finish: vi.fn(),
       pause: (pause: boolean) => emitState(pause ? "paused" : "listening"),
@@ -759,9 +762,36 @@ describe("Gate 3 runtime boundaries", () => {
     expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2);
     expect(adapter.destroy).toHaveBeenCalledOnce();
   });
-  it("cuts off a spoken reply when the learner starts talking again", async () => {
+  it("closes capture before pausing the worksheet and ignores late speech", async () => {
     const { send, adapter } = voice();
     const { user } = await openTutor();
+    apiMocks.submitTutorTurn.mockImplementationOnce(async (_id, _q, request) =>
+      reply(request, { action: "stop", released_text: "I’ll pause here." }),
+    );
+    await user.click(button("Start speaking"));
+    await screen.findByText("Listening");
+    send({ type: "final", text: "Stop.", uncertain: false, automatic: true });
+    await screen.findByRole("button", { name: "Resume worksheet" });
+    expect(adapter.destroy).toHaveBeenCalledOnce();
+    send({ type: "speech" });
+    send({
+      type: "final",
+      text: "Late words.",
+      uncertain: false,
+      automatic: true,
+    });
+    await user.click(button("Resume worksheet"));
+    expect(button("Start speaking")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+      "",
+    );
+    expect(screen.getByRole("textbox", { name: "Message Claros" })).toHaveValue(
+      "",
+    );
+    expect(apiMocks.submitTutorTurn).toHaveBeenCalledOnce();
+    expect(adapter.connect).toHaveBeenCalledOnce();
+  });
+  function localPlayback() {
     const synth = {
       speak: vi.fn((u) => u.onstart()),
       cancel: vi.fn(),
@@ -774,6 +804,104 @@ describe("Gate 3 runtime boundaries", () => {
         constructor(public text: string) {}
       },
     );
+    return synth;
+  }
+  it.each(["end", "interrupt", "mute"])(
+    "keeps a mic pause through playback %s",
+    async (completion) => {
+      const { send } = voice();
+      const { user } = await openTutor();
+      const synth = localPlayback();
+      await user.click(button("Start speaking"));
+      await screen.findByText("Listening");
+      send({
+        type: "final",
+        text: "Hello.",
+        uncertain: false,
+        automatic: true,
+      });
+      await screen.findByText("Claros is speaking");
+      await user.click(button("Pause microphone"));
+      expect(button("Resume microphone")).toBeVisible();
+      if (completion === "end") act(() => synth.speak.mock.calls[0][0].onend());
+      else if (completion === "mute")
+        await user.click(
+          screen.getAllByRole("button", { name: "Mute spoken output" })[0],
+        );
+      else await user.click(button("Interrupt Claros"));
+      expect(screen.getByText("Microphone paused")).toBeVisible();
+      expect(screen.queryByText("Listening")).toBeNull();
+      await user.click(button("Resume microphone"));
+      expect(screen.getByText("Listening")).toBeVisible();
+      expect(button("Pause microphone")).toBeVisible();
+    },
+  );
+  it("keeps the same mic for barge-in across a local draft save and spoken composition", async () => {
+    const { send, adapter } = voice();
+    const { user, editor, fetchMock } = await openTutor();
+    const synth = localPlayback();
+    const original = {
+      candidate_id: "draft",
+      candidate_version: 1,
+      question_id: "q_runtime",
+      origin: "student_verbatim",
+      text: "My idea",
+    };
+    await user.type(editor, original.text);
+    fetchMock.mockImplementationOnce(async () => {
+      state = { ...state, assignment_version: 4 };
+      return Response.json({ version: 4, candidate: original });
+    });
+    apiMocks.submitTutorTurn.mockImplementationOnce(
+      async (_id, _q, request) => {
+        state = { ...state, assignment_version: 5 };
+        const text = "My answer.";
+        return reply(request, {
+          action: "compose",
+          candidate_text: text,
+          candidate: {
+            ...original,
+            text,
+            candidate_id: "composed",
+            candidate_version: 2,
+          },
+        });
+      },
+    );
+    await user.click(button("Start speaking"));
+    await screen.findByText("Listening");
+    send({
+      type: "final",
+      text: "My answer.",
+      uncertain: false,
+      automatic: true,
+    });
+    await screen.findByText("Claros is speaking");
+    expect(editor).toHaveValue("My answer.");
+    expect(adapter.destroy).not.toHaveBeenCalled();
+    expect(adapter.connect.mock.calls[0][0].assignment_version).toBe(5);
+    send({ type: "speech" });
+    expect(synth.cancel).toHaveBeenCalledOnce();
+    send({
+      type: "final",
+      text: "Tell me more.",
+      uncertain: false,
+      automatic: true,
+    });
+    await waitFor(() =>
+      expect(apiMocks.submitTutorTurn).toHaveBeenCalledTimes(2),
+    );
+    expect(apiMocks.submitTutorTurn.mock.calls[1][2]).toMatchObject({
+      final_text: "Tell me more.",
+      assignment_version: 5,
+    });
+    expect(adapter.connect).toHaveBeenCalledOnce();
+    expect(adapter.destroy).not.toHaveBeenCalled();
+  });
+  it("cuts off a spoken reply when the learner starts talking again", async () => {
+    const { send, adapter } = voice();
+    const { user } = await openTutor();
+    const synth = localPlayback();
     await user.click(button("Start speaking"));
     await screen.findByText("Listening");
     send({

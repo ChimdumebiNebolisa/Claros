@@ -81,6 +81,12 @@ The container has a 60-second timeout after its Durable Object becomes inactive.
 The API allows two concurrent requests and three
 ten-minute runtime windows per UTC day. Worker admission and application limits
 also cover requests, uploads, exports, rephrases and Realtime credentials.
+The Worker checks the remaining window before waking the backend and again
+after startup. It reserves 125 seconds for upload or export, 35 seconds for
+voice setup and tutor turns, and 25 seconds for shorter requests. A closing
+window returns HTTP 429 with a retry delay. No window rolls over early.
+Refusals before dispatch leave daily action allowances intact. Once forwarded,
+an action counts even if the browser loses its response.
 Monitor allocated Container time, Worker and read/write usage, and OpenAI
 usage separately. Published usage allowances are shared by the account.
 
@@ -88,6 +94,15 @@ For an incident, redeploy with the checked-in API-disabled config to keep the
 landing page available. For rollback, retain the Worker version and its matching
 Container image. Keep the R2 bucket and signing secrets so compatible revisions
 can recover existing sessions.
+
+Keep a self-contained Git bundle of the release and its last compatible
+rollback outside the working checkout. Record both Worker version IDs and
+matching container image digests with it. Restore to a fresh directory using
+`git clone --branch main <bundle> <directory>`, verify the recorded commit,
+then run `python -m pytest backend/tests/integration/test_assignment_flow.py::test_typed_confirmation_partial_export_and_restart`
+with the development dependencies. Require a schema 3 writer and successful
+reopening, approval and download before using a restored checkout. A branch
+name alone does not establish which image is serving traffic.
 
 ## Spoken tutoring
 

@@ -475,6 +475,10 @@ export const mapExport = (
   assignmentId: string,
 ): ExportResult => ({
   id: payload.export_id,
+  earlierVersion:
+    payload.assignment_version < payload.version
+      ? payload.assignment_version
+      : undefined,
   filename: payload.filename,
   sizeLabel: sizeLabel(payload.size_bytes),
   downloadUrl: `/api/v2/assignments/${encodeURIComponent(assignmentId)}/exports/${encodeURIComponent(payload.export_id)}/download`,

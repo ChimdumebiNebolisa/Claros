@@ -375,3 +375,21 @@ fallbacks, not unresolved implementation choices.
 ## Production WebRTC signaling
 
 The existing owner-bound client-secret endpoint accepts a WebRTC SDP offer. FastAPI validates the manual gpt-live-transcribe session, exchanges the offer with OpenAI and returns the answer without exposing either key. The browser checks the negotiated transcription session and current worksheet before sending audio. Capture stays off unless the operator verifies this scope.
+
+An accepted stop command ends capture before hiding the controls. A manual
+microphone pause survives playback completion and keeps uncommitted input for
+manual finish. Only a checked draft write by this tab on the same question
+and epoch advances the live microphone binding. Speech activity interrupts
+playback locally without waiting for transcription. The turn reservation
+checks context and revision, the client checks the release before display,
+and the speech service checks again before sending audio.
+
+## Review and recovery
+
+Display answers and question setup from the same assignment version. A
+second mismatch during restore requires reload. An earlier derivative stays
+downloadable with its version identified. Choosing the original after a
+saved suggestion restores it as a student edit before fresh exact review.
+Status reads report an expired export lease without writing. Only an explicit
+retry can reclaim the same export identity. Back off and bound status reads.
+Check remaining container time before dispatch and count only admitted work.

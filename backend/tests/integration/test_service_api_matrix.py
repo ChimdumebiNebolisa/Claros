@@ -870,6 +870,37 @@ def test_export_status_context_and_download_matrix(harness: Harness) -> None:
     _assert_error(harness.client.get(export["download_url"]), 409, "invalid_export")
 
 
+def test_interrupted_export_status_and_retry_share_one_identity(harness: Harness) -> None:
+    assignment, confirmation = _answer_first_question(harness)
+    assignment_id = assignment["assignment_id"]
+    path = f"/api/v2/assignments/{assignment_id}/exports"
+    version = confirmation["version"]
+    original = harness.service.manifests.load(assignment_id)
+    reserved = service_module.start_export(
+        original.manifest,
+        assignment_version=version,
+        idempotency_key="interrupted-export-original",
+        now=harness.clock(),
+    )
+    saved = harness.service._save(original, reserved.manifest)
+    status_path = f"{path}/{reserved.export.export_id}"
+    harness.clock.advance(seconds=harness.settings.request_timeout_seconds - 1)
+    assert harness.client.get(status_path).json()["status"] == "creating"
+    harness.clock.advance(seconds=1)
+    status = harness.client.get(status_path).json()
+    assert status["status"] == "failed"
+    assert status["failure"]["code"] == "export_interrupted"
+    assert harness.service.manifests.load(assignment_id) == saved
+
+    request = {"assignment_version": version, "idempotency_key": "interrupted-export-retry"}
+    for _ in range(2):
+        response = harness.client.post(path, json=request, headers=MUTATION_HEADERS)
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "complete"
+        assert response.json()["export_id"] == reserved.export.export_id
+    assert len(harness.service.manifests.load(assignment_id).manifest.exports) == 1
+
+
 def test_export_failure_polling_and_error_translation(
     harness: Harness,
     monkeypatch: pytest.MonkeyPatch,

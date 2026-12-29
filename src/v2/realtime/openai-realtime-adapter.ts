@@ -5,7 +5,7 @@ import {
 } from "../api/client";
 import type { components } from "../api/generated";
 
-type Capture = Omit<
+export type Capture = Omit<
   components["schemas"]["RealtimeCredentialRequest"],
   "offer_sdp"
 >;
@@ -39,6 +39,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let committedId: string | undefined;
   let automatic = false;
   let speaking = false;
+  let uncommitted = false;
   let voicedFrames = 0;
   let silenceTimer: number | undefined;
   let meter: AudioContext | undefined;
@@ -50,6 +51,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   }
   function activity() {
     if (closing || committing || !ready || !track?.enabled) return;
+    uncommitted = true;
     if (!speaking) {
       speaking = true;
       emit({ type: "speech" });
@@ -288,6 +290,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     if (closing || committing || !ready || !track) return;
     automatic = continueListening;
     resetSpeech();
+    uncommitted = false;
     committing = true;
     track.enabled = false;
     emit({ type: "state", state: "transcribing" });
@@ -305,7 +308,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     finish,
     destroy,
     get idle() {
-      return !speaking && !committing;
+      return !uncommitted && !committing;
     },
   };
 }

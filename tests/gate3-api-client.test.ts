@@ -80,6 +80,52 @@ function assignmentPayload(): ApiAssignment {
 }
 
 describe("Gate 3 generated API mapping", () => {
+  it("checks every released voice turn without a redundant preflight on the same draft", async () => {
+    const state = {
+      assignment_version: 2,
+      context_epoch: "context",
+      question_id: "q_1",
+      tutor_revision: 1,
+      pending_turn_id: null,
+      latest_turn_id: "",
+      policy: "active",
+    };
+    const operations: string[] = [];
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      operations.push(path.split("/").at(-1)!);
+      if (!path.endsWith("/tutor-turns")) return Response.json(state);
+      const turn = JSON.parse(String(init.body));
+      expect(turn.assignment_version).toBe(state.assignment_version);
+      expect(turn.context_epoch).toBe(state.context_epoch);
+      expect(turn.expected_tutor_revision).toBe(state.tutor_revision);
+      state.latest_turn_id = turn.turn_id;
+      state.tutor_revision += 2;
+      return Response.json({
+        ...state,
+        status: "released",
+        action: "respond",
+        turn_id: turn.turn_id,
+        released_text: "I can hear you.",
+      });
+    });
+    try {
+      const session = new TutorSession("asgn_1", vi.fn());
+      await session.activate(2, "q_1");
+      operations.length = 0;
+      for (let i = 0; i < 7; i++)
+        await session.send(2, "q_1", "Hello", "voice_final", "none");
+      expect(operations).toEqual(
+        Array(7).fill(["tutor-turns", "tutor-state"]).flat(),
+      );
+      operations.length = 0;
+      state.assignment_version++;
+      await session.send(3, "q_1", "A new draft", "voice_final", "none");
+      expect(operations).toEqual(["tutor-state", "tutor-turns", "tutor-state"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("restores the first in-progress question without rewriting exact text", () => {
     const restored = mapAssignment(assignmentPayload());
 

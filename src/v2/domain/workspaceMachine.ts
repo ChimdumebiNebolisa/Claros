@@ -664,16 +664,22 @@ export const workspaceMachine = setup({
     }),
     setVoiceThinking: assign({ voiceState: () => "thinking" as const }),
     setVoiceSpeaking: assign({ voiceState: () => "speaking" as const }),
-    setReportedVoiceState: assign(({ event }) =>
-      event.type === "VOICE_STATE_CHANGED"
-        ? {
-            voiceState: event.state,
-            ...(event.state === "listening"
-              ? { captureState: "active" as const }
-              : {}),
-          }
-        : {},
-    ),
+    setReportedVoiceState: assign(({ context, event }) => {
+      if (event.type !== "VOICE_STATE_CHANGED") return {};
+      if (event.state === "paused" || event.state === "listening") {
+        const captureState: CaptureState =
+          event.state === "paused" ? "suspended" : "active";
+        return {
+          captureState,
+          voiceState:
+            context.voiceState === "speaking" ||
+            context.voiceState === "thinking"
+              ? context.voiceState
+              : event.state,
+        };
+      }
+      return { voiceState: event.state };
+    }),
     setCapturePaused: assign({ captureState: () => "paused" as const }),
     setVoiceInterrupted: assign({
       voiceState: () => "interrupted" as const,

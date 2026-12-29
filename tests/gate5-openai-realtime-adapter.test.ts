@@ -185,6 +185,7 @@ describe("transcription-only adapter", () => {
       emit("conversation.item.input_audio_transcription.completed", completed);
       emit("conversation.item.input_audio_transcription.completed", completed);
       expect(track.enabled).toBe(true);
+      expect(transport.idle).toBe(true);
     }
     expect(
       events.filter((e) => e.type === "final" && e.automatic),
@@ -324,10 +325,12 @@ describe("transcription-only adapter", () => {
     });
     transport.pause(true);
     expect(track.enabled).toBe(false);
+    expect(transport.idle).toBe(false);
     vi.advanceTimersByTime(90000);
     expect(events.at(-1)).toMatchObject({ state: "paused" });
     await transport.pause(false);
     expect(track.enabled).toBe(true);
+    expect(transport.idle).toBe(false);
     const final = { item_id: "part1", transcript: "6.4, not 6.5 — m/s²" };
     emit("conversation.item.input_audio_transcription.completed", final);
     expect(events.some((e) => e.type === "final")).toBe(false);

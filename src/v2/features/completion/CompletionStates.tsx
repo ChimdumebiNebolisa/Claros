@@ -644,15 +644,17 @@ export function ExportFailureState({
         >
           Review answers
         </Button>
-        <Button
-          color="primary"
-          size="lg"
-          className={styles.control}
-          iconLeading={RefreshCw01}
-          onPress={onRetry}
-        >
-          Retry export
-        </Button>
+        {error.code !== "export_review_required" && (
+          <Button
+            color="primary"
+            size="lg"
+            className={styles.control}
+            iconLeading={RefreshCw01}
+            onPress={onRetry}
+          >
+            Retry export
+          </Button>
+        )}
       </div>
     </section>
   );
@@ -667,6 +669,10 @@ export function ExportCompleteState({
   result,
   onReviewAnswers,
 }: ExportCompleteStateProps) {
+  const earlier = result.earlierVersion !== undefined;
+  const title = earlier
+    ? "This PDF is from an earlier worksheet version"
+    : "Your completed PDF is ready";
   return (
     <section
       className={styles.centeredSurface}
@@ -677,14 +683,15 @@ export function ExportCompleteState({
       </div>
       <p className={styles.eyebrow}>Completed PDF</p>
       <h1 id="export-complete-title" className={styles.title}>
-        Your completed PDF is ready
+        {title}
       </h1>
       <p className={styles.srOnly} role="status" aria-live="polite">
-        Your completed PDF is ready.
+        {title}.
       </p>
       <p className={styles.intro}>
-        Your original worksheet is unchanged. This download is a new completed
-        copy.
+        {earlier
+          ? `The worksheet has changed since version ${result.earlierVersion}. Review answers to download the current copy.`
+          : "Your original worksheet is unchanged. This download is a new completed copy."}
       </p>
 
       <div className={styles.fileCard}>
@@ -712,7 +719,7 @@ export function ExportCompleteState({
           className={styles.control}
           iconLeading={Download02}
         >
-          Download completed PDF
+          {earlier ? "Download earlier PDF" : "Download completed PDF"}
         </Button>
       </div>
     </section>
