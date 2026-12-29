@@ -1516,12 +1516,6 @@ class AssignmentApplicationService:
                 status_code=503,
                 version=versioned.manifest.version,
             )
-        self._check_rate_limit(
-            scope="realtime-service",
-            subject="all",
-            limit=12,
-            window_seconds=3_600,
-        )
         try:
             # No document content or conversation belongs in a transcription credential.
             credential = await self.realtime_credential_issuer.issue(

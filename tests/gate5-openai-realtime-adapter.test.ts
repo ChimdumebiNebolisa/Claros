@@ -414,12 +414,12 @@ describe("transcription-only adapter", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
-  it("reports a capacity refusal and releases the microphone", async () => {
+  it("reports a temporary rate limit and releases the microphone", async () => {
     const { transport, fetch, events, track } = harness();
-    const message = "Try again after midnight UTC.";
+    const message = "Too many requests. Wait a moment and try again.";
     fetch.mockResolvedValueOnce(
       Response.json(
-        { error: { code: "demo_capacity", message, recoverable: true } },
+        { error: { code: "rate_limit_exceeded", message, recoverable: true } },
         { status: 429 },
       ),
     );

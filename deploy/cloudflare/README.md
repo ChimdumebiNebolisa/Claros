@@ -79,17 +79,13 @@ container restart, a secure owner cookie and actual text and voice.
 
 The container has a five-minute timeout after its Durable Object becomes inactive.
 The API allows two concurrent requests and FastAPI retains its 120-second
-request timeout. The Worker starts the backend on demand without a daily
-runtime or worksheet start cap. It ignores old runtime and upload counters.
-Request and upload rate limits still apply. The Worker counts up to 120
-guidance or tutoring requests combined, 120 spoken replies,
-24 exports and 12 transcription sessions per UTC day across all visitors.
-The transcription limit is 24 on December 29, 2026 UTC only.
-Each forwarded **Make it clearer** request uses one of the 120 shared
-tutoring requests through `/tutor-turns`. The 16-request counter applies
-only to the retired `/rephrase` route.
-Refusals before dispatch leave daily action allowances intact. Once forwarded,
-an action counts even if the browser loses its response.
+request timeout. The Worker starts the backend on demand. It ignores the old
+runtime, upload, voice, tutoring, speech, rewrite and export counters.
+There is no shared daily quota or service-wide hourly voice quota.
+The edge still limits requests per IP. FastAPI rate-limits uploads, voice
+starts and tutoring, including **Make it clearer**, over short windows.
+The cumulative Marin ceiling covers only generated speech. Transcription
+and tutoring can incur charges beyond the old daily request counts.
 Monitor allocated Container time, Worker and read/write usage, and OpenAI
 usage separately. Published usage allowances are shared by the account.
 

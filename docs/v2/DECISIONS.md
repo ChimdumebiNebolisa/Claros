@@ -261,7 +261,7 @@ automatic reconnect is permitted; failure preserves state and exposes
 Operational logs contain no raw PDF/question/answer text, audio, transcripts,
 provider payloads, API keys, review tokens, or session secrets. Persist only
 bounded conversation text required for the student’s active task; never store
-raw audio. The Worker limits API traffic and tracks daily usage. FastAPI
+raw audio. The Worker rate-limits API traffic by IP. FastAPI
 also limits expensive requests within each process.
 
 The original Cloud Run profile used 2 CPU, 2 GiB, concurrency 4, a 300-second
@@ -452,9 +452,10 @@ supersedes the GCP release path. It records no deployment of these changes.
 - One named Durable Object starts the container for admitted API requests.
   Static requests and public health checks leave it asleep. The demo allows
   two concurrent requests. FastAPI has a 120-second request budget.
-- As of 2026-12-29 the Worker starts the backend on demand throughout the
-  day. It no longer caps daily runtime or worksheet starts. The five-minute
-  inactivity timeout, rate limits and separate daily action caps remain.
+- As of 2026-12-29 the Worker starts the backend on demand and ignores all
+  legacy daily counters. Voice starts use the short per-owner rate limit
+  without an hourly pool shared across visitors. The five-minute inactivity
+  timeout, IP rate limit and cumulative Marin spending ceiling remain.
 - The container reaches R2 through a private outbound HTTP intercept. Each
   object key has a Durable Object that serializes create-only writes,
   conditional replacements and deletes. A fresh generation on every write

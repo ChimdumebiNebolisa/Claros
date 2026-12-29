@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { dailyCapacityError, route } from "../router.mjs";
+import { route } from "../router.mjs";
 
 const origin = "https://useclaros.tech";
 const request = (path, options) => new Request(origin + path, options);
@@ -48,7 +48,10 @@ test("blocked deployment, origin, request size and quotas are checked before wak
     method: "POST", headers: { Origin: origin, "Content-Length": "10551297" },
   }), env)).status, 413);
   env.API_RATE.limit = async () => ({ success: false });
-  assert.equal((await route(getAssignment, env)).status, 429);
+  const limited = await route(getAssignment, env);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Retry-After"), "60");
+  assert.equal((await limited.json()).error.code, "rate_limit_exceeded");
   assert.equal(seen.length, 0);
 });
 
@@ -117,18 +120,6 @@ test("admitted requests forward origin and owner session to a single backend", a
   assert.equal(seen[0].headers.get("Origin"), origin);
 });
 
-test("daily action exhaustion retries at UTC midnight", async () => {
-  const midnight = Date.UTC(2026, 11, 18);
-  for (const [remainingMs, seconds] of [[43_200_000, "43200"], [599_999, "600"], [1, "1"]]) {
-    const response = dailyCapacityError("Daily capacity reached.", midnight - remainingMs);
-    assert.equal(response.status, 429);
-    assert.equal(response.headers.get("Retry-After"), seconds);
-    const { error } = await response.json();
-    assert.equal(error.code, "demo_capacity");
-    assert.equal(error.message, "Daily capacity reached. Try again after midnight UTC.");
-  }
-});
-
 // Execute the real Worker with only the Cloudflare host interfaces substituted.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
@@ -147,17 +138,9 @@ function simulatedContainer(t) {
   const clock = { now: 100_000 };
   t.mock.method(Date, "now", () => clock.now);
   const records = new Map();
-  let pending = Promise.resolve();
   const storage = {
-    async get(keys) {
-      if (!Array.isArray(keys)) return records.get(keys);
-      return new Map(keys.map(key => [key, records.get(key)]));
-    },
+    async get(key) { return records.get(key); },
     async put(key, value) { records.set(key, value); },
-    transaction(action) {
-      pending = pending.then(() => action(storage));
-      return pending;
-    },
   };
   const calls = [];
   const container = {
@@ -180,22 +163,11 @@ function simulatedContainer(t) {
     CLAROS_OPENAI_API_KEY: "fixture",
     CLAROS_COOKIE_SECRET: "fixture",
     CLAROS_REVIEW_TOKEN_SECRET: "fixture",
+    CLAROS_SPEECH_BUDGET_CENTS: "500",
   });
   const post = (path = "/api/v2/assignments") => worker.fetch(request(path, { method: "POST" }));
   return { records, calls, post, worker, container, storage, clock };
 }
-
-test("twelve extra transcription sessions apply only on the approved UTC date", async t => {
-  const { post, clock } = simulatedContainer(t);
-  const start = Date.UTC(2026, 11, 29);
-  for (const [day, limit] of [[start - 86_400_000, 12], [start, 24], [start + 86_400_000, 12]]) {
-    clock.now = day + 100_000;
-    for (let i = 0; i < limit; i++) {
-      assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
-    }
-    assert.equal((await post("/api/v2/realtime/client-secret")).status, 429);
-  }
-});
 
 test("legacy capacity records do not block worksheets or restart a running backend", async t => {
   const { records, clock, post, container, storage, worker } = simulatedContainer(t);
@@ -220,56 +192,51 @@ test("legacy capacity records do not block worksheets or restart a running backe
   const { env } = start.mock.calls[0].arguments[0];
   assert.equal("CLAROS_CONTAINER_DEADLINE_MS" in env, false);
   assert.equal(env.CLAROS_REQUEST_TIMEOUT_SECONDS, "120");
+  assert.equal(env.CLAROS_SPEECH_BUDGET_CENTS, "500");
   container.running = false;
   assert.equal((await post()).status, 200);
   assert.equal(start.mock.callCount(), 2);
 });
 
-test("the remaining daily action caps apply before cold start and reset at midnight", async t => {
-  const { records, post, container, clock } = simulatedContainer(t);
+test("exhausted demo counters never block cold or running worksheet actions", async t => {
+  const { records, calls, post, container, storage } = simulatedContainer(t);
   const actions = [
-    ["/api/v2/realtime/client-secret", "voice-budget", 12],
+    ["/api/v2/realtime/client-secret", "voice-budget", 24],
     ["/api/v2/assignments/a/exports", "export-budget", 24],
     ["/api/v2/assignments/a/questions/q/rephrase", "rephrase-budget", 16],
     ["/api/v2/assignments/a/questions/q/tutor-speech", "speech-budget", 120],
     ["/api/v2/assignments/a/questions/q/tutor-turns", "guidance-budget", 120],
     ["/api/v2/assignments/a/questions/q/guidance", "guidance-budget", 120],
   ];
-  clock.now = 86_399_999;
-  for (const [path, key, count] of actions) {
-    records.set(key, { day: 0, count });
-    const blocked = await post(path);
-    assert.equal(blocked.status, 429);
-    assert.equal(blocked.headers.get("Retry-After"), "1");
-    assert.equal(container.running, false);
+  for (const [, key, count] of actions) records.set(key, { day: 0, count });
+  const read = t.mock.method(storage, "get");
+  const write = t.mock.method(storage, "put");
+  for (const [path] of actions) {
+    container.running = false;
+    for (const phase of ["cold", "warm"]) {
+      const response = await post(path);
+      assert.equal(response.status, 200, phase + " " + path);
+      assert.equal(new URL(calls.at(-1).url).pathname, path);
+    }
   }
-  assert.equal((await post()).status, 200);
-  clock.now++;
-  for (const [path] of actions) assert.equal((await post(path)).status, 200);
-  assert.deepEqual(records.get("guidance-budget"), { day: 1, count: 2 });
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(write.mock.callCount(), 0);
 });
 
-test("Make it clearer shares the tutoring pool, including its last request", async t => {
-  const { worker, records, calls, post, clock } = simulatedContainer(t);
+test("repeated voice starts and tutoring have no shared daily cutoff", async t => {
+  const { post, worker, calls } = simulatedContainer(t);
+  for (let i = 0; i < 25; i++) {
+    assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
+  }
   const path = "/api/v2/assignments/a/questions/q/tutor-turns";
-  const rewrite = () => worker.fetch(request(path, {
+  for (let i = 0; i < 120; i++) assert.equal((await post(path)).status, 200);
+  const rewrite = await worker.fetch(request(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ explicit_intent: "rephrase" }),
   }));
-  records.set("rephrase-budget", { day: 0, count: 16 });
-  records.set("guidance-budget", { day: 0, count: 119 });
-  assert.equal((await rewrite()).status, 200);
-  assert.equal((await calls[0].json()).explicit_intent, "rephrase");
-  assert.equal(records.get("guidance-budget").count, 120);
-  assert.equal(records.get("rephrase-budget").count, 16);
-  assert.equal((await post(path)).status, 429);
-  assert.equal((await rewrite()).status, 429);
-  assert.equal(calls.length, 1);
-  assert.equal(records.get("guidance-budget").count, 120);
-  clock.now = 86_400_000;
-  assert.equal((await rewrite()).status, 200);
-  assert.deepEqual(records.get("guidance-budget"), { day: 1, count: 1 });
+  assert.equal(rewrite.status, 200);
+  assert.equal((await calls.at(-1).json()).explicit_intent, "rephrase");
 });
 
 test("concurrent worksheets share startup and retain the two-request limit", async t => {
@@ -282,65 +249,43 @@ test("concurrent worksheets share startup and retain the two-request limit", asy
   assert.equal(calls.length, 2);
 });
 
-test("only one concurrent action can take the final daily slot", async t => {
-  const { post, records, calls } = simulatedContainer(t);
-  records.set("voice-budget", { day: 0, count: 11 });
+test("two simultaneous microphone starts reach the backend", async t => {
+  const { post, calls } = simulatedContainer(t);
   const path = "/api/v2/realtime/client-secret";
   const responses = await Promise.all([post(path), post(path)]);
-  assert.deepEqual(responses.map(r => r.status).sort(), [200, 429]);
-  assert.deepEqual(records.get("voice-budget"), { day: 0, count: 12 });
-  assert.equal(calls.length, 1);
+  assert.deepEqual(responses.map(r => r.status), [200, 200]);
+  assert.equal(calls.length, 2);
 });
 
-test("actions count on the dispatch day across startup and storage waits", async t => {
-  const { post, clock, container, storage, records } = simulatedContainer(t);
-  clock.now = 86_399_999;
-  const start = container.start;
-  container.start = options => {
-    clock.now++;
-    start.call(container, options);
-  };
-  const path = "/api/v2/assignments/a/exports";
-  assert.equal((await post(path)).status, 200);
-  assert.deepEqual(records.get("export-budget"), { day: 1, count: 1 });
-  clock.now = 2 * 86_400_000 - 1;
-  const put = storage.put;
-  storage.put = async (key, value) => {
-    clock.now++;
-    await put(key, value);
-  };
-  assert.equal((await post(path)).status, 200);
-  assert.deepEqual(records.get("export-budget"), { day: 2, count: 1 });
-});
-
-test("cancellation before dispatch returns a reserved action and stops uploads", async t => {
-  const { storage, calls, records, worker } = simulatedContainer(t);
-  const controller = new AbortController();
-  const put = storage.put;
-  storage.put = async (key, value) => {
-    await put(key, value);
-    controller.abort();
-  };
+test("cancellation before dispatch stops exports and uploads", async t => {
+  const { calls, worker } = simulatedContainer(t);
   for (const path of ["/api/v2/assignments/a/exports", "/api/v2/assignments"]) {
+    const controller = new AbortController();
     const req = request(path, { method: "POST", signal: controller.signal });
-    assert.equal((await worker.fetch(req)).status, 503);
+    const pending = worker.fetch(req);
+    controller.abort();
+    assert.equal((await pending).status, 503);
   }
-  assert.equal(records.get("export-budget").count, 0);
   assert.equal(calls.length, 0);
 });
 
-test("startup failures cost no action, but a lost response after dispatch still counts", async t => {
-  const { records, post, container } = simulatedContainer(t);
+test("startup and dispatch failures release capacity without resending", async t => {
+  const { post, container, calls } = simulatedContainer(t);
   const start = container.start;
   const path = "/api/v2/assignments/a/exports";
   container.start = () => { throw new Error("startup failed"); };
   assert.equal((await post(path)).status, 503);
-  assert.equal(records.has("export-budget"), false);
+  assert.equal(calls.length, 0);
   container.start = start;
+  const dispatch = container.fetch;
   container.fetch = async req => {
     if (req === "http://container/health") return new Response(null);
+    calls.push(req);
     throw new Error("response lost");
   };
   assert.equal((await post(path)).status, 503);
-  assert.equal(records.get("export-budget").count, 1);
+  assert.equal(calls.length, 1);
+  container.fetch = dispatch;
+  assert.equal((await post(path)).status, 200);
+  assert.equal(calls.length, 2);
 });

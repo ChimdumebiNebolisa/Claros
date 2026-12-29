@@ -184,6 +184,12 @@ Durable Object starts the FastAPI container and checks its internal `/health`.
 Public health alone cannot prove worksheet readiness. Local FastAPI can serve
 the same built application. API requests never use the SPA fallback.
 
+The Worker ignores legacy demo counters on cold and warm requests. No
+worksheet action depends on a shared daily allowance or a UTC reset. Voice
+starts are rate-limited per owner without a shared hourly quota. IP traffic
+limits, concurrent request bounds and the separate cumulative speech ledger
+remain in effect.
+
 The API covers assignment creation/status, Range-capable authorized source
 streaming, page context, candidate creation, optional rephrasing, review,
 confirmation, revision, idempotent export/status/download, and Realtime client

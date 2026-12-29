@@ -107,14 +107,3 @@ export async function route(request, env) {
     return apiError(503, "backend_unavailable", "Claros could not open the workspace. Try again shortly.", 10);
   }
 }
-
-export const DAY_MS = 86_400_000;
-
-export function dailyCapacityError(message, now = Date.now()) {
-  const secondsToMidnight = Math.ceil((DAY_MS - now % DAY_MS) / 1000);
-  return apiError(429, "demo_capacity", `${message} Try again after midnight UTC.`, secondsToMidnight);
-}
-
-export function voiceLimit(now) {
-  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 24 : 12;
-}

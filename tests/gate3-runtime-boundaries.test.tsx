@@ -771,13 +771,12 @@ describe("Gate 3 runtime boundaries", () => {
     expect(realtimeMocks.load).not.toHaveBeenCalled();
     expect(sessionStorage.length + localStorage.length).toBe(0);
   });
-  it("explains a daily capacity refusal before microphone capture", async () => {
+  it("explains a temporary rate limit before microphone capture", async () => {
     const { user } = await openTutor();
-    const message =
-      "The demo has reached its daily capacity. Try again after midnight UTC.";
+    const message = "Too many requests. Wait a moment and try again.";
     apiMocks.tutorState.mockRejectedValueOnce(
       new ClarosApiError(
-        { code: "demo_capacity", message, recoverable: true },
+        { code: "rate_limit_exceeded", message, recoverable: true },
         429,
       ),
     );

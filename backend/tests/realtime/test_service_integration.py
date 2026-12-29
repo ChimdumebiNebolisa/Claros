@@ -377,9 +377,9 @@ def test_credential_route_binds_owner_question_mode_version_expiry_and_rate_limi
     assert len(issuer.calls) == 1
 
 
-def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
+def test_realtime_rate_limit_is_independent_for_each_owner(tmp_path: Path) -> None:
     settings = _settings(
-        tmp_path / "shared", realtime_rate_limit=20, transcription_scope_verified=True
+        tmp_path / "shared", realtime_rate_limit=13, transcription_scope_verified=True
     )
     issuer = CapturingIssuer()
     service = AssignmentApplicationService(
@@ -414,7 +414,7 @@ def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
                 "mode": "guided",
             }
             payload["context_epoch"] = _activate(owner, payload)
-            for _ in range(6):
+            for _ in range(13):
                 issued = owner.post(
                     "/api/v2/realtime/client-secret", json=payload, headers=MUTATION_HEADERS
                 )
@@ -425,4 +425,4 @@ def test_realtime_service_limit_is_shared_by_owners(tmp_path: Path) -> None:
         )
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "rate_limit_exceeded"
-    assert len(issuer.calls) == 12
+    assert len(issuer.calls) == 26
