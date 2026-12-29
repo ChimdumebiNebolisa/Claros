@@ -709,9 +709,6 @@ export function QuestionSetupWorkspace(
     >
       <div className={styles.taskPane}>
         <header className={styles.header}>
-          <p className={styles.eyebrow}>
-            {editing ? "Fix questions" : "One quick check"}
-          </p>
           <h1 id="question-setup-title">
             {editing
               ? "Make the question list match."

@@ -149,7 +149,7 @@ export const attributionForOrigin = (
 
 export const destinationCopy = (placement: PlacementKind) =>
   placement === "inline"
-    ? "Your answer fits on the original worksheet."
+    ? "Your answer fits on the worksheet. Only the new PDF will change."
     : "This answer will appear on an attached answer page.";
 
 export const answerAddedCopy = (placement: PlacementKind) =>

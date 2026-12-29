@@ -59,6 +59,61 @@ async function sendMessage(page: Page, message: string) {
   await page.getByRole("button", { name: "Send to Claros" }).click();
 }
 
+test("the centered microphone and exact review share the light workspace at 320px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openWorkspace(page);
+  const mic = page.getByRole("button", { name: "Start speaking" });
+  const review = page.getByRole("link", { name: "Review answers" });
+  const header = page.locator(".v2-topbar");
+  await expect(mic).toBeEnabled();
+  await expect(mic).toHaveCSS("background-color", "rgb(21, 94, 239)");
+  await expect(mic).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const initial = await review.boundingBox();
+  expect(initial?.height).toBe(44);
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveCSS(
+    "background-color",
+    "rgb(255, 255, 255)",
+  );
+  const settings = page.getByText("Read aloud and speaking speed", {
+    exact: true,
+  });
+  await settings.click();
+  const voice = page.getByRole("combobox", { name: "Voice", exact: true });
+  await expect(voice).toBeVisible();
+  await voice.evaluate((select) => {
+    const option = document.createElement("option");
+    option.textContent =
+      "Long device voice name in the system language (United Kingdom)";
+    select.append(option);
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await settings.click();
+  await enterReview(page, "Plants use sunlight to grow.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { name: "Review your exact answer" }),
+  ).toBeFocused();
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  expect((await review.boundingBox())?.width).toBe(initial?.width);
+  await settings.click();
+  await expect(voice).toHaveCSS("height", "44px");
+  const confirm = page.getByRole("button", { name: "Use this exact answer" });
+  await expect(confirm).toHaveCSS("background-color", "rgb(21, 94, 239)");
+  await expect(
+    page.getByText("Attached answer page", { exact: true }),
+  ).toHaveCSS("color", "rgb(14, 74, 184)");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.getByRole("button", { name: "Change answer" }).click();
+  await expect(mic).toBeEnabled();
+});
+
 test("deterministic Realtime replay preserves capture intent, typed continuity, and question drafts", async ({
   page,
 }) => {
@@ -251,7 +306,7 @@ test("review is exact, stale approval is invalidated by revision, and acknowledg
   ).toHaveCount(0);
   await expect(
     page.getByText(
-      /answer (?:fits on the original worksheet|will appear on an attached answer page)/i,
+      /answer (?:fits on the worksheet|will appear on an attached answer page)/i,
     ),
   ).toBeVisible();
   await page.getByRole("button", { name: "Use this exact answer" }).click();

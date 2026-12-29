@@ -1,6 +1,6 @@
 import { ArrowRight, Menu, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Brand } from "./Brand";
 import { cn } from "./ui/cn";
@@ -43,8 +43,19 @@ function PrimaryLink({ className }: { className?: string }) {
 
 function MobileNavigation() {
   const navigatedToSection = useRef(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) setOpen(false);
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [open]);
+
   return (
-    <Dialog.Root>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
         <button
           type="button"
@@ -60,6 +71,12 @@ function MobileNavigation() {
           className="fixed inset-y-0 right-0 z-50 w-[min(88vw,360px)] overflow-y-auto border-l border-[var(--claros-line)] bg-white p-6 shadow-[-24px_0_70px_rgba(17,32,51,.14)] outline-none md:hidden"
           onCloseAutoFocus={(event) => {
             if (navigatedToSection.current) event.preventDefault();
+            else if (window.matchMedia("(min-width: 48rem)").matches) {
+              event.preventDefault();
+              document
+                .querySelector<HTMLAnchorElement>("header nav a")
+                ?.focus();
+            }
             navigatedToSection.current = false;
           }}
         >

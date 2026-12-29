@@ -32,7 +32,6 @@ export type IntakeFlowProps = {
 const copyForState = (state: IntakeViewState) => {
   if (state.kind === "checking") {
     return {
-      eyebrow: "Document check",
       title: "Checking your worksheet.",
       description:
         "Claros is reading the selectable text, finding questions, and checking where answers can go.",
@@ -41,27 +40,16 @@ const copyForState = (state: IntakeViewState) => {
 
   if (state.kind === "ready") {
     return {
-      eyebrow: "Ready to answer",
       title: "Your worksheet is ready.",
       description:
         "Start one conversation with Claros. You will review every word before anything reaches the completed PDF.",
     };
   }
 
-  if (state.kind === "unsupported") {
-    return {
-      eyebrow: "Worksheet check",
-      title: "Bring in a worksheet.",
-      description:
-        "Claros supports native-text short-answer PDFs with selectable text, up to 8 pages and 40 questions.",
-    };
-  }
-
   return {
-    eyebrow: "New assignment",
     title: "Bring in a worksheet.",
     description:
-      "Use a native-text short-answer PDF with selectable text, up to 8 pages and 40 questions.",
+      "Choose a short-answer PDF with selectable text, up to 8 pages and 40 questions.",
   };
 };
 
@@ -71,7 +59,6 @@ export function IntakeFlow({ state, ...actions }: IntakeFlowProps) {
   return (
     <section className={styles.flow} aria-labelledby="intake-title">
       <header className={styles.header}>
-        <p className={styles.eyebrow}>{copy.eyebrow}</p>
         <h1 id="intake-title" className={styles.title} tabIndex={-1}>
           {copy.title}
         </h1>

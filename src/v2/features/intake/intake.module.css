@@ -6,22 +6,12 @@
   max-width: 660px;
 }
 
-.eyebrow {
-  margin: 0 0 12px;
-  color: var(--claros-blue-dark);
-  font-size: 13px;
-  font-weight: 720;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .title {
   margin: 0;
   color: var(--claros-ink);
-  font-family: var(--font-display);
-  font-size: clamp(2.55rem, 5vw, 4.25rem);
-  font-weight: 400;
-  line-height: 1.02;
+  font-size: 2rem;
+  font-weight: 680;
+  line-height: 1.2;
   outline: none;
 }
 
@@ -31,6 +21,7 @@
   color: var(--claros-muted);
   font-size: 16px;
   line-height: 1.65;
+  text-wrap: pretty;
 }
 
 .panel {
@@ -38,10 +29,6 @@
 }
 
 @media (max-width: 767px) {
-  .eyebrow {
-    margin-bottom: 10px;
-  }
-
   .panel {
     margin-top: 26px;
   }

@@ -7,7 +7,7 @@
 
 .surface,
 .reviewSurface {
-  max-width: 760px;
+  max-width: 789px;
 }
 
 .centeredSurface {
@@ -39,10 +39,9 @@
   max-width: 680px;
   margin: 0;
   color: var(--claros-ink);
-  font-family: var(--font-display);
-  font-size: clamp(2rem, 3.8vw, 3.2rem);
-  font-weight: 400;
-  line-height: 1.06;
+  font-size: 2rem;
+  line-height: 1.2;
+  font-weight: 680;
 }
 
 .intro,
@@ -127,13 +126,12 @@
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 28px;
+  margin-top: 20px;
 }
 
 .control,
 .rowControl {
   min-height: 44px;
-  border: 0;
 }
 
 .rowControl {
@@ -211,8 +209,8 @@
 .exactAnswerCard {
   margin-top: 20px;
   padding: 16px 20px;
-  border: 0;
-  border-left: 2px solid var(--claros-blue);
+  border: 1px solid var(--claros-blue-line);
+  border-radius: 12px;
   background: var(--claros-blue-soft);
 }
 
@@ -234,8 +232,9 @@
   gap: 12px;
   margin-top: 16px;
   padding: 13px 15px;
-  border: 1px solid;
+  border: 1px solid var(--claros-line);
   border-radius: 10px;
+  color: var(--claros-blue-dark);
 }
 
 .destination svg {
@@ -258,29 +257,10 @@
 }
 
 .destination > div > span {
+  color: var(--claros-ink);
   margin-top: 3px;
   font-size: 14px;
   line-height: 1.5;
-}
-
-.destinationInline {
-  border-color: #b7e1ce;
-  background: var(--claros-green-soft);
-  color: #116b4b;
-}
-
-.destinationInline > div > span {
-  color: var(--claros-ink);
-}
-
-.destinationAppendix {
-  border-color: #f0d49c;
-  background: var(--claros-amber-soft);
-  color: #874907;
-}
-
-.destinationAppendix > div > span {
-  color: var(--claros-ink);
 }
 
 .successMark {
@@ -523,8 +503,13 @@
 }
 
 @media (max-width: 640px) {
-  .reviewSurface {
-    padding: 0 0 0 16px;
+  .exactAnswerCard {
+    padding: 14px;
+  }
+
+  .reviewInstruction {
+    font-size: 0.9375rem;
+    margin-top: 10px;
   }
 
   .comparisonGrid {

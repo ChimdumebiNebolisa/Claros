@@ -246,13 +246,12 @@ export function ExactAnswerReview({
 }: ExactAnswerReviewProps) {
   return (
     <section className={styles.reviewSurface} aria-labelledby="review-title">
-      <p className={styles.eyebrow}>Exact answer review</p>
       <h1 id="review-title" className={styles.title}>
         Review your exact answer
       </h1>
       <p className={styles.reviewInstruction}>
-        Check every word. Only the “Use this exact answer” button approves it.
-        Speech alone cannot approve it.
+        Check every word. To approve, select “Use this exact answer.” Speaking
+        alone won’t approve it.
       </p>
 
       <div className={styles.exactAnswerCard}>
@@ -317,16 +316,11 @@ export type DestinationStatusProps = {
 
 export function DestinationStatus({ placement }: DestinationStatusProps) {
   return (
-    <div
-      className={`${styles.destination} ${placement === "appendix" ? styles.destinationAppendix : styles.destinationInline}`}
-      role="status"
-    >
+    <div className={styles.destination} role="status">
       <FileCheck02 aria-hidden="true" />
       <div>
         <strong>
-          {placement === "inline"
-            ? "Original worksheet"
-            : "Attached answer page"}
+          {placement === "inline" ? "Worksheet page" : "Attached answer page"}
         </strong>
         <span>{destinationCopy(placement)}</span>
       </div>
@@ -349,7 +343,6 @@ export function ConfirmingAnswerState({
       aria-labelledby="confirming-title"
       aria-busy="true"
     >
-      <p className={styles.eyebrow}>Exact answer review</p>
       <h1 id="confirming-title" className={styles.title}>
         Adding your exact answer
       </h1>
@@ -377,9 +370,7 @@ export function AnswerAddedState({
   onContinue,
 }: AnswerAddedStateProps) {
   const destination =
-    answer.placement === "inline"
-      ? "Original worksheet"
-      : "Attached answer page";
+    answer.placement === "inline" ? "Worksheet page" : "Attached answer page";
 
   return (
     <section className={styles.surface} aria-labelledby="answer-added-title">
@@ -466,7 +457,6 @@ export function WorksheetReview({
       className={styles.surface}
       aria-labelledby="worksheet-review-title"
     >
-      <p className={styles.eyebrow}>Worksheet review</p>
       <h1 id="worksheet-review-title" className={styles.title}>
         Review answers
       </h1>
@@ -531,7 +521,7 @@ export function WorksheetReview({
                       <span aria-hidden="true">·</span>
                       <span>
                         {answer.placement === "inline"
-                          ? "Original worksheet"
+                          ? "Worksheet page"
                           : "Attached answer page"}
                       </span>
                     </div>
@@ -597,7 +587,6 @@ export function ExportProgressState() {
       aria-labelledby="export-progress-title"
       aria-busy="true"
     >
-      <p className={styles.eyebrow}>Completed PDF</p>
       <h1 id="export-progress-title" className={styles.title}>
         Preparing your completed PDF
       </h1>
@@ -628,7 +617,6 @@ export function ExportFailureState({
       className={styles.centeredSurface}
       aria-labelledby="export-failed-title"
     >
-      <p className={styles.eyebrow}>Completed PDF</p>
       <h1 id="export-failed-title" className={styles.title}>
         The PDF could not be prepared
       </h1>
@@ -681,7 +669,6 @@ export function ExportCompleteState({
       <div className={styles.successMark} aria-hidden="true">
         <CheckCircle />
       </div>
-      <p className={styles.eyebrow}>Completed PDF</p>
       <h1 id="export-complete-title" className={styles.title}>
         {title}
       </h1>

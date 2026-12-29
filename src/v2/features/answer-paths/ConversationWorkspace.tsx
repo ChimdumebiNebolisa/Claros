@@ -188,13 +188,14 @@ export function ConversationWorkspace({
   if (reviewContent) {
     return (
       <section
-        className="grid w-full max-w-[820px] gap-7"
+        className="grid w-full min-w-0 grid-cols-1 gap-5"
         aria-label="Conversation workspace"
       >
         <QuestionHeader
           question={question}
           totalQuestions={totalQuestions}
           sourceAction={sourceAction}
+          reviewing
         />
         {reviewContent}
         {readback}
@@ -344,7 +345,6 @@ export function ConversationWorkspace({
                   </Button>
                   <Button
                     color="primary"
-                    className="answer-review"
                     iconTrailing={ChevronRight}
                     onPress={onReview}
                   >

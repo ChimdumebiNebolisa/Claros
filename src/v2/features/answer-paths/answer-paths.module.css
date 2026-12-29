@@ -120,8 +120,8 @@
 
 .voiceControlFailure {
   grid-template-columns: 1fr;
-  border-color: #f0d49c;
-  background: var(--claros-amber-soft);
+  border-color: var(--claros-control);
+  background: var(--claros-soft);
 }
 
 .voiceStatusRow {

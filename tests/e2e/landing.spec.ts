@@ -50,6 +50,30 @@ test("landing CTA reaches the real application without loading document or Realt
   ).toBeVisible();
 });
 
+test("resizing an open mobile menu restores desktop navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Open navigation" });
+  await open.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+
+  await page.setViewportSize({ width: 1024, height: 680 });
+  await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(
+    0,
+  );
+  const how = page.getByRole("link", { name: "How it works" });
+  await expect(how).toBeFocused();
+  await how.click();
+  await expect(page.locator("#how-it-works")).toBeInViewport();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open.click();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
+
 test("landing paper motion follows the reduced-motion preference", async ({
   page,
 }) => {
@@ -166,6 +190,39 @@ test("sample selection creates a real assignment and opens one conversation", as
   await expect(
     page.getByRole("button", { name: "View original worksheet" }),
   ).toBeVisible();
+});
+
+test("a retry reports the new file error and a valid worksheet clears it", async ({
+  page,
+}) => {
+  await page.goto("/app");
+  const file = page.getByLabel("Choose a PDF worksheet");
+  const picker = page.getByRole("button", { name: "Choose a PDF" });
+  await expect(picker).toHaveCount(1);
+  const chooser = page.waitForEvent("filechooser");
+  await picker.press("Enter");
+  await (
+    await chooser
+  ).setFiles({
+    name: "unreadable.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("invalid"),
+  });
+  await expect(page.getByRole("alert")).toContainText(
+    "This worksheet could not be opened",
+  );
+  await file.setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("notes"),
+  });
+  await expect(page.getByRole("alert")).toContainText("This file isn’t a PDF");
+  await expect(picker).toHaveAccessibleDescription(/PDF with selectable text/);
+  await file.setInputFiles(supportedWorksheet);
+  await expect(
+    page.getByRole("button", { name: "Looks right. Start" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("supported upload uses the same real assignment pipeline", async ({

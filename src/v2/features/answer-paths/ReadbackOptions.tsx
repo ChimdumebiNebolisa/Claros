@@ -49,7 +49,7 @@ export function ReadbackOptions({
     }
   }
   return (
-    <details className="text-sm leading-6">
+    <details className="text-sm leading-6 open:[&>*+*]:mt-3">
       <summary className="min-h-11 cursor-pointer py-2 font-semibold text-[var(--claros-blue-dark)]">
         Read aloud and speaking speed
       </summary>

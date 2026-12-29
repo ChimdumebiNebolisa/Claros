@@ -98,10 +98,12 @@ describe("AssignmentUploadPanel", () => {
     const input = screen.getByLabelText(
       "Choose a PDF worksheet",
     ) as HTMLInputElement;
-    await user.upload(
-      input,
-      new File(["plain text"], "notes.txt", { type: "text/plain" }),
-    );
+    const invalid = new File(["plain text"], "notes.txt", {
+      type: "text/plain",
+    });
+    await user.upload(input, invalid);
+    await user.upload(input, invalid);
+    expect(onValidationError).toHaveBeenCalledTimes(2);
     expect(onValidationError).toHaveBeenCalledWith("not_pdf");
 
     await user.upload(

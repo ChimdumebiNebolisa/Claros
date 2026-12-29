@@ -39,7 +39,7 @@ const colors: Record<ButtonColor, string> = {
   primary:
     "border-transparent bg-[var(--claros-blue)] text-white shadow-[0_1px_2px_rgba(17,32,51,.14)] hover:bg-[var(--claros-blue-dark)]",
   secondary:
-    "border-[var(--claros-line-strong)] bg-white text-[var(--claros-ink)] shadow-[0_1px_2px_rgba(17,32,51,.06)] hover:border-[#9aa8bd] hover:bg-[var(--claros-soft)]",
+    "border-[var(--claros-control)] bg-white text-[var(--claros-ink)] shadow-[0_1px_2px_rgba(17,32,51,.06)] hover:border-[var(--claros-blue)] hover:bg-[var(--claros-blue-soft)]",
   tertiary:
     "border-transparent bg-transparent text-[var(--claros-ink)] hover:bg-[var(--claros-soft)]",
   "link-gray":

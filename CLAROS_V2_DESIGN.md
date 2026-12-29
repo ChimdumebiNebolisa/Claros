@@ -257,34 +257,41 @@ clear that typing can replace voice and that the original PDF stays intact.
 
 ## 9. Color system
 
+The landing page and the entire worksheet flow use the same white and blue
+palette. The centered microphone uses the primary blue with a white icon.
+Keep the original PDF colors intact in every preview and export.
+
+The shared values live in `src/styles/v2.css`.
+
 ```css
---ink: #111827;
---muted: #5d6677;
---quiet: #8b94a5;
---line: #dfe5ef;
---line-strong: #cbd5e1;
---paper: #ffffff;
---soft: #f7f9fc;
---blue: #075ee8;
---blue-dark: #064bbb;
---blue-soft: #eef5ff;
---blue-mist: #dcecff;
---green: #16835d;
---green-soft: #ecf9f3;
---amber: #ad6411;
---amber-soft: #fff8e8;
---night: #090b10;
---night-card: #121722;
+--claros-ink: #172033;
+--claros-muted: #5b667a;
+--claros-quiet: var(--claros-muted);
+--claros-control: #7586a0;
+--claros-blue-line: #bad2fa;
+--claros-line: #dfe6f0;
+--claros-line-strong: #c8d2e1;
+--claros-paper: #fff;
+--claros-canvas: #f4f7fb;
+--claros-soft: #f4f7fb;
+--claros-blue: #155eef;
+--claros-blue-dark: #0e4ab8;
+--claros-blue-soft: #f2f7ff;
+--claros-blue-mist: #e8f1ff;
+--claros-green: #17795b;
+--claros-green-soft: #ecf9f3;
+--claros-error: #b42318;
+--claros-night: #111a2c;
+--claros-night-card: #19243a;
 ```
 
 ### Usage rules
 
-- Blue: primary action, focus, selected wording, active question
-- Green: completed and safely placed states only
-- Amber: attention or answer-page fallback, not general decoration
-- Red: actual errors only
-- Pale-blue gradients: marketing atmosphere, not behind dense application text
-- Dark surfaces: one trust section and student chat bubbles; not the entire product
+- Use blue for primary actions, focus, selected wording and the active question.
+- Use pale blue for the conversation panel and exact answer under review.
+- Identify both inline and attached placement with text and a blue document icon.
+- Reserve green for successful outcomes and red for errors.
+- Keep the same header, question progress and review link during answer review.
 
 ---
 

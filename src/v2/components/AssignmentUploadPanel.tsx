@@ -78,7 +78,7 @@ function UploadControl({
   return (
     <div className="grid gap-4">
       <div
-        className={`grid min-h-[230px] place-items-center rounded-[16px] border border-dashed px-6 py-9 text-center transition-[border-color,background-color,box-shadow] ${isDragging ? "border-[var(--claros-blue)] bg-[var(--claros-blue-soft)] ring-4 ring-[rgba(21,94,239,.1)]" : "border-[var(--claros-line-strong)] bg-[var(--claros-canvas)]"}`}
+        className={`grid min-h-[230px] place-items-center rounded-[16px] border border-dashed px-6 py-9 text-center transition-[border-color,background-color,box-shadow] ${isDragging ? "border-[var(--claros-blue)] bg-[var(--claros-blue-mist)] ring-4 ring-[rgba(21,94,239,.1)]" : "border-[var(--claros-control)] bg-[var(--claros-blue-soft)]"}`}
         onDragEnter={(event) => {
           event.preventDefault();
           setIsDragging(true);
@@ -97,24 +97,23 @@ function UploadControl({
           >
             <UploadCloud className="size-5" />
           </span>
-          <h2 className="mt-5 text-lg font-semibold tracking-[-0.02em] text-[var(--claros-ink)]">
-            Bring in a worksheet
-          </h2>
-          <p className="mt-2 text-sm leading-6 text-[var(--claros-muted)]">
-            Drop a text-based PDF here, or choose one from your device.
+          <p className="mt-4 text-base font-semibold text-[var(--claros-ink)]">
+            Drop a PDF here or choose one from your device.
           </p>
           <input
             ref={inputRef}
-            className="sr-only"
+            hidden
             type="file"
             accept="application/pdf,.pdf"
             tabIndex={-1}
             aria-label="Choose a PDF worksheet"
             aria-invalid={validationMessage ? true : undefined}
             aria-describedby={validationMessage ? uploadErrorId : undefined}
-            onChange={(event) =>
-              acceptFile(event.currentTarget.files?.item(0) ?? undefined)
-            }
+            onChange={(event) => {
+              const file = event.currentTarget.files?.item(0);
+              event.currentTarget.value = "";
+              acceptFile(file ?? undefined);
+            }}
           />
           <Button
             color="primary"
@@ -126,7 +125,7 @@ function UploadControl({
             Choose a PDF
           </Button>
           <span className="mt-3 text-xs text-[var(--claros-muted)]">
-            Up to 10 MiB and 8 pages
+            Up to 10 MiB
           </span>
           <p className="mt-2 text-xs leading-5 text-[var(--claros-muted)]">
             Use a sample or a worksheet without student records.
@@ -254,7 +253,8 @@ export function AssignmentUploadPanel(props: AssignmentUploadPanelProps) {
 
   return (
     <section aria-label="Worksheet upload" className="grid gap-5">
-      {state.kind === "error" ? (
+      {state.kind === "error" &&
+      (!props.validationMessage || props.onRetrySetup) ? (
         <StatusNotice
           tone="error"
           title={

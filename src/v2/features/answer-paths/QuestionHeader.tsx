@@ -5,13 +5,16 @@ export type QuestionHeaderProps = {
   question: Question;
   totalQuestions: number;
   sourceAction?: ReactNode;
+  reviewing?: boolean;
 };
 
 export function QuestionHeader({
   question,
   totalQuestions,
   sourceAction,
+  reviewing,
 }: QuestionHeaderProps) {
+  const Heading = reviewing ? "h2" : "h1";
   const prompt = question.prompt
     .trim()
     .replace(/^(?:(?:question\s+)?\d{1,2}[.)]\s+)+(?=\p{L})/iu, "");
@@ -27,18 +30,18 @@ export function QuestionHeader({
       ? [instruction, trailingDirection].filter(Boolean).join("\n")
       : instruction;
   return (
-    <header className="border-b border-[var(--claros-line)] pb-5">
+    <header className="border-b border-[var(--claros-line)] pb-3">
       {sourceAction ? null : (
         <p className="m-0 text-sm font-semibold text-[var(--claros-blue-dark)]">
           Question {question.index} of {totalQuestions}
         </p>
       )}
-      <h1
-        className="mt-3 max-w-[32ch] break-words font-display text-[clamp(2.1rem,4.2vw,3.65rem)] font-normal leading-[1.03] text-[var(--claros-ink)] outline-none"
+      <Heading
+        className="break-words text-xl font-semibold leading-tight tracking-[-0.02em] text-[var(--claros-ink)] sm:text-2xl"
         tabIndex={-1}
       >
         {stem}
-      </h1>
+      </Heading>
       {directions ? (
         <p className="mt-3 max-w-[720px] whitespace-pre-line break-words text-[15px] leading-6 text-[var(--claros-muted)]">
           {directions}

@@ -563,11 +563,11 @@ export default function WorkspaceShell({
   );
   const viewOriginal = (
     <Button
-      color="link-gray"
+      color="link-color"
       size="sm"
-      className="min-h-11"
-      iconLeading={answering ? FileText : Eye}
-      iconTrailing={answering ? ExternalLink : undefined}
+      className="min-h-11 px-0"
+      iconLeading={FileText}
+      iconTrailing={ExternalLink}
       onPress={() => setWorksheetOpen(true)}
     >
       View original worksheet
@@ -1726,17 +1726,33 @@ export default function WorkspaceShell({
   );
 
   const taskContent = (() => {
-    if (snapshot.matches("upload")) {
+    if (snapshot.matches("upload") || snapshot.matches("rejected")) {
+      const rejected = snapshot.matches("rejected");
       return (
         <IntakeFlow
-          state={{ kind: "upload" }}
+          state={
+            rejected
+              ? {
+                  kind: "unsupported",
+                  message:
+                    context.error?.message ??
+                    "This PDF needs selectable text before Claros can find its questions.",
+                  recoverable: context.error?.recoverable ?? true,
+                }
+              : { kind: "upload" }
+          }
+          onRetrySetup={
+            rejected && failedSetup
+              ? () => void startAnalysis({ retry: failedSetup })
+              : undefined
+          }
           validationMessage={validationMessage}
           onFileSelected={(file) => void startAnalysis({ file })}
           onValidationError={(error) =>
             setValidationMessage(
               error === "file_too_large"
-                ? "Choose a PDF smaller than 10 MiB."
-                : "Choose a PDF file.",
+                ? "Choose a PDF that is 10 MiB or smaller."
+                : "This file isn’t a PDF. Choose a PDF with selectable text.",
             )
           }
           onTrySample={() =>
@@ -1765,30 +1781,6 @@ export default function WorkspaceShell({
             preview={analysisPreview.source}
           />
         </Suspense>
-      );
-    }
-    if (snapshot.matches("rejected")) {
-      return (
-        <IntakeFlow
-          state={{
-            kind: "unsupported",
-            message:
-              context.error?.message ??
-              "This PDF needs selectable text before Claros can find its questions.",
-            recoverable: context.error?.recoverable ?? true,
-          }}
-          onFileSelected={(file) => void startAnalysis({ file })}
-          onValidationError={() => undefined}
-          onRetrySetup={
-            failedSetup
-              ? () => void startAnalysis({ retry: failedSetup })
-              : undefined
-          }
-          onTrySample={() =>
-            void startAnalysis({ sampleId: "biology-short-answer" })
-          }
-          onShowLimitations={() => navigate("/#pdf-support")}
-        />
       );
     }
     if (snapshot.matches("ready") && assignment) {
@@ -2299,7 +2291,7 @@ export default function WorkspaceShell({
   const progress = !assignment
     ? snapshot.matches("checking")
       ? "Checking worksheet"
-      : "Start"
+      : "New worksheet"
     : snapshot.matches("worksheetReview")
       ? `${answeredCount} of ${assignment.questions.length} answered`
       : isQuestionSetup
@@ -2314,13 +2306,13 @@ export default function WorkspaceShell({
     <main className="v2-app-shell" data-answering={answering || undefined}>
       <header className="v2-topbar">
         <Brand />
-        <span className="v2-topbar-title">
-          {assignment?.title ?? "New worksheet"}
+        <span className="v2-topbar-title" title={assignment?.title}>
+          {assignment?.title}
         </span>
         <span className="v2-topbar-progress" role="status">
           {progress}
           {question && conversationIsVisible && assignment ? (
-            answering && assignment.questions.length <= 10 ? (
+            assignment.questions.length <= 10 ? (
               <span className="answer-progress" aria-hidden="true">
                 {assignment.questions.map((item) => (
                   <span
@@ -2341,6 +2333,7 @@ export default function WorkspaceShell({
         </span>
         {assignment &&
         !snapshot.matches("worksheetReview") &&
+        !snapshot.matches("exportComplete") &&
         !snapshot.matches("confirming") &&
         !isQuestionSetup ? (
           <Link
@@ -2349,7 +2342,7 @@ export default function WorkspaceShell({
             onClick={() => actor.send({ type: "OPEN_WORKSHEET_REVIEW" })}
           >
             Review answers
-            {answering && <ChevronRight size={18} aria-hidden="true" />}
+            <ChevronRight size={18} aria-hidden="true" />
           </Link>
         ) : null}
       </header>

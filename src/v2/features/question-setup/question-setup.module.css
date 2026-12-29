@@ -21,7 +21,7 @@
 
 .taskPane {
   min-width: 0;
-  padding: 44px clamp(28px, 4vw, 64px) 52px;
+  padding: 36px clamp(28px, 4vw, 64px) 52px;
   border-right: 1px solid var(--claros-line);
 }
 
@@ -29,22 +29,12 @@
   max-width: 640px;
 }
 
-.eyebrow {
-  margin: 0 0 10px;
-  color: var(--claros-blue-dark);
-  font-size: 12px;
-  font-weight: 750;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-}
-
 .header h1 {
   margin: 0;
   color: var(--claros-ink);
-  font-family: var(--font-display);
-  font-size: clamp(2.35rem, 4vw, 3.5rem);
-  font-weight: 400;
-  line-height: 1.04;
+  font-size: 2rem;
+  font-weight: 680;
+  line-height: 1.2;
 }
 
 .header > p:last-child {
@@ -69,7 +59,7 @@
 .questionList {
   display: grid;
   gap: 10px;
-  margin: 30px 0 0;
+  margin: 24px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -86,7 +76,7 @@
 }
 
 .questionItemSelected {
-  border-color: #8bb4ff;
+  border-color: var(--claros-blue);
   box-shadow: 0 0 0 3px var(--claros-blue-soft);
 }
 
@@ -172,8 +162,8 @@
 }
 
 .footerActions {
-  margin-top: 28px;
-  padding-top: 22px;
+  margin-top: 20px;
+  padding-top: 16px;
   border-top: 1px solid var(--claros-line);
 }
 
@@ -490,7 +480,7 @@
 
   .taskPane {
     order: 1;
-    padding: 30px 20px 34px;
+    padding: 24px 16px 32px;
     border-right: 0;
   }
 

@@ -17,7 +17,7 @@ type StatusNoticeProps = {
 const toneStyles: Record<NoticeTone, string> = {
   info: "border-[var(--claros-blue-mist)] bg-[var(--claros-blue-soft)]",
   success: "border-[#b7e1ce] bg-[var(--claros-green-soft)]",
-  warning: "border-[#f0d49c] bg-[var(--claros-amber-soft)]",
+  warning: "border-[var(--claros-control)] bg-[var(--claros-soft)]",
   error: "border-[#f0c4bf] bg-[#fff5f4]",
 };
 
@@ -31,7 +31,7 @@ const toneIcons = {
 const iconStyles: Record<NoticeTone, string> = {
   info: "bg-[var(--claros-blue-mist)] text-[var(--claros-blue-dark)]",
   success: "bg-[#d8f1e6] text-[var(--claros-green)]",
-  warning: "bg-[#f7e8c9] text-[var(--claros-amber)]",
+  warning: "bg-[var(--claros-blue-mist)] text-[var(--claros-blue-dark)]",
   error: "bg-[#f8dedb] text-[var(--claros-error)]",
 };
 
