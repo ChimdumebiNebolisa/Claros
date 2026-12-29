@@ -89,16 +89,16 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
   .claros-hero-layer-near {
-    --claros-layer-start: -10vw;
-    --claros-layer-end: 14vw;
+    --claros-layer-start: -10cqw;
+    --claros-layer-end: 14cqw;
     --claros-layer-lift: 1.85;
     transform-origin: left bottom;
     animation: claros-paper-float 2.8s ease-in-out -0.65s infinite alternate;
   }
 
   .claros-hero-layer-far {
-    --claros-layer-start: 8vw;
-    --claros-layer-end: -13vw;
+    --claros-layer-start: 8cqw;
+    --claros-layer-end: -13cqw;
     --claros-layer-lift: 1.65;
     transform-origin: right bottom;
     animation: claros-paper-float 3.6s ease-in-out -1.2s infinite alternate;

@@ -57,7 +57,7 @@ function MobileNavigation() {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgba(17,32,51,.28)] backdrop-blur-[2px]" />
         <Dialog.Content
-          className="fixed inset-y-0 right-0 z-50 w-[min(88vw,360px)] border-l border-[var(--claros-line)] bg-white p-6 shadow-[-24px_0_70px_rgba(17,32,51,.14)] outline-none md:hidden"
+          className="fixed inset-y-0 right-0 z-50 w-[min(88vw,360px)] overflow-y-auto border-l border-[var(--claros-line)] bg-white p-6 shadow-[-24px_0_70px_rgba(17,32,51,.14)] outline-none md:hidden"
           onCloseAutoFocus={(event) => {
             if (navigatedToSection.current) event.preventDefault();
             navigatedToSection.current = false;
@@ -127,21 +127,21 @@ export default function MarketingShell() {
   }, [hash, key]);
   return (
     <div className="min-h-screen bg-white text-[var(--claros-ink)]">
-      <header className="mx-auto w-[92%] max-w-[1400px] border-b border-[var(--claros-line)]">
-        <div className="flex h-[68px] items-center justify-between sm:px-4 lg:h-[clamp(4.5rem,6.05vw,5.625rem)] lg:px-7 [&_.claros-brand]:gap-3 [&_.claros-brand]:text-[22px] sm:[&_.claros-brand]:text-[clamp(1.375rem,2.15vw,2rem)] sm:[&_.claros-brand-mark]:size-[clamp(1.75rem,2.69vw,2.5rem)]">
+      <header className="mx-auto w-[92%] max-w-[1280px] border-b border-[var(--claros-line)]">
+        <div className="flex min-h-[clamp(4.25rem,3.5rem+1.5vw,5rem)] items-center justify-between sm:px-4 lg:px-7 [&_.claros-brand]:gap-3 [&_.claros-brand]:text-[22px] sm:[&_.claros-brand]:text-[clamp(1.375rem,1rem+0.7vw,1.625rem)] sm:[&_.claros-brand-mark]:size-[clamp(1.75rem,1.25rem+0.9vw,2rem)]">
           <Brand />
           <nav
             className="hidden items-center gap-8 md:flex lg:gap-12"
             aria-label="Primary navigation"
           >
             <a
-              className="text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)] lg:text-lg"
+              className="inline-flex min-h-11 items-center text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)]"
               href="#how-it-works"
             >
               How it works
             </a>
             <a
-              className="text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)] lg:text-lg"
+              className="inline-flex min-h-11 items-center text-base font-medium transition-colors hover:text-[var(--claros-blue-dark)]"
               href="#accessibility"
             >
               Accessibility
@@ -152,24 +152,24 @@ export default function MarketingShell() {
       </header>
 
       <main>
-        <section className="pt-9 text-center sm:pt-11 lg:pt-[clamp(2.5rem,3.36vw,3.125rem)]">
-          <div className="mx-auto w-[92%] max-w-[1400px]">
-            <h1 className="m-0 font-sans text-[clamp(2.25rem,5vw,4.625rem)] font-bold leading-[1.1] tracking-[-0.045em] text-balance lg:text-[clamp(3rem,5.22vw,4.85rem)] lg:leading-[1.05] lg:tracking-[-0.035em]">
+        <section className="text-center [--hero-gap:clamp(1.5rem,4.5svh,3rem)] pt-[var(--hero-gap)]">
+          <div className="mx-auto w-[92%] max-w-[1280px]">
+            <h1 className="m-0 font-sans text-[clamp(1.875rem,9.5vw,2.25rem)] font-bold leading-[1.08] tracking-[-0.045em] text-balance sm:text-[clamp(2.25rem,1.25rem+3vw,4.25rem)] lg:tracking-[-0.035em]">
               Finish worksheets{" "}
-              <span className="sm:block">in your own words.</span>
+              <span className="block">in your own words.</span>
             </h1>
-            <p className="mx-auto mt-5 max-w-[64ch] px-2 text-base leading-[1.5] text-pretty text-[var(--claros-muted)] sm:mt-7 sm:text-lg lg:text-[clamp(1.25rem,1.62vw,1.5rem)]">
+            <p className="mx-auto mt-[clamp(1rem,2.25svh,1.5rem)] max-w-[64ch] px-2 text-[clamp(1rem,0.875rem+0.4vw,1.25rem)] leading-[1.5] text-balance text-[var(--claros-muted)]">
               Speak or type your answers. Review the wording, then download a
               new PDF.
             </p>
-            <PrimaryLink className="mt-6 min-w-40 sm:mt-8 sm:min-h-14 sm:gap-4 sm:rounded-[14px] sm:text-xl lg:mt-9 lg:min-h-[clamp(3.5rem,4.85vw,4.5rem)] lg:min-w-[clamp(14rem,18.83vw,17.5rem)] lg:rounded-[18px] lg:text-[clamp(1.375rem,1.75vw,1.625rem)] sm:[&_svg]:size-5 lg:[&_svg]:size-7" />
+            <PrimaryLink className="mt-[clamp(1.25rem,3svh,2rem)] min-w-40 sm:min-h-[clamp(3rem,2.5rem+1vw,3.5rem)] sm:min-w-[clamp(10rem,7rem+6vw,13rem)] sm:gap-4 sm:rounded-[14px] sm:text-lg lg:rounded-[18px] sm:[&_svg]:size-5" />
           </div>
-          <div className="claros-paper-hero relative mt-9 aspect-[2.32/1] overflow-hidden sm:mt-11 sm:aspect-[1440/412] lg:mt-[clamp(2.75rem,3.5vw,3.25rem)]">
+          <div className="claros-paper-hero relative mx-auto mt-[var(--hero-gap)] aspect-[2.32/1] max-h-[184px] w-full max-w-[1280px] overflow-hidden [container-type:inline-size] sm:aspect-[1440/412] sm:max-h-none">
             <img
               className="block h-full w-full object-cover"
               src="/images/claros-paper-hero.webp"
               srcSet="/images/claros-paper-hero-small.webp 720w, /images/claros-paper-hero.webp 1440w"
-              sizes="(max-width: 639px) 150vw, 100vw"
+              sizes="(max-width: 639px) 150vw, (max-width: 1280px) 100vw, 1280px"
               width={1440}
               height={412}
               alt=""
@@ -198,13 +198,14 @@ export default function MarketingShell() {
 
         <section
           id="how-it-works"
-          className="px-5 pb-12 pt-12 sm:px-8 sm:pb-16 sm:pt-16 lg:pt-[4.75rem]"
+          tabIndex={-1}
+          className="px-5 py-[clamp(3rem,5vw,4rem)] sm:px-8"
         >
           <div className="mx-auto max-w-[1180px]">
-            <h2 className="text-center font-sans text-3xl font-bold leading-[1.1] tracking-[-0.04em] sm:text-4xl lg:text-[clamp(2.5rem,3.5vw,3.25rem)]">
+            <h2 className="text-center font-sans text-3xl font-bold leading-[1.1] tracking-[-0.04em] sm:text-[clamp(2.25rem,1.5rem+1.5vw,2.75rem)]">
               How Claros works
             </h2>
-            <ol className="mt-8 grid gap-8 sm:mt-10 md:grid-cols-3 md:gap-0">
+            <ol className="mx-auto mt-8 grid max-w-[28rem] gap-8 sm:mt-10 md:max-w-none md:grid-cols-3 md:gap-0">
               {steps.map(({ title, copy, artworkPosition }) => (
                 <li key={title} className="group min-w-0">
                   <div className="claros-workflow-art relative aspect-[1.85/1] overflow-hidden rounded-2xl bg-[var(--claros-blue-soft)] md:rounded-none md:group-first:rounded-l-3xl md:group-last:rounded-r-3xl">
@@ -242,7 +243,7 @@ export default function MarketingShell() {
           className="scroll-mt-4 px-5 py-8 sm:px-8 sm:py-12"
         >
           <div className="mx-auto grid max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] md:grid-cols-[1.12fr_1fr]">
-            <div className="relative bg-[var(--claros-blue-dark)] px-6 pb-24 pt-6 text-white sm:px-9 sm:pt-9 md:pb-28 lg:px-12 lg:pt-12">
+            <div className="relative bg-[var(--claros-blue-dark)] px-6 pb-[clamp(6rem,30vw,14.375rem)] pt-6 text-white sm:px-9 sm:pt-9 md:pb-[clamp(7rem,15vw,11.5rem)] lg:px-12 lg:pt-12">
               <h2
                 id="accessibility-title"
                 className="max-w-[17ch] font-sans text-3xl font-semibold leading-[1.08] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]"
@@ -266,7 +267,7 @@ export default function MarketingShell() {
                 </p>
               </div>
               <img
-                className="claros-accessibility-fold pointer-events-none absolute -bottom-4 -left-6 h-24 w-[calc(100%+3rem)] max-w-none sm:h-28 md:-bottom-7 md:h-36"
+                className="claros-accessibility-fold pointer-events-none absolute -bottom-4 -left-6 h-auto w-[calc(100%+3rem)] max-w-none md:-bottom-7"
                 src="/images/claros-paper-accessibility.webp"
                 width={768}
                 height={256}
@@ -284,13 +285,13 @@ export default function MarketingShell() {
                 Works with text-based short-answer PDFs
               </h3>
               <dl className="my-5 grid grid-cols-2 divide-x divide-[var(--claros-line-strong)] border-y border-[var(--claros-line-strong)]">
-                <div className="flex flex-col-reverse gap-1 py-4 pr-3">
+                <div className="flex flex-col-reverse justify-end gap-1 py-4 pr-3">
                   <dt className="text-sm font-medium">Pages per PDF</dt>
                   <dd className="m-0 text-lg font-semibold text-[var(--claros-blue-dark)]">
                     Up to 8
                   </dd>
                 </div>
-                <div className="flex flex-col-reverse gap-1 py-4 pl-4 sm:pl-6">
+                <div className="flex flex-col-reverse justify-end gap-1 py-4 pl-4 sm:pl-6">
                   <dt className="text-sm font-medium">Questions per PDF</dt>
                   <dd className="m-0 text-lg font-semibold text-[var(--claros-blue-dark)]">
                     Up to 40
@@ -306,7 +307,7 @@ export default function MarketingShell() {
         </section>
 
         <section className="px-5 pb-14 pt-6 sm:px-8 sm:pb-[4.5rem] sm:pt-8">
-          <div className="claros-paper-cta relative mx-auto max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] px-6 pb-[6.5rem] pt-6 sm:min-h-56 sm:p-9 sm:pr-[40%] lg:py-11 lg:pl-12">
+          <div className="claros-paper-cta relative mx-auto max-w-[1180px] overflow-clip rounded-3xl bg-[var(--claros-blue-soft)] px-6 pb-[6.5rem] pt-6 sm:min-h-56 sm:p-9 sm:pr-[min(40%,472px)] lg:py-11 lg:pl-12">
             <div className="relative z-10">
               <h2 className="max-w-[24ch] font-sans text-3xl font-bold leading-[1.12] tracking-[-0.04em] text-balance sm:text-4xl lg:text-[44px]">
                 Have a worksheet to finish?
