@@ -1,5 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { apiError, backendWindow, dailyCapacityError, route, windowClosingError, worksheetLimit } from "./router.mjs";
+import { apiError, backendWindow, dailyCapacityError, route, voiceLimit, windowClosingError, worksheetLimit } from "./router.mjs";
 import { mutateObject, objectKey, readObject, STORAGE_HOST } from "./r2.mjs";
 
 const PORT = 8080;
@@ -12,7 +12,7 @@ function actionBudget(request) {
   const path = new URL(request.url).pathname;
   if (path === "/api/v2/assignments") return ["upload-budget"];
   if (path.endsWith("/tutor-speech")) return ["speech-budget", 120];
-  if (path === "/api/v2/realtime/client-secret") return ["voice-budget", 12];
+  if (path === "/api/v2/realtime/client-secret") return ["voice-budget"];
   if (/\/(?:guidance|tutor-turns)$/u.test(path)) return ["guidance-budget", 120];
   if (path.endsWith("/rephrase")) return ["rephrase-budget", 16];
   if (path.endsWith("/exports")) return ["export-budget", 24];
@@ -98,7 +98,8 @@ export class ClarosContainer extends DurableObject {
       const requiredMs = requiredTimeMs(key);
       const closing = windowClosingError(window, requiredMs, now);
       if (closing) return closing;
-      const limit = key === "upload-budget" ? worksheetLimit(now) : actionLimit;
+      const limit = key === "upload-budget" ? worksheetLimit(now)
+        : key === "voice-budget" ? voiceLimit(now) : actionLimit;
       const used = key && snapshot.get(key);
       if (used?.day === window.day && used.count >= limit) {
         return dailyCapacityError("The demo has reached its daily capacity for this action.");

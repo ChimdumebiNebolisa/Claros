@@ -130,13 +130,13 @@ test("the durable budget reserves three ten-minute windows per UTC day", () => {
   assert.equal(backendWindow(c, 86_400_000).windows, 1);
 });
 
-test("the five additional voice testing windows and starts expire at UTC midnight", () => {
+test("the six additional voice testing windows and starts expire at UTC midnight", () => {
   const day = Date.UTC(2026, 11, 29);
   assert.equal(worksheetLimit(day - 1), 8);
-  assert.equal(worksheetLimit(day), 13);
+  assert.equal(worksheetLimit(day), 14);
   assert.equal(worksheetLimit(day + 86_400_000), 8);
   let window;
-  for (let count = 1; count <= 8; count++) {
+  for (let count = 1; count <= 9; count++) {
     window = backendWindow(window, window?.endsAt ?? day);
     assert.equal(window.windows, count);
   }
@@ -211,6 +211,18 @@ function simulatedContainer(t) {
   const post = (path = "/api/v2/assignments") => worker.fetch(request(path, { method: "POST" }));
   return { records, calls, post, worker, container, storage, clock };
 }
+
+test("two extra transcription sessions apply only on the approved UTC date", async t => {
+  const { post, clock } = simulatedContainer(t);
+  const start = Date.UTC(2026, 11, 29);
+  for (const [day, limit] of [[start - 86_400_000, 12], [start, 14], [start + 86_400_000, 12]]) {
+    clock.now = day + 100_000;
+    for (let i = 0; i < limit; i++) {
+      assert.equal((await post("/api/v2/realtime/client-secret")).status, 200);
+    }
+    assert.equal((await post("/api/v2/realtime/client-secret")).status, 429);
+  }
+});
 
 test("exhausted runtime and exhausted actions never spend each other's remaining allowance", async t => {
   const { records, calls, post, container } = simulatedContainer(t);
