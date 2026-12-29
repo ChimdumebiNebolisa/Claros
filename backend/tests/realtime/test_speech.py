@@ -215,6 +215,9 @@ async def test_assessed_reply_is_only_speech_input_and_idle_expires(app, monkeyp
         assert app.state.socket.sent[-1] == json.loads(speech.request(text))
         assert "PrivateMarker" not in str(app.state.socket.sent)
         await asyncio.sleep(0.1)
+        # This test runs the renderer directly on pytest's loop. Drain its
+        # settlement tasks here before TestClient shuts down on its own loop.
+        await asyncio.gather(*engine.speech.cleanup)
         assert app.state.socket.closed and not engine.speech.idle
 
 

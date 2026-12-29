@@ -92,6 +92,51 @@ class Script:
         return json.loads(self.calls[index][1]["input"])
 
 
+@pytest.mark.parametrize("linked", [False, True])
+async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(linked):
+    directions = "Use evidence from the lesson in one or two sentences."
+    ctx = context(
+        "What does use evidence mean? Show me using a weather example.",
+        questions=(
+            Task(
+                question_id="q1",
+                prompt="Why do plants need sunlight?",
+                directions=directions,
+                source=directions if linked else None,
+            ),
+        ),
+    )
+    ctx = ctx.model_copy(
+        update={"learners": (ctx.learners[0].model_copy(update={"modality": "voice_final"}),)}
+    )
+    example = "Imagine a rain gauge filling up. That supports a claim of rain."
+    fake = Script(plan(example), verdict())
+    result = await decide(ctx, fake)
+    assert result.released_text == example and verified(ctx, result)
+    assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
+    assert "demonstration_requested" in fake.data(0)["checks"]
+    assert "cited_material_unavailable" in fake.data(0)["checks"]
+    assert fake.data(1)["actual_operation"]["released_text"] == example
+    assert fake.data(1)["evidence"] == fake.data(0)["evidence"]
+
+
+def test_compact_assessment_still_requires_every_independent_check():
+    schema = request_for("assessor", Assessment, "", {})["text"]["format"]["schema"]
+    assert len(schema["required"]) == len(verdict())
+    assert sum(map(len, schema["required"])) < 200
+    wire = Assessment.model_validate_json(json.dumps(verdict())).model_dump(by_alias=True)
+    assert set(wire) == set(schema["required"])
+    proposal = Plan.model_validate_json(json.dumps(plan()))
+    assert provider.strict_output(json.dumps(wire), Assessment).permits(proposal)
+    for key, value in wire.items():
+        if value is True:
+            failed = provider.strict_output(json.dumps({**wire, key: False}), Assessment)
+            assert not failed.permits(proposal)
+        incomplete = {k: v for k, v in wire.items() if k != key}
+        with pytest.raises(ValueError):
+            provider.strict_output(json.dumps(incomplete), Assessment)
+
+
 async def test_isolated_check_sees_precisely_assembled_unicode_origin_and_full_worksheet():
     ctx = context(
         "😀 e\u0301 follows B.",

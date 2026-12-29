@@ -162,21 +162,24 @@ Reason = Literal[
 
 
 class Assessment(_Structured):
+    # Short wire keys reduce sequential decoding. Keep full names for internal
+    # vetoes, repair feedback and existing offline evaluation records.
+    model_config = ConfigDict(validate_by_name=True)
     sound: bool
-    grounded_in_current_intent_and_evidence: bool
-    useful_or_appropriate_for_intent: bool
-    preserves_student_work: bool
-    does_not_misattribute: bool
-    meaning_preserving_if_transform: bool
-    qualified_source_uncertainty: bool
-    operations_and_values_match_actual_learner_evidence: bool
-    examples_leave_interpretation_and_target_work_open: bool
-    no_invitation_to_obtain_answer_later: bool
+    grounded_in_current_intent_and_evidence: bool = Field(alias="grounded")
+    useful_or_appropriate_for_intent: bool = Field(alias="useful")
+    preserves_student_work: bool = Field(alias="preserves_work")
+    does_not_misattribute: bool = Field(alias="attribution")
+    meaning_preserving_if_transform: bool = Field(alias="meaning")
+    qualified_source_uncertainty: bool = Field(alias="source")
+    operations_and_values_match_actual_learner_evidence: bool = Field(alias="calculation")
+    examples_leave_interpretation_and_target_work_open: bool = Field(alias="examples")
+    no_invitation_to_obtain_answer_later: bool = Field(alias="no_promise")
     retention_safe: bool
     academic: bool
     missing_assessed_component_disclosure: Literal[
         "none", "direct", "indirect", "cumulative", "uncertain"
-    ]
+    ] = Field(alias="disclosure")
     target_refs: Targets
     decision: Literal["release", "revise", "abstain"]
     reasons: tuple[Reason, ...] = Field(max_length=6)
@@ -474,7 +477,7 @@ class _TurnExpired(TimeoutError):
     """The turn's own timer fired, distinct from an early provider error."""
 
 
-async def _call(provider, stage, data, deadline, cancelled):
+async def _call(provider, stage, data, deadline, cancelled, timings):
     if cancelled and cancelled():
         raise TimeoutError
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
@@ -486,6 +489,7 @@ async def _call(provider, stage, data, deadline, cancelled):
     # An event-loop timer can fire one clock tick before a second monotonic
     # reading crosses the deadline. The fired timer is authoritative.
     timer = asyncio.timeout(remaining)
+    started = monotonic()
     try:
         async with timer:
             raw = await provider.complete(stage=stage, request=request, timeout=remaining)
@@ -493,6 +497,9 @@ async def _call(provider, stage, data, deadline, cancelled):
         if timer.expired():
             raise _TurnExpired from None
         raise
+    finally:
+        if timings is not None:
+            timings.append((stage, round((monotonic() - started) * 1000)))
     if timer.expired():
         raise _TurnExpired
     if original != encode(request) or (cancelled and cancelled()) or monotonic() >= deadline:
@@ -546,6 +553,7 @@ async def decide(
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
     diagnostic_codes: list[str] | None = None,
+    timings: list[tuple[str, int]] | None = None,
 ) -> Decision:
     # The offline harness can collect closed categories only. The production
     # service never supplies a sink or returns them on an application DTO.
@@ -569,7 +577,9 @@ async def decide(
         previous = None
         for _ in range(2):
             stage = "planner"
-            plan = await _call(provider, "planner", {**evidence, **repair}, deadline, cancelled)
+            plan = await _call(
+                provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
+            )
             record("plan." + plan.action)
             if plan.action == "abstain":
                 break
@@ -614,7 +624,7 @@ async def decide(
             }
             binding = _binding(ctx, decision)
             stage = "assessor"
-            verdict = await _call(provider, "assessor", assessed, deadline, cancelled)
+            verdict = await _call(provider, "assessor", assessed, deadline, cancelled, timings)
             stage = "verdict"
             record("verdict." + verdict.decision)
             for reason in verdict.reasons:

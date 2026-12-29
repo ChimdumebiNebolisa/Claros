@@ -129,7 +129,7 @@ describe("transcription-only adapter", () => {
         close = vi.fn(async () => {});
       },
     );
-    const { start, events, transport, track, channel } = harness();
+    const { start, events, transport, track, channel, emit } = harness();
     await start();
     level = 0.04;
     vi.advanceTimersByTime(50);
@@ -143,6 +143,20 @@ describe("transcription-only adapter", () => {
     expect(events.filter((e) => e.type === "speech")).toHaveLength(1);
     expect(track.enabled).toBe(true);
     expect(channel.send).not.toHaveBeenCalled();
+    // A real pause between clauses must not cut the speaker off.
+    level = 0;
+    vi.advanceTimersByTime(1050);
+    level = 0.04;
+    vi.advanceTimersByTime(200);
+    expect(channel.send).not.toHaveBeenCalled();
+    level = 0;
+    vi.advanceTimersByTime(850);
+    emit("conversation.item.input_audio_transcription.delta", {
+      delta: "late",
+    });
+    vi.advanceTimersByTime(350);
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(track.enabled).toBe(false);
     transport.destroy();
     expect(vi.getTimerCount()).toBe(0);
   });

@@ -68,6 +68,11 @@ targets. Allow narrow deterministic vetoes for attribution, false credit and
 equivalent examples before assessment. Vetoes never authorize a release.
 Only explicit public diagnostics may collect closed rejection categories.
 Do not retain rejected wording or return these codes in the product API.
+The private turn response may report elapsed milliseconds for each planner
+and assessor call. Keep the names fixed and omit content and decisions.
+Instructions that reference missing lesson material are not lesson evidence.
+An unrelated illustration may demonstrate a method without answering any
+worksheet target. The independent assessment still checks the full release.
 
 Browser Realtime is transcription-only and requires verified provider scope.
 Never grant a general generation credential. Revalidate before display and
@@ -75,6 +80,12 @@ playback. Only the server may stream an isolated spoken rendition of an
 already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved
 wording separately from pending edits and require deliberate export choice.
+
+When the microphone meter detects speech, count observed quiet samples to
+end the utterance. Delayed transcript fragments cannot extend that pause.
+Use a transcript timer when local activity is unavailable. The output device
+may open silently while a voice turn is checked. Only a current release can
+start speech.
 
 On commit, sign the server event and exact released reply for eligible
 conversational output. A same-origin tutor-speech POST must match the owner,

@@ -660,7 +660,13 @@ async def create_tutor_turn(
     service: ServiceDependency,
     response: Response,
 ) -> TutorTurnResult:
-    result = await service.tutor.turn(assignment_id, question_id, body, owner_cookie)
+    # Only fixed stage names and durations, never text, identifiers or verdicts.
+    timings: list[tuple[str, int]] = []
+    result = await service.tutor.turn(
+        assignment_id, question_id, body, owner_cookie, timings=timings
+    )
+    if timings:
+        response.headers["Server-Timing"] = ", ".join(f"{stage};dur={ms}" for stage, ms in timings)
     set_version_etag(response, result.assignment_version)
     return result
 

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -46,6 +47,36 @@ async def activate(engine, cookie, a, index=0):
         ),
         cookie,
     )
+
+
+@pytest.mark.parametrize("linked", [False, True])
+async def test_loads_ir_only_for_linked_sources_across_all_questions(
+    worksheet, monkeypatch, linked
+):
+    service, cookie, a = worksheet
+    aid = a["assignment_id"]
+    observed = service.manifests.load(aid)
+    # The active question has no source. Other questions may still depend on the IR.
+    questions = tuple(
+        q if linked and i else q.model_copy(update={"context_block_ids": ()})
+        for i, q in enumerate(observed.manifest.questions)
+    )
+    service.manifests.compare_and_swap(
+        observed, observed.manifest.model_copy(update={"questions": questions})
+    )
+    state = await activate(service.tutor, cookie, a)
+    load = Mock(wraps=service._load_ir)
+    decide = AsyncMock(wraps=service.tutor._decision)
+    monkeypatch.setattr(service, "_load_ir", load)
+    monkeypatch.setattr(service.tutor, "_decision", decide)
+    result = await service.tutor.turn(aid, state.question_id, turn(state, "Hello"), cookie)
+    assert result.status == "released"
+    assert load.call_count == int(linked)
+    tasks = decide.await_args.args[1].questions
+    assert [(t.question_id, t.prompt, t.directions, t.source) for t in tasks] == [
+        (q.question_id, q.exact_prompt, q.instruction, q.instruction if linked and i else None)
+        for i, q in enumerate(questions)
+    ]
 
 
 async def test_direct_and_lost_response_on_restart(worksheet):

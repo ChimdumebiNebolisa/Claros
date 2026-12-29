@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import AsyncMock
@@ -229,6 +230,20 @@ def test_rt01_rt03_rt04_echo_receipt_omission_and_stale_replay(case, tmp_path, c
     assert echo.stages == ["planner", "assessor"] * 2
     assert marker not in client.get(base).text
     _assert_absent(tmp_path, caplog, marker)
+
+
+def test_turn_timings_contain_only_call_durations_and_no_duplicate_dispatch(case):
+    client, service, _, path, state = case
+    targets = [state["question_id"]]
+    service.tutor.provider = Script(plan(target_refs=targets), verdict(target_refs=targets))
+    body = _turn(state, "timed", "Could you explain that with an example?", modality="voice_final")
+    route = f"{path}/tutor-turns"
+    result = client.post(route, json=body, headers=MUTATION_HEADERS)
+    assert result.json()["status"] == "released"
+    assert re.fullmatch(r"planner;dur=\d+, assessor;dur=\d+", result.headers["server-timing"])
+    replay = client.post(route, json=body, headers=MUTATION_HEADERS)
+    assert replay.json()["status"] == "duplicate"
+    assert "server-timing" not in replay.headers
 
 
 def test_rt03_rt04_failure_bodies_and_unreleased_proposals_are_not_retained(case, tmp_path, caplog):

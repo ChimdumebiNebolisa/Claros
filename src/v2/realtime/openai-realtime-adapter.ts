@@ -41,15 +41,17 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let speaking = false;
   let uncommitted = false;
   let voicedFrames = 0;
+  let quietFrames: number | undefined;
   let silenceTimer: number | undefined;
   let meter: AudioContext | undefined;
   let poll: number | undefined;
   function resetSpeech() {
     window.clearTimeout(silenceTimer);
     voicedFrames = 0;
+    quietFrames = undefined;
     speaking = false;
   }
-  function activity() {
+  function activity(measured: boolean) {
     if (closing || committing || !ready || !track?.enabled) return;
     uncommitted = true;
     if (!speaking) {
@@ -57,7 +59,11 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       emit({ type: "speech" });
     }
     window.clearTimeout(silenceTimer);
-    silenceTimer = window.setTimeout(() => finish(true), 1350);
+    if (measured) quietFrames = 0;
+    // Network partials can arrive well after the speaker falls silent.
+    // Use them for endpointing only if we haven't heard the mic locally.
+    if (quietFrames === undefined)
+      silenceTimer = window.setTimeout(() => finish(true), 1350);
   }
   function monitor(stream: MediaStream) {
     // No microphone signal is routed to the speakers. Interim transcription
@@ -77,7 +83,14 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         voicedFrames =
           energy / samples.length > 0.012 ** 2 ? voicedFrames + 1 : 0;
         // Require sustained input, but interrupt before waiting for network ASR.
-        if (voicedFrames >= 4) activity();
+        if (voicedFrames >= (speaking ? 2 : 4)) activity(true);
+        // Count 1.15s of observed quiet. A stalled browser timer isn't silence.
+        else if (
+          quietFrames !== undefined &&
+          !voicedFrames &&
+          ++quietFrames >= 46
+        )
+          finish(true);
       }, 25);
     } catch {
       // A partial transcript can still trigger endpointing.
@@ -167,7 +180,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
             typeof item.delta === "string" &&
             (!committedId || committedId === item.item_id)
           ) {
-            if (item.delta.trim()) activity();
+            if (item.delta.trim()) activity(false);
             emit({ type: "partial", text: item.delta });
           }
           break;

@@ -202,7 +202,9 @@ export function useTutor(
   // silently on opt-in. Only a checked reply can take ownership of it.
   const prime =
     chatting &&
-    readReplies &&
+    (readReplies ||
+      (context.captureState === "active" &&
+        context.voiceState === "thinking")) &&
     !voice &&
     rate === 1 &&
     !context.muted &&

@@ -345,7 +345,7 @@ class TutorEngine:
             reconciliation="unrecoverable" if committed and text is None else event.status,
         )
 
-    async def _decision(self, m, ctx, event, deadline):
+    async def _decision(self, m, ctx, event, deadline, timings):
         if (
             not self.service.settings.tutoring_enabled
             or m.tutor.legacy_unknown
@@ -355,7 +355,9 @@ class TutorEngine:
         ):
             return await planner.decide(ctx, None)
         self.owners.add(m.owner_hash)
-        job = asyncio.create_task(planner.decide(ctx, self.provider, deadline=deadline))
+        job = asyncio.create_task(
+            planner.decide(ctx, self.provider, deadline=deadline, timings=timings)
+        )
         self.running[event.event_id] = job
         try:
             # Leave time to re-read the reservation and commit the safe recovery
@@ -372,7 +374,7 @@ class TutorEngine:
             self.owners.discard(m.owner_hash)
 
     async def turn(
-        self, assignment_id, question_id, body: TutorTurn, owner_cookie
+        self, assignment_id, question_id, body: TutorTurn, owner_cookie, *, timings=None
     ) -> TutorTurnResult:
         s = self.service
         deadline = monotonic() + DEADLINE
@@ -390,7 +392,9 @@ class TutorEngine:
                     raise conflict(m)
                 if event.status == "reserved" and event.deadline <= s._now():
                     await self.state(assignment_id, owner_cookie)
-                    return await self.turn(assignment_id, question_id, body, owner_cookie)
+                    return await self.turn(
+                        assignment_id, question_id, body, owner_cookie, timings=timings
+                    )
                 return self._replay(m, body, event, history)
         q = next((q for q in m.questions if q.question_id == question_id), None)
         t = m.tutor
@@ -423,15 +427,19 @@ class TutorEngine:
         except ledger.Conflict:
             raise conflict(m) from None
         s._check_rate_limit(scope="tutor", subject=m.owner_hash, limit=30, window_seconds=60)
-        ir = await s._run_storage(partial(s._load_ir, m), version=m.version)
+        linked = [item for item in m.questions if item.context_block_ids]
+        sources = {}
+        if linked:
+            ir = await s._run_storage(partial(s._load_ir, m), version=m.version)
+            sources = {
+                item.question_id: ir.reconstruct_text(item.context_block_ids) for item in linked
+            }
         tasks = tuple(
             Task(
                 question_id=item.question_id,
                 prompt=item.exact_prompt,
                 directions=item.instruction,
-                source=ir.reconstruct_text(item.context_block_ids)
-                if item.context_block_ids
-                else None,
+                source=sources.get(item.question_id),
             )
             for item in m.questions
         )
@@ -459,7 +467,7 @@ class TutorEngine:
             reserved = await self._save(observed, m.model_copy(update={"tutor": t}))
         except ClarosError as error:
             return await self._reconcile(m, body, history, mac, owner_cookie, error)
-        decision = await self._decision(reserved.manifest, ctx, event, deadline)
+        decision = await self._decision(reserved.manifest, ctx, event, deadline, timings)
         latest = await self._load(assignment_id, owner_cookie)
         active = latest.manifest
         if (

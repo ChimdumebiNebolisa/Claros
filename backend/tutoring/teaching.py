@@ -118,8 +118,12 @@ def teaching_checks(ctx: Context) -> list[str]:
         r"\b(mood|emotional tone|emotion|atmosphere|symbolism|significance)\b", task.prompt, re.I
     ):
         checks.append("interpretation_is_assessed")
-    if not task.source and re.search(
-        r"\b(lesson|excerpt|passage|article|chapter)\b", task.prompt, re.I
+    # A linked directions block can repeat the instruction verbatim. It
+    # doesn't supply the lesson the student is being asked to remember.
+    if (not task.source or task.source == task.directions) and re.search(
+        r"\b(lesson|excerpt|passage|article|chapter)\b",
+        task.prompt + "\n" + (task.directions or ""),
+        re.I,
     ):
         checks.append("cited_material_unavailable")
     if re.search(
