@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.tutoring.prompts import ASSESSOR, PLANNER, VERSION
+from backend.tutoring.prompts import ASSESSOR, ILLUSTRATION, PLANNER, VERSION
 from backend.tutoring.provider import IncompleteReply, Provider, encode, request_for, strict_output
 from backend.tutoring.semantics import (
     Context,
@@ -121,6 +121,13 @@ Strategy = Literal[
     "none",
 ]
 Targets = Annotated[tuple[str, ...], Field(min_length=1, max_length=40)]
+
+
+class Illustration(_Structured):
+    """A spoken direction example cannot propose edits, quotes or learner credit."""
+
+    target_refs: Targets
+    sentence: str | None
 
 
 class Plan(_Structured):
@@ -465,11 +472,28 @@ def _evidence(ctx: Context) -> dict:
         for item in ctx.learners
         if item.question_id == ctx.question_id and not item.uncertain
     ]
+    checks = teaching_checks(ctx)
+    current = ctx.learners[-1]
+    if (
+        current.modality == "voice_final"
+        and "demonstration_requested" in checks
+        and ctx.history_complete
+        and len(ctx.learners) > 1
+        and re.search(r"\b(?:shorter|briefer|simpler)\b", current.text, re.I)
+    ):
+        previous = ctx.learners[-2]
+        if (
+            previous.question_id == current.question_id
+            and previous.epoch == current.epoch
+            and "explain_direction"
+            in teaching_checks(ctx.model_copy(update={"learners": ctx.learners[:-1]}))
+        ):
+            checks.append("shorter_illustration")
     return {
         "version": VERSION,
         "verified_spans": spans,
         "word_offsets": _echo_offsets(ctx),
-        "checks": teaching_checks(ctx),
+        "checks": checks,
         "evidence": data,
         "current_event_id": ctx.learners[-1].event_id,
         "active_question_id": ctx.question_id,
@@ -484,13 +508,25 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
     if cancelled and cancelled():
         raise TimeoutError
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
+    evidence = data["evidence"]
+    voice_turn = evidence["learners"][-1]["modality"] == "voice_final"
+    if (
+        stage == "planner"
+        and voice_turn
+        and evidence["history_complete"]
+        and not any(turn["uncertain"] for turn in evidence["learners"])
+        and "demonstration_requested" in data["checks"]
+        and {"explain_direction", "shorter_illustration"}.intersection(data["checks"])
+        and "explanation_attempt" not in data["checks"]
+    ):
+        schema, instructions = Illustration, ILLUSTRATION
     request = request_for(
         stage,
         schema,
         instructions,
         data,
         spoken_help=spoken_help,
-        voice_turn=data["evidence"]["learners"][-1]["modality"] == "voice_final",
+        voice_turn=voice_turn,
     )
     remaining = deadline - monotonic()
     if remaining <= 0:
@@ -515,6 +551,21 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
     if original != encode(request) or (cancelled and cancelled()) or monotonic() >= deadline:
         raise TimeoutError
     result = strict_output(raw, schema)
+    if isinstance(result, Illustration):
+        if result.sentence is None:
+            raise ValueError("No safe illustration")
+        # Expand before all ordinary origin, teaching and independent release checks.
+        result = Plan(
+            intents=("help",),
+            action="respond",
+            claims=(),
+            strategy="worked_example",
+            credit="unknown",
+            target_refs=result.target_refs,
+            academic=True,
+            segments=(_Text(kind="tutor_origin", text=result.sentence),),
+            candidate=None,
+        )
     # '@' cannot be an opaque worksheet ID. Expand before checking the full
     # target set, including duplicates and every affected non-active task.
     if "@" in result.target_refs:

@@ -100,9 +100,14 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         // Require sustained input, but interrupt before waiting for network ASR.
         if (voicedFrames >= (speaking ? 2 : 4)) activity(true);
         else if (quietFrames !== undefined && !voicedFrames) {
-          // Allow hesitations after short openings. Only shorten a longer
-          // utterance to 450ms when the partial ends a sentence.
-          const pause = speechFrames < 80 ? 46 : sentenceEnd ? 18 : 28;
+          // A complete question can be short. Keep the longer hesitation
+          // window for fragments. Local speech still cancels the boundary.
+          const pause =
+            sentenceEnd && speechFrames >= 20
+              ? 18
+              : speechFrames < 80
+                ? 46
+                : 28;
           if (++quietFrames >= pause && !queuedCommit) finish(true);
         } else if (!voicedFrames && joinedText && !committing && !uncommitted) {
           // A possible correction at the exact instant of completion was noise.

@@ -113,9 +113,7 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
         ),
     )
     example = "Imagine a rain gauge filling up. That supports a claim of rain."
-    wire = Plan.model_validate_json(json.dumps(plan(example, target_refs=["@"]))).model_dump(
-        mode="json", by_alias=True
-    )
+    wire = {"target_refs": ["@"], "sentence": example}
     fake = Script(wire, verdict(target_refs=["@"]))
     result = await decide(ctx, fake)
     assert result.released_text == example and verified(ctx, result)
@@ -143,10 +141,13 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
             ),
         ),
     )
-    lead = plan("For a weather example, a falling temperature suggests colder air.")
+    lead = {
+        "target_refs": ["@"],
+        "sentence": "For a weather example, a falling temperature suggests colder air.",
+    }
     fresh = "A thermometer fell five degrees. That reading backs up the claim that it got colder."
     for review, expected in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
-        fake = Script(lead, plan(fresh), review)
+        fake = Script(lead, {"target_refs": ["@"], "sentence": fresh}, review)
         result = await decide(ctx, fake)
         assert [stage for stage, _ in fake.calls] == ["planner", "planner", "assessor"]
         assert "explain_direction" in fake.data(0)["checks"]
@@ -156,6 +157,83 @@ async def test_example_label_repair_keeps_the_requested_direction_and_setting():
         assert "a falling temperature" not in fake.calls[2][1]["input"]
         assert result.status == expected
         assert (result.released_text == fresh) == (expected == "released")
+
+
+async def test_final_stop_with_asr_comma_pauses_without_planning():
+    fake = Script()
+    result = await decide(context("Stop,", modality="voice_final"), fake)
+    assert result.action == "stop" and not fake.calls
+    mixed = context("Stop, wait, I have another question.", modality="voice_final")
+    assert (await decide(mixed)).action != "stop"
+
+
+@pytest.mark.parametrize("released", [True, False])
+async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(released):
+    tasks = (
+        Task(
+            question_id="q1",
+            prompt="Why do plants need sunlight?",
+            directions="Use evidence from the lesson in one or two sentences.",
+        ),
+        Task(question_id="q2", prompt="How does sunlight help a plant make food?"),
+        Task(question_id="q3", prompt="How can photosynthesis support other living things?"),
+    )
+    contact = Learner(
+        question_id="q1", event_id="e0", text="Can you hear me?", modality="voice_final"
+    )
+    first = context(
+        "What does use evidence mean? Show me using a weather example",
+        questions=tasks,
+        modality="voice_final",
+        history=(contact,),
+    )
+    observation = "A full rain gauge suggests rain fell."
+    proposal = {"target_refs": ["@"], "sentence": observation}
+    fake = Script(proposal, verdict())
+    result = await decide(first, fake)
+    assert result.academic and verified(first, result)
+    assert [item[0] for item in fake.calls] == ["planner", "assessor"]
+    prior = Exposure(
+        question_id="q1", event_id="e1", segments=result.segments, strategy=result.strategy
+    )
+    ctx = first.model_copy(
+        update={
+            "learners": (
+                *first.learners,
+                Learner(
+                    question_id="q1",
+                    event_id="e2",
+                    text="I am still confused. Can you give me a shorter example?",
+                    modality="voice_final",
+                ),
+            ),
+            "exposures": (prior,) if released else (),
+        }
+    )
+    short = {"target_refs": ["@"], "sentence": "Swaying branches suggest wind."}
+    for check, status in [(verdict(), "released"), (verdict(sound=False), "recovery")]:
+        follow = Script(short, check)
+        answer = await decide(ctx, follow)
+        assert answer.status == status
+        assert "shorter_illustration" in follow.data(0)["checks"]
+        assert follow.data(0)["evidence"] == follow.data(1)["evidence"]
+        assert follow.data(1)["actual_operation"]["released_text"] == short["sentence"]
+        assert len(follow.data(1)["evidence"]["questions"]) == 3
+    for invalid in [
+        dict(short, sentence=None),
+        dict(short, candidate="draft"),
+        dict(short, target_refs=["other"]),
+    ]:
+        assert (await decide(ctx, Script(invalid, invalid))).status == "recovery"
+    repair = Script(
+        short,
+        verdict(decision="revise", reasons=["usefulness"]),
+        dict(short, sentence="Falling snow suggests cold air."),
+        verdict(),
+    )
+    assert (await decide(ctx, repair)).status == "released"
+    assert repair.data(2)["repair"] == ["usefulness"]
+    assert short["sentence"] not in repair.calls[3][1]["input"]
 
 
 async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_a_repair():

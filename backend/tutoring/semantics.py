@@ -534,7 +534,9 @@ def deterministic(ctx: Context) -> Decision | None:
         if not ctx.draft:
             return _clarify("First, put your wording in Your answer.")
     else:
-        if re.fullmatch(_POLITE + r"(?:stop|wait|pause|cancel|pause input)[.!]?", text, re.I):
+        # ASR can end a complete command with a comma even after finalization.
+        end = r"[.,!]?" if event.modality == "voice_final" else r"[.!]?"
+        if re.fullmatch(_POLITE + r"(?:stop|wait|pause|cancel|pause input)" + end, text, re.I):
             return Decision(action="stop", released_text="I'll pause here.")
         if re.fullmatch(
             r"(?:are you (?:a |an )?(?:real (?:person|teacher|human)|human|teacher|ai|robot)|"
