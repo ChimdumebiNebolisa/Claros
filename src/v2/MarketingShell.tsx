@@ -164,7 +164,7 @@ export default function MarketingShell() {
             </p>
             <PrimaryLink className="mt-[clamp(1.25rem,3svh,2rem)] min-w-40 sm:min-h-[clamp(3rem,2.5rem+1vw,3.5rem)] sm:min-w-[clamp(10rem,7rem+6vw,13rem)] sm:gap-4 sm:rounded-[14px] sm:text-lg lg:rounded-[18px] sm:[&_svg]:size-5" />
           </div>
-          <div className="claros-paper-hero relative mx-auto mt-[var(--hero-gap)] aspect-[2.32/1] max-h-[184px] w-full max-w-[1280px] overflow-hidden [container-type:inline-size] sm:aspect-[1440/412] sm:max-h-none">
+          <div className="claros-paper-hero relative mx-auto mt-[var(--hero-gap)] aspect-[2.32/1] max-h-[184px] w-full overflow-hidden sm:aspect-[1440/412] sm:max-h-none">
             <img
               className="block h-full w-full object-cover"
               src="/images/claros-paper-hero.webp"

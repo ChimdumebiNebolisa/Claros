@@ -79,6 +79,11 @@ a {
   height: 28px;
 }
 
+.claros-paper-hero {
+  --claros-hero-width: min(100vw, 1280px);
+  max-width: var(--claros-hero-width);
+}
+
 .claros-hero-layer-near {
   mask-image: linear-gradient(to right, #000 76%, transparent);
 }
@@ -89,16 +94,16 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
   .claros-hero-layer-near {
-    --claros-layer-start: -10cqw;
-    --claros-layer-end: 14cqw;
+    --claros-layer-start: calc(var(--claros-hero-width) * -0.1);
+    --claros-layer-end: calc(var(--claros-hero-width) * 0.14);
     --claros-layer-lift: 1.85;
     transform-origin: left bottom;
     animation: claros-paper-float 2.8s ease-in-out -0.65s infinite alternate;
   }
 
   .claros-hero-layer-far {
-    --claros-layer-start: 8cqw;
-    --claros-layer-end: -13cqw;
+    --claros-layer-start: calc(var(--claros-hero-width) * 0.08);
+    --claros-layer-end: calc(var(--claros-hero-width) * -0.13);
     --claros-layer-lift: 1.65;
     transform-origin: right bottom;
     animation: claros-paper-float 3.6s ease-in-out -1.2s infinite alternate;

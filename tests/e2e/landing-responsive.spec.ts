@@ -20,11 +20,14 @@ test("landing content reflows and keeps the paper artwork in proportion", async 
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.locator("h1").waitFor();
   for (const [width, height] of viewports) {
     await test.step(width + " × " + height, async () => {
       await page.setViewportSize({ width, height });
-      await page.goto("/");
-      await page.locator("h1").waitFor();
+      await expect(page.locator("header nav")).toBeVisible({
+        visible: width >= 768,
+      });
       const metrics = await page.evaluate(async () => {
         await document.fonts.ready;
         await Promise.all(
@@ -109,9 +112,6 @@ test("landing content reflows and keeps the paper artwork in proportion", async 
       expect(metrics.artHeight).toBeLessThanOrEqual(367);
       if (width >= 768) expect(metrics.artRatio).toBeCloseTo(1440 / 412, 2);
       if (width >= 1280) expect(metrics.visible).toBeGreaterThan(0.85);
-      await expect(page.locator("header nav")).toBeVisible({
-        visible: width >= 768,
-      });
       await expect(
         page.getByRole("link", { name: "Try Claros" }).first(),
       ).toBeInViewport({ ratio: 1 });
