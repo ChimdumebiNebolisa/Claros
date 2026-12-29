@@ -103,6 +103,28 @@ function harness(model = "gpt-live-transcribe") {
     status,
   };
 }
+function microphone() {
+  let level = 0;
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      createAnalyser() {
+        return {
+          getFloatTimeDomainData: (samples: Float32Array) =>
+            samples.fill(level),
+        };
+      }
+      createMediaStreamSource() {
+        return { connect: vi.fn() };
+      }
+      close = vi.fn(async () => {});
+    },
+  );
+  return (volume: number, ms: number) => {
+    level = volume;
+    vi.advanceTimersByTime(ms);
+  };
+}
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -113,44 +135,23 @@ beforeEach(() => {
 });
 describe("transcription-only adapter", () => {
   it("interrupts on sustained microphone audio before transcription, ignoring a short spike", async () => {
-    let level = 0;
-    vi.stubGlobal(
-      "AudioContext",
-      class {
-        createAnalyser() {
-          return {
-            getFloatTimeDomainData: (samples: Float32Array) =>
-              samples.fill(level),
-          };
-        }
-        createMediaStreamSource() {
-          return { connect: vi.fn() };
-        }
-        close = vi.fn(async () => {});
-      },
-    );
+    const input = microphone();
     const { start, events, transport, track, channel, emit } = harness();
     await start();
-    level = 0.04;
-    vi.advanceTimersByTime(50);
-    level = 0;
-    vi.advanceTimersByTime(200);
+    input(0.04, 50);
+    input(0, 200);
     expect(events).not.toContainEqual({ type: "speech" });
-    level = 0.04;
-    vi.advanceTimersByTime(100);
+    input(0.04, 100);
     expect(events).toContainEqual({ type: "speech" });
-    vi.advanceTimersByTime(500);
+    input(0.04, 500);
     expect(events.filter((e) => e.type === "speech")).toHaveLength(1);
     expect(track.enabled).toBe(true);
     expect(channel.send).not.toHaveBeenCalled();
     // A real pause between clauses must not cut the speaker off.
-    level = 0;
-    vi.advanceTimersByTime(1050);
-    level = 0.04;
-    vi.advanceTimersByTime(200);
+    input(0, 1050);
+    input(0.04, 200);
     expect(channel.send).not.toHaveBeenCalled();
-    level = 0;
-    vi.advanceTimersByTime(850);
+    input(0, 850);
     emit("conversation.item.input_audio_transcription.delta", {
       delta: "late",
     });
@@ -159,6 +160,45 @@ describe("transcription-only adapter", () => {
     expect(track.enabled).toBe(false);
     transport.destroy();
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("waits for a second clause then commits promptly and resets for the next opening", async () => {
+    const input = microphone();
+    const { start, events, transport, track, channel, emit } = harness();
+    await start();
+    input(0.04, 1500);
+    input(0, 1025);
+    input(0.04, 1200);
+    input(0, 550);
+    emit("conversation.item.input_audio_transcription.delta", {
+      item_id: "first",
+      delta: "confused",
+    });
+    input(0.04, 300);
+    input(0, 675);
+    expect(channel.send).not.toHaveBeenCalled();
+    input(0, 25);
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(track.enabled).toBe(false);
+    expect(events.some((event) => event.type === "final")).toBe(false);
+    emit("input_audio_buffer.committed", { item_id: "first" });
+    emit("conversation.item.input_audio_transcription.completed", {
+      item_id: "first",
+      transcript: "I'm confused. Can you show me another way?",
+    });
+    emit("conversation.item.input_audio_transcription.delta", {
+      item_id: "first",
+      delta: "late",
+    });
+    input(0, 1500);
+    expect(transport.idle).toBe(true);
+    expect(track.enabled).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: "final" });
+    input(0.04, 500);
+    input(0, 1050);
+    expect(track.enabled).toBe(true);
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(events.filter((event) => event.type === "speech")).toHaveLength(2);
+    transport.destroy();
   });
   it("reports a capacity refusal and releases the microphone", async () => {
     const { transport, fetch, events, track } = harness();

@@ -562,13 +562,21 @@ export const getExport = (
     { signal },
   );
 
-export async function* streamTutorSpeech(
+export function openTutorSpeech(
   id: string,
   q: string,
-  body: ApiSchemas["TutorSpeech"],
+  reply: TutorTurnResult,
   signal: AbortSignal,
 ) {
-  const response = await fetch(`${questionPath(id, q)}/tutor-speech`, {
+  const body: ApiSchemas["TutorSpeech"] = {
+    assignment_version: reply.assignment_version,
+    context_epoch: reply.context_epoch,
+    tutor_revision: reply.tutor_revision,
+    turn_id: reply.turn_id,
+    released_text: reply.released_text!,
+    speech_receipt: reply.speech_receipt!,
+  };
+  return fetch(`${questionPath(id, q)}/tutor-speech`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
@@ -577,6 +585,9 @@ export async function* streamTutorSpeech(
     body: JSON.stringify(body),
     signal,
   });
+}
+
+export async function* streamTutorSpeech(response: Response) {
   if (!response.ok || !response.body) throw Error("Speech unavailable");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

@@ -73,6 +73,10 @@ and assessor call. Keep the names fixed and omit content and decisions.
 Instructions that reference missing lesson material are not lesson evidence.
 An unrelated illustration may demonstrate a method without answering any
 worksheet target. The independent assessment still checks the full release.
+Use the compact active-question reference `@` only in model output and
+resolve it before checking targets. For straightforward first-pass spoken
+help, the independent assessor can run without extra reasoning. Retain
+all required verdict fields and the same release criteria.
 
 Browser Realtime is transcription-only and requires verified provider scope.
 Never grant a general generation credential. Revalidate before display and
@@ -83,6 +87,8 @@ wording separately from pending edits and require deliberate export choice.
 
 When the microphone meter detects speech, count observed quiet samples to
 end the utterance. Delayed transcript fragments cannot extend that pause.
+Allow 1,150 ms for short openings and 700 ms after two seconds of voiced
+samples. Leave the interruption detector independent of this pause.
 Use a transcript timer when local activity is unavailable. The output device
 may open silently while a voice turn is checked. Only a current release can
 start speech.
@@ -91,6 +97,12 @@ On commit, sign the server event and exact released reply for eligible
 conversational output. A same-origin tutor-speech POST must match the owner,
 question, version, epoch, revision, policy and latest event. Claim the event
 and reserve the maximum cost atomically in the persistent billing object.
+Only a successful conditional write can authorize spending. A previously
+acknowledged generation may seed that write. Reload on conflict or refusal.
+For an active mic with output ready, the speech endpoint's pre-header check
+can also validate the new reply for display. Check again before dispatch
+and first audio. Abort stale streams. Keep the state read for other paths
+and never reissue a failed speech POST automatically.
 Only the server holds the Realtime key. Reuse a bounded owner-scoped socket
 with no tools or turn detection. Set conversation to none and supply one
 text item. Discard transcript events. Reject conversation writes and mismatched

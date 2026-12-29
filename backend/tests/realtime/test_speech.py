@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +12,7 @@ from backend.api.errors import ClarosError
 from backend.main import create_app
 from backend.realtime import speech
 from backend.realtime.speech_budget import KEY, RESERVE, SpeechBudget
+from backend.storage.errors import GenerationConflict
 from backend.storage.local import LocalObjectStore
 from backend.tests.integration.test_assignment_flow import _create_sample, _settings
 from backend.tests.tutoring.test_engine import activate, turn
@@ -181,6 +182,43 @@ async def test_fail_closed_and_no_retry(app):
     assert (
         next(iter(json.loads(renderer.budget.store.read(KEY).data).values()))["charge"] == RESERVE
     )
+
+
+def test_warm_budget_skips_reads_but_always_claims_durably(tmp_path):
+    store = Mock(wraps=LocalObjectStore(tmp_path))
+    budget = SpeechBudget(store, 12)
+    assert budget.update("first")
+    assert budget.update("first", {"charge": 100, "status": "completed"})
+    assert budget.update("second")
+    assert store.read.call_count == 1
+    assert store.create.call_count == 1 and store.compare_and_swap.call_count == 2
+    assert not budget.update("second")
+    assert store.read.call_count == 2
+    assert not SpeechBudget(LocalObjectStore(tmp_path), 100).update("second")
+
+
+def test_budget_refreshes_after_conflicting_claim_and_external_settlement(tmp_path):
+    store = LocalObjectStore(tmp_path)
+    first, second = SpeechBudget(store, 24), SpeechBudget(store, 24)
+    assert first.update("a") and second.update("b")
+    # The first instance still sees room but the second has filled it.
+    assert not first.update("c")
+    assert first.update("b", {"charge": 100, "status": "completed"})
+    # The second instance still sees a full budget until it refreshes.
+    assert second.update("c")
+    entries = json.loads(store.read(KEY).data)
+    assert set(entries) == {"a", "b", "c"}
+    assert sum(entry["charge"] for entry in entries.values()) == 2 * RESERVE + 100
+
+
+def test_warm_budget_never_grants_after_four_cas_conflicts(tmp_path):
+    store = Mock(wraps=LocalObjectStore(tmp_path))
+    budget = SpeechBudget(store, 24)
+    assert budget.update("a")
+    store.compare_and_swap.side_effect = GenerationConflict
+    assert not budget.update("b")
+    assert store.compare_and_swap.call_count == 4
+    assert set(json.loads(store.read(KEY).data)) == {"a"}
 
 
 async def test_parallel_reservation_and_restart(tmp_path):

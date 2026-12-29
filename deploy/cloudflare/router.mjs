@@ -119,7 +119,7 @@ export function dailyCapacityError(message, now = Date.now()) {
 
 // One-time replacement capacity and a follow-up release verification.
 function additionalStarts(now) {
-  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 4 : 0;
+  return Math.floor(now / DAY_MS) === Date.UTC(2026, 11, 29) / DAY_MS ? 5 : 0;
 }
 
 export function worksheetLimit(now) {

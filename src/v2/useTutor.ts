@@ -12,6 +12,7 @@ import {
   type TutorTurnResult,
 } from "./api/client";
 import {
+  type LiveDelivery,
   TutorSession,
   StaleContext,
   UnreconciledTurn,
@@ -203,6 +204,7 @@ export function useTutor(
   const prime =
     chatting &&
     (readReplies ||
+      context.voiceState === "transcribing" ||
       (context.captureState === "active" &&
         context.voiceState === "thinking")) &&
     !voice &&
@@ -319,19 +321,46 @@ export function useTutor(
       );
     }
   }
+  function liveDelivery(valid: () => boolean): LiveDelivery | undefined {
+    if (voice || rate !== 1 || dialog || current().muted) return;
+    const controller = new AbortController();
+    return {
+      controller,
+      ready: () => {
+        const ctx = output.current;
+        if (
+          !valid() ||
+          current().muted ||
+          current().captureState !== "active" ||
+          ctx?.state !== "running" ||
+          (ctx.getOutputTimestamp && !ctx.getOutputTimestamp().contextTime)
+        )
+          return false;
+        stopSpeech.current = () => controller.abort();
+        return true;
+      },
+    };
+  }
   async function speak(
     content: string | TutorTurnResult,
     conversational = false,
+    delivery?: LiveDelivery,
   ) {
     const reply = typeof content === "string" ? undefined : content;
     const text = typeof content === "string" ? content : content.released_text;
     const version = reply?.assignment_version ?? current().assignment?.version;
-    if (!text || !session || !q || !version || stale || restricted) return;
+    if (!text || !session || !q || !version || stale || restricted) {
+      delivery?.controller.abort();
+      return;
+    }
     if (current().muted) {
+      delivery?.controller.abort();
       setSpeechError("Spoken output is muted. Unmute to listen.");
       return;
     }
     if (!conversational) closeMic();
+    // Transfer the checked response to the player without aborting its fetch.
+    if (delivery?.response) stopSpeech.current = undefined;
     stop();
     setSpeechError("");
     const generation = audio.current;
@@ -415,6 +444,7 @@ export function useTutor(
           recording,
           valid,
           () => onState("speaking"),
+          delivery,
         );
         if (!valid()) return;
         if (result !== "unavailable") {
@@ -451,6 +481,7 @@ export function useTutor(
     } catch (error) {
       if (audio.current === generation) failure(error);
     } finally {
+      delivery?.controller.abort();
       if (!queued && audio.current === generation) {
         controller.abort();
         setPreparing(false);
@@ -631,6 +662,7 @@ export function useTutor(
     uncertain,
     setHeard,
     hearing,
+    liveDelivery,
     speak,
     stop,
     cancel,

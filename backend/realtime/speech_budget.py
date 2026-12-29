@@ -40,35 +40,54 @@ class SpeechBudget:
     def __init__(self, store: ObjectStore, cents: int):
         self.store = store
         self.limit = cents * 1_000_000
+        self._hint: tuple[int, bytes] | None = None
 
     def update(self, key: str, result: dict | None = None) -> bool:
         # The same atomic write reserves the maximum and claims this event.
         # Retain an unresolved claim in full across disconnects and restarts.
-        for _ in range(4):
-            try:
-                stored = self.store.read(KEY)
-                entries = json.loads(stored.data)
-            except ObjectNotFound:
-                stored, entries = None, {}
+        # A prior write can seed the next CAS, never authorize or deny it.
+        # Keep bytes and generation together across concurrent settlements.
+        hint = self._hint
+        conflicts = 0
+        while conflicts < 4:
+            if hint is not None:
+                generation, snapshot = hint
+                entries = json.loads(snapshot)
+            else:
+                try:
+                    stored = self.store.read(KEY)
+                    generation = stored.metadata.generation
+                    entries = json.loads(stored.data)
+                except ObjectNotFound:
+                    generation, entries = None, {}
             if result is None:
-                if key in entries or len(entries) >= 4096:
+                allowed = (
+                    key not in entries
+                    and len(entries) < 4096
+                    and sum(e["charge"] for e in entries.values()) + RESERVE <= self.limit
+                )
+            else:
+                allowed = key in entries and entries[key]["status"] == "reserved"
+            if not allowed:
+                if hint is None:
                     return False
-                if sum(e["charge"] for e in entries.values()) + RESERVE > self.limit:
-                    return False
+                hint = None
+                continue
+            if result is None:
                 entries[key] = {"charge": RESERVE, "status": "reserved"}
             else:
-                if entries[key]["status"] != "reserved":
-                    return False
                 entries[key].update(result)
             data = json.dumps(entries, separators=(",", ":")).encode()
             try:
-                if stored:
-                    self.store.compare_and_swap(
-                        KEY, stored.metadata.generation, data, content_type="application/json"
+                if generation is not None:
+                    saved = self.store.compare_and_swap(
+                        KEY, generation, data, content_type="application/json"
                     )
                 else:
-                    self.store.create(KEY, data, content_type="application/json")
+                    saved = self.store.create(KEY, data, content_type="application/json")
+                self._hint = (saved.generation, data)
                 return True
             except (GenerationConflict, ObjectAlreadyExists):
-                continue
+                hint = None
+                conflicts += 1
         return False

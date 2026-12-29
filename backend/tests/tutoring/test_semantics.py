@@ -32,7 +32,12 @@ def context(text="Can you give me a different example?", **kwargs):
                 Task(question_id="q2", prompt="Give a reason.", source="Two records conflict."),
             ),
         ),
-        learners=(*kwargs.pop("history", ()), Learner(question_id="q1", event_id="e1", text=text)),
+        learners=(
+            *kwargs.pop("history", ()),
+            Learner(
+                question_id="q1", event_id="e1", text=text, modality=kwargs.pop("modality", "typed")
+            ),
+        ),
         version_binding="v1",
         **kwargs,
     )
@@ -97,6 +102,7 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     directions = "Use evidence from the lesson in one or two sentences."
     ctx = context(
         "What does use evidence mean? Show me using a weather example.",
+        modality="voice_final",
         questions=(
             Task(
                 question_id="q1",
@@ -106,18 +112,76 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
             ),
         ),
     )
-    ctx = ctx.model_copy(
-        update={"learners": (ctx.learners[0].model_copy(update={"modality": "voice_final"}),)}
-    )
     example = "Imagine a rain gauge filling up. That supports a claim of rain."
-    fake = Script(plan(example), verdict())
+    wire = Plan.model_validate_json(json.dumps(plan(example, target_refs=["@"]))).model_dump(
+        mode="json", by_alias=True
+    )
+    fake = Script(wire, verdict(target_refs=["@"]))
     result = await decide(ctx, fake)
     assert result.released_text == example and verified(ctx, result)
     assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
+    assert all(req["reasoning"] == {"effort": "none"} for _, req in fake.calls)
+    assert set(fake.calls[0][1]["text"]["format"]["schema"]["required"]) == set(wire)
+    assert len(json.dumps(wire)) < len(json.dumps(plan(example)))
+    assert fake.data(1)["target_refs"] == ["q1"]
     assert "demonstration_requested" in fake.data(0)["checks"]
     assert "cited_material_unavailable" in fake.data(0)["checks"]
     assert fake.data(1)["actual_operation"]["released_text"] == example
     assert fake.data(1)["evidence"] == fake.data(0)["evidence"]
+
+
+async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_a_repair():
+    ctx = context(modality="voice_final")
+    proposal = plan(target_refs=["@", "q2"])
+    for refs in [["@"], ["@", "q1", "q2"], ["@", "unknown", "q2"]]:
+        fake = Script(proposal, verdict(target_refs=refs))
+        assert (await decide(ctx, fake)).status == "recovery"
+        assert fake.data(1)["target_refs"] == ["q1", "q2"]
+    fake = Script(
+        plan(),
+        verdict(decision="revise", reasons=["usefulness"]),
+        plan("Compare the posted times."),
+        verdict(sound=False),
+    )
+    assert (await decide(ctx, fake)).status == "recovery"
+    assert [r["reasoning"]["effort"] for stage, r in fake.calls if stage == "assessor"] == [
+        "none",
+        "low",
+    ]
+
+
+async def test_spoken_copy_veto_preserves_qualifiers_and_review_effort():
+    ctx = context("Can you show me a fictional example?", modality="voice_final")
+    safe = "Imagine a counter that only moves forward."
+    fake = Script(plan("For a fictional example, consider a clock."), plan(safe), verdict())
+    assert (await decide(ctx, fake)).released_text == safe
+    assert [stage for stage, _ in fake.calls] == ["planner", "planner", "assessor"]
+    assert fake.calls[-1][1]["reasoning"]["effort"] == "low"
+    assert fake.data(2)["actual_operation"]["released_text"] == safe
+
+
+@pytest.mark.parametrize("settings", [{}, {"modality": "voice_final", "history_complete": False}])
+async def test_typed_or_incomplete_help_keeps_review_effort(settings):
+    fake = Script(plan(), verdict())
+    assert (await decide(context(**settings), fake)).status == "released"
+    assert fake.calls[-1][1]["reasoning"]["effort"] == "low"
+
+
+async def test_spoken_help_with_learner_spans_keeps_review_effort():
+    ctx = context(modality="voice_final")
+    span = {"event_id": "e1", "span_start": 0, "span_end": len(ctx.learners[-1].text)}
+    cited = plan(learner_evidence=[{**span, "kind": "mention"}])
+    quoted = plan(
+        proposed_visible_segments=[
+            {"kind": "tutor_origin", "text": "Your request was "},
+            {**span, "kind": "learner_echo"},
+        ]
+    )
+    for proposal in (cited, quoted, plan(intents=["feedback", "help"])):
+        fake = Script(proposal, verdict(sound=False))
+        assert (await decide(ctx, fake)).status == "recovery"
+        assert fake.calls[-1][0] == "assessor"
+        assert fake.calls[-1][1]["reasoning"]["effort"] == "low"
 
 
 def test_compact_assessment_still_requires_every_independent_check():

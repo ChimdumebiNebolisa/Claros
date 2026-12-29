@@ -1370,6 +1370,13 @@ export default function WorkspaceShell({
         snapshot.context.drafts[question.id]?.localRevision === revision
       );
     };
+    const delivery =
+      transcript === undefined
+        ? undefined
+        : tutor.liveDelivery(
+            () => valid() && playback === tutor.playbackGeneration(),
+          );
+    let handedOff = false;
     try {
       let version = assignment.version;
       if (
@@ -1402,6 +1409,7 @@ export default function WorkspaceShell({
         voice ? "voice_final" : "typed",
         rephrase ? "rephrase" : "none",
         voice && transcript === undefined && tutor.uncertain,
+        delivery,
       );
       if (!valid()) return;
       if (
@@ -1464,8 +1472,10 @@ export default function WorkspaceShell({
           (tutor.readReplies && result.action === "respond")) &&
         result.released_text &&
         !context.muted
-      )
-        void tutor.speak(result, transcript !== undefined);
+      ) {
+        handedOff = true;
+        void tutor.speak(result, transcript !== undefined, delivery);
+      }
     } catch (error) {
       if (!valid()) return;
       if (!rephrase) setGuidedDraft((value) => value || text);
@@ -1473,6 +1483,8 @@ export default function WorkspaceShell({
         actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
         tutor.failure(error);
       }
+    } finally {
+      if (!handedOff) delivery?.controller.abort();
     }
   };
 

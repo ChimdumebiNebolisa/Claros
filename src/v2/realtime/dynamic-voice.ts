@@ -1,4 +1,9 @@
-import { streamTutorSpeech, type TutorTurnResult } from "../api/client";
+import {
+  openTutorSpeech,
+  streamTutorSpeech,
+  type TutorTurnResult,
+} from "../api/client";
+import type { LiveDelivery } from "../api/tutor-session";
 import { ready } from "./reviewed-voice";
 
 export type Recording = { reply: TutorTurnResult; chunks: Uint8Array[] };
@@ -12,6 +17,7 @@ export async function playSpeech(
   replay: Recording | undefined,
   current: () => boolean,
   started: () => void,
+  delivery?: LiveDelivery,
 ): Promise<Recording | "interrupted" | "unavailable"> {
   const controller = new AbortController();
   let ctx = primed;
@@ -19,6 +25,7 @@ export async function playSpeech(
   let timer: number;
   const stop = () => {
     controller.abort();
+    delivery?.controller.abort();
     if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
   };
   const deadline = (ms: number) => {
@@ -33,6 +40,7 @@ export async function playSpeech(
   };
   try {
     signal.throwIfAborted();
+    if (delivery?.response === null) return "unavailable";
     ctx ??= new AudioContext({ latencyHint: "interactive" });
     deadline(2200);
     await Promise.race([
@@ -52,17 +60,8 @@ export async function playSpeech(
       replay?.reply === reply
         ? replay.chunks
         : streamTutorSpeech(
-            id,
-            q,
-            {
-              assignment_version: reply.assignment_version,
-              context_epoch: reply.context_epoch,
-              tutor_revision: reply.tutor_revision,
-              turn_id: reply.turn_id,
-              released_text: reply.released_text!,
-              speech_receipt: reply.speech_receipt!,
-            },
-            controller.signal,
+            delivery?.response ??
+              (await openTutorSpeech(id, q, reply, controller.signal)),
           );
     let end = 0;
     let bytes = 0;

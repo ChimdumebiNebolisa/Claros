@@ -130,13 +130,13 @@ test("the durable budget reserves three ten-minute windows per UTC day", () => {
   assert.equal(backendWindow(c, 86_400_000).windows, 1);
 });
 
-test("the four additional voice testing windows and starts expire at UTC midnight", () => {
+test("the five additional voice testing windows and starts expire at UTC midnight", () => {
   const day = Date.UTC(2026, 11, 29);
   assert.equal(worksheetLimit(day - 1), 8);
-  assert.equal(worksheetLimit(day), 12);
+  assert.equal(worksheetLimit(day), 13);
   assert.equal(worksheetLimit(day + 86_400_000), 8);
   let window;
-  for (let count = 1; count <= 7; count++) {
+  for (let count = 1; count <= 8; count++) {
     window = backendWindow(window, window?.endsAt ?? day);
     assert.equal(window.windows, count);
   }

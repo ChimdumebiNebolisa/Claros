@@ -80,6 +80,86 @@ function assignmentPayload(): ApiAssignment {
 }
 
 describe("Gate 3 generated API mapping", () => {
+  it.each(["current", "stale", "muted", "offline", "canceled"])(
+    "checks a live voice delivery once before display (%s)",
+    async (mode) => {
+      const state = {
+        assignment_version: 2,
+        context_epoch: "context",
+        question_id: "q_1",
+        tutor_revision: 1,
+        pending_turn_id: null,
+        latest_turn_id: "",
+        policy: "active",
+      };
+      const operations: string[] = [];
+      const session = new TutorSession("asgn_1", vi.fn());
+      const delivery = {
+        controller: new AbortController(),
+        ready: () => mode !== "muted",
+        response: undefined as Response | null | undefined,
+      };
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+        operations.push(path.split("/").at(-1)!);
+        if (path.endsWith("/tutor-turns")) {
+          state.latest_turn_id = JSON.parse(String(init.body)).turn_id;
+          state.tutor_revision += 2;
+          return Response.json({
+            ...state,
+            status: "released",
+            action: "respond",
+            turn_id: state.latest_turn_id,
+            released_text: "Try a comparison.",
+            speech_receipt: "proof",
+          });
+        }
+        if (path.endsWith("/tutor-speech")) {
+          expect(JSON.parse(String(init.body))).toEqual({
+            context_epoch: "context",
+            assignment_version: 2,
+            tutor_revision: 3,
+            turn_id: state.latest_turn_id,
+            released_text: "Try a comparison.",
+            speech_receipt: "proof",
+          });
+          if (mode === "stale") return new Response(null, { status: 409 });
+          if (mode === "offline") throw Error("Disconnected");
+          if (mode === "canceled") delivery.controller.abort();
+          return new Response("true\n", {
+            headers: { "Content-Type": "application/x-ndjson" },
+          });
+        }
+        return Response.json(state);
+      });
+      try {
+        await session.activate(2, "q_1");
+        operations.length = 0;
+        const send = session.send(
+          2,
+          "q_1",
+          "Help",
+          "voice_final",
+          "none",
+          false,
+          delivery,
+        );
+        if (mode === "stale") await expect(send).rejects.toThrow();
+        else expect((await send).released_text).toBe("Try a comparison.");
+        expect(operations).toEqual([
+          "tutor-turns",
+          ...(mode === "muted" ? [] : ["tutor-speech"]),
+          ...(["muted", "offline", "canceled"].includes(mode)
+            ? ["tutor-state"]
+            : []),
+        ]);
+        expect(Boolean(delivery.response)).toBe(mode === "current");
+        if (mode === "offline") expect(delivery.response).toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("checks every released voice turn without a redundant preflight on the same draft", async () => {
     const state = {
       assignment_version: 2,

@@ -124,9 +124,10 @@ Targets = Annotated[tuple[str, ...], Field(min_length=1, max_length=40)]
 
 
 class Plan(_Structured):
+    model_config = ConfigDict(validate_by_name=True)
     intents: tuple[Intent, ...] = Field(min_length=1, max_length=6)
     action: Literal["respond", "capture_proposal", "clarify", "rephrase_proposal", "abstain"]
-    learner_evidence: tuple[Evidence, ...] = Field(max_length=12)
+    learner_evidence: tuple[Evidence, ...] = Field(alias="claims", max_length=12)
     strategy: Strategy
     assessment_status: Literal[
         "demonstrated",
@@ -135,11 +136,13 @@ class Plan(_Structured):
         "ambiguous",
         "unknown",
         "not_applicable",
-    ]
+    ] = Field(alias="credit")
     target_refs: Targets
     academic: bool
-    proposed_visible_segments: tuple[_Text | _Echo, ...] = Field(min_length=1, max_length=12)
-    candidate_proposal: _Echo | Rephrase | None
+    proposed_visible_segments: tuple[_Text | _Echo, ...] = Field(
+        alias="segments", min_length=1, max_length=12
+    )
+    candidate_proposal: _Echo | Rephrase | None = Field(alias="candidate")
 
 
 Reason = Literal[
@@ -477,11 +480,11 @@ class _TurnExpired(TimeoutError):
     """The turn's own timer fired, distinct from an early provider error."""
 
 
-async def _call(provider, stage, data, deadline, cancelled, timings):
+async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_help=False):
     if cancelled and cancelled():
         raise TimeoutError
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
-    request = request_for(stage, schema, instructions, data)
+    request = request_for(stage, schema, instructions, data, spoken_help=spoken_help)
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise TimeoutError
@@ -504,7 +507,13 @@ async def _call(provider, stage, data, deadline, cancelled, timings):
         raise _TurnExpired
     if original != encode(request) or (cancelled and cancelled()) or monotonic() >= deadline:
         raise TimeoutError
-    return strict_output(raw, schema)
+    result = strict_output(raw, schema)
+    # '@' cannot be an opaque worksheet ID. Expand before checking the full
+    # target set, including duplicates and every affected non-active task.
+    if "@" in result.target_refs:
+        refs = tuple(data["active_question_id"] if r == "@" else r for r in result.target_refs)
+        result = result.model_copy(update={"target_refs": refs})
+    return result
 
 
 # Send only known internal categories. Validation errors can contain the
@@ -624,7 +633,29 @@ async def decide(
             }
             binding = _binding(ctx, decision)
             stage = "assessor"
-            verdict = await _call(provider, "assessor", assessed, deadline, cancelled, timings)
+            # Plain, first-pass spoken help still goes through every independent
+            # check. Keep deliberation on repairs, feedback and transformations.
+            spoken_help = (
+                not repair
+                and ctx.learners[-1].modality == "voice_final"
+                and ctx.history_complete
+                and not any(turn.uncertain for turn in ctx.learners)
+                and decision.action == "respond"
+                and decision.academic
+                and not plan.learner_evidence
+                and plan.assessment_status in {"unknown", "not_applicable"}
+                and all(isinstance(s, TutorText) for s in decision.segments)
+                and set(plan.intents) <= {"help", "explain", "repair"}
+            )
+            verdict = await _call(
+                provider,
+                "assessor",
+                assessed,
+                deadline,
+                cancelled,
+                timings,
+                spoken_help=spoken_help,
+            )
             stage = "verdict"
             record("verdict." + verdict.decision)
             for reason in verdict.reasons:

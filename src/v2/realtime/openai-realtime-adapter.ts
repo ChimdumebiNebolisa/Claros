@@ -37,10 +37,12 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let binding: Capture | undefined;
   let checkId = 0;
   let committedId: string | undefined;
+  let completedId: string | undefined;
   let automatic = false;
   let speaking = false;
   let uncommitted = false;
   let voicedFrames = 0;
+  let speechFrames = 0;
   let quietFrames: number | undefined;
   let silenceTimer: number | undefined;
   let meter: AudioContext | undefined;
@@ -48,6 +50,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   function resetSpeech() {
     window.clearTimeout(silenceTimer);
     voicedFrames = 0;
+    speechFrames = 0;
     quietFrames = undefined;
     speaking = false;
   }
@@ -59,7 +62,10 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       emit({ type: "speech" });
     }
     window.clearTimeout(silenceTimer);
-    if (measured) quietFrames = 0;
+    if (measured) {
+      speechFrames++;
+      quietFrames = 0;
+    }
     // Network partials can arrive well after the speaker falls silent.
     // Use them for endpointing only if we haven't heard the mic locally.
     if (quietFrames === undefined)
@@ -84,13 +90,12 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
           energy / samples.length > 0.012 ** 2 ? voicedFrames + 1 : 0;
         // Require sustained input, but interrupt before waiting for network ASR.
         if (voicedFrames >= (speaking ? 2 : 4)) activity(true);
-        // Count 1.15s of observed quiet. A stalled browser timer isn't silence.
-        else if (
-          quietFrames !== undefined &&
-          !voicedFrames &&
-          ++quietFrames >= 46
-        )
-          finish(true);
+        else if (quietFrames !== undefined && !voicedFrames) {
+          // Allow a 1.15s pause after a brief opening. After 2s of actual
+          // speech, 700ms of observed quiet suffices. Timer stalls don't count.
+          const pause = speechFrames >= 80 ? 28 : 46;
+          if (++quietFrames >= pause) finish(true);
+        }
       }, 25);
     } catch {
       // A partial transcript can still trigger endpointing.
@@ -178,6 +183,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
           if (
             ready &&
             typeof item.delta === "string" &&
+            (!completedId || completedId !== item.item_id) &&
             (!committedId || committedId === item.item_id)
           ) {
             if (item.delta.trim()) activity(false);
@@ -198,6 +204,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
           if (continuous) {
             window.clearTimeout(timeout);
             committing = false;
+            completedId = committedId;
             committedId = undefined;
             automatic = false;
             if (!track || track.readyState !== "live")

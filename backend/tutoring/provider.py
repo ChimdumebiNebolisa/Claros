@@ -52,7 +52,9 @@ def _strict_schema(schema: dict) -> dict:
     return schema
 
 
-def request_for(stage: str, schema: type[BaseModel], instructions: str, data: dict) -> dict:
+def request_for(
+    stage: str, schema: type[BaseModel], instructions: str, data: dict, *, spoken_help: bool = False
+) -> dict:
     request = {
         "model": MODEL,
         "service_tier": "default",
@@ -66,7 +68,7 @@ def request_for(stage: str, schema: type[BaseModel], instructions: str, data: di
                 "strict": True,
             },
         },
-        "reasoning": {"effort": "none" if stage == "planner" else "low"},
+        "reasoning": {"effort": "none" if stage == "planner" or spoken_help else "low"},
         "max_output_tokens": MAX_OUTPUT[stage],
         "store": False,
         "truncation": "disabled",

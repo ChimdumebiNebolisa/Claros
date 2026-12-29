@@ -3,6 +3,7 @@ import {
   cancelTutor,
   ClarosApiError,
   endTutorSession,
+  openTutorSpeech,
   submitTutorTurn,
   tutorState,
   type TutorState,
@@ -11,6 +12,13 @@ import {
 } from "./client";
 
 export class StaleContext extends Error {}
+
+export type LiveDelivery = {
+  controller: AbortController;
+  ready: () => boolean;
+  // Undefined means no dispatch. Null means a failed dispatch, never retry it.
+  response?: Response | null;
+};
 export class UnreconciledTurn extends StaleContext {
   constructor(reason: TutorTurnResult["reconciliation"]) {
     const problem =
@@ -239,7 +247,10 @@ export class TutorSession {
     modality: TutorTurn["modality"],
     intent: TutorTurn["explicit_intent"],
     uncertain = false,
+    delivery?: LiveDelivery,
   ) {
+    if (delivery?.response !== undefined)
+      throw new Error("Speech already dispatched");
     const serial = ++this.serial;
     const context = await this.activate(version, q);
     // The turn endpoint checks this epoch, revision, document and question
@@ -313,16 +324,6 @@ export class TutorSession {
         this.stale = true;
         throw new UnreconciledTurn(result.reconciliation);
       }
-      const current = await this.check(result.assignment_version, q);
-      if (serial !== this.serial)
-        throw new DOMException("Canceled", "AbortError");
-      if (
-        current.tutor_revision !== result.tutor_revision ||
-        (current.latest_turn_id !== turn.turn_id &&
-          result.reconciliation !== "exhausted") ||
-        current.policy !== result.policy
-      )
-        return this.reject();
       if (
         !["released", "clarify", "recovery", "blocked"].includes(
           result.status,
@@ -352,7 +353,80 @@ export class TutorSession {
         (result.rephrase &&
           (result.action !== "rephrase" ||
             result.rephrase.suggestion.question_id !== q ||
-            result.rephrase.version !== current.assignment_version))
+            result.rephrase.version !== result.assignment_version))
+      )
+        return this.reject();
+      let current: TutorState | undefined;
+      // The speech endpoint re-reads owner, version, revision, policy, latest
+      // event and the signed release before sending its 200 headers. Use that
+      // live check for display too, without waiting for the first audio chunk.
+      if (
+        delivery &&
+        modality === "voice_final" &&
+        result.action === "respond" &&
+        result.status === "released" &&
+        result.speech_receipt &&
+        result.released_text &&
+        result.assignment_version === version &&
+        result.policy === "active" &&
+        result.latest_turn_id === turn.turn_id &&
+        !result.pending_turn_id &&
+        !this.stale &&
+        !delivery.controller.signal.aborted &&
+        delivery.ready()
+      ) {
+        const abort = () => delivery.controller.abort();
+        controller.signal.addEventListener("abort", abort, { once: true });
+        const timer = setTimeout(abort, 6500);
+        delivery.response = null;
+        try {
+          const response = await openTutorSpeech(
+            this.id,
+            q,
+            result,
+            delivery.controller.signal,
+          ).catch(() => undefined);
+          if (serial !== this.serial)
+            throw new DOMException("Canceled", "AbortError");
+          if (response?.status === 409 || response?.status === 404)
+            return this.reject();
+          if (
+            response?.status === 200 &&
+            response.body &&
+            response.headers.get("content-type")?.split(";")[0] ===
+              "application/x-ndjson" &&
+            !delivery.controller.signal.aborted
+          ) {
+            if (
+              this.stale ||
+              this.epoch !== active.context_epoch ||
+              result.tutor_revision < (this.state?.tutor_revision ?? 0)
+            )
+              return this.reject();
+            delivery.response = response;
+            current = this.adopt({
+              ...active,
+              tutor_revision: result.tutor_revision,
+              latest_turn_id: result.turn_id,
+              generation_available: result.generation_available,
+              voice_available: result.voice_available,
+              history_incomplete: result.history_incomplete,
+            });
+          }
+        } finally {
+          clearTimeout(timer);
+          controller.signal.removeEventListener("abort", abort);
+          if (!delivery.response) abort();
+        }
+      }
+      current ??= await this.check(result.assignment_version, q);
+      if (serial !== this.serial)
+        throw new DOMException("Canceled", "AbortError");
+      if (
+        current.tutor_revision !== result.tutor_revision ||
+        (current.latest_turn_id !== turn.turn_id &&
+          result.reconciliation !== "exhausted") ||
+        current.policy !== result.policy
       )
         return this.reject();
       if (result.history_incomplete) {
