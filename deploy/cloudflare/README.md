@@ -97,8 +97,8 @@ Uploaded documents use isolated extraction and validated block mapping.
 The browser can display the selected bytes during processing. After analysis
 it reuses them only if the source digest matches the server's record.
 
-Spoken tutor planning and assessment request Fast mode (`priority`) on the
-existing model. The provider can serve those requests at standard speed.
+Spoken tutor planning and assessment request Fast mode (`fast`) on
+GPT-6 Luna. The provider can serve those requests at standard speed.
 Typed turns use standard processing. The separate speech budget applies to
 Marin generation only. The browser may play an exact, digest-verified Marin
 line for fixed controls after checking that the release is current.

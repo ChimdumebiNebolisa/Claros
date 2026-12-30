@@ -133,13 +133,7 @@ async def test_no_browser_authority(conversation, frame):
 
 
 async def test_credit_refusal_before_start_never_opens_mic(conversation, monkeypatch):
-    ws = AsyncMock()
-    ws.recv.return_value = json.dumps(
-        {"type": "error", "error": {"code": "credit_balance_exhausted"}}
-    )
-    manager = AsyncMock()
-    manager.__aenter__.return_value = ws
-    monkeypatch.setattr(live, "connect", Mock(return_value=manager))
+    monkeypatch.setattr(live, "media_session", Mock(side_effect=live.CreditLimit))
     conversation.tutor.speech.key.get_secret_value.return_value = "dummy"
     await conversation.run("owner")
     conversation.browser.send_json.assert_awaited_once_with(
@@ -234,3 +228,78 @@ async def test_interrupt_wakes_pending_live_assessment(conversation):
     conversation.interrupt()
     assert await reply.proposal() is None
     assert reply.invalid and not reply.frames
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_multi_sentence_review_is_independent_of_delta_boundaries(split):
+    reply = live.LiveReply()
+    parts = ["Start with the diagram.", " What changes?"]
+    for chunk in parts if split else ["".join(parts)]:
+        reply.append(chunk)
+    assert await reply.proposal() == "".join(parts)
+    reply.approved = True
+    reply.append(" Late words.")
+    assert reply.invalid and not reply.audio("".join(parts))
+
+
+async def test_rtc_capture_has_one_clock_and_flushes_on_pause():
+    from backend.realtime.rtc import Microphone
+
+    mic = Microphone()
+    await mic.push(bytes(1920))
+    frames = [await mic.recv(), await mic.recv()]
+    assert [frame.pts for frame in frames] == [0, 480]
+    assert frames[1].sample_rate == 24000
+    await mic.push(bytes(1920))
+    mic.clear()
+    assert mic.queue.empty()
+
+
+async def test_unpunctuated_stable_proposal_requires_a_quiet_audio_tail():
+    reply = live.LiveReply()
+    reply.append("Try comparing the two pictures")
+    reply.record(LOUD)
+    reply.changed -= 1
+    reply.last_sound -= 1
+    assert await reply.proposal() == reply.text
+    assert not reply.audio(reply.text)
+    reply.approved = True
+    assert reply.audio(reply.text) == LOUD
+
+
+def test_local_models_accept_real_frame_dimensions():
+    from backend.realtime.turns import Detector, probability
+
+    d = Detector()
+    assert not d.speech(bytes(1920))
+    assert 0 <= probability(bytes(d.audio)) <= 1
+    assert len(d.audio) == 640 * 4
+
+
+def test_webrtc_uses_speech_wake_and_no_audio_format():
+    c = live.configuration()
+    assert c["wake_policy"] == {"type": "speech"}
+    assert c["idle_timeout_s"] == 8
+    assert "format" not in c["audio"]
+    assert c["store"] is False
+    assert "six words" not in c["instructions"]
+
+
+async def test_pause_after_because_does_not_finalize_a_high_score(conversation):
+    c = conversation
+    await c.word("Maybe because...")
+    c.score = 0.999
+    c.last_voice = live.monotonic() - 1
+    c.last_word = 0
+    c.output_time = 4
+    task = asyncio.create_task(c.monitor())
+    try:
+        await asyncio.sleep(0.08)
+        assert not c.finalized
+        await c.word(" I saw it change.")
+        c.last_word = 0
+        await asyncio.sleep(0.08)
+        assert c.finalized
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

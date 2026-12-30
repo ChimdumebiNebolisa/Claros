@@ -688,9 +688,17 @@ async def create_tutor_turn(
 ) -> TutorTurnResult:
     # Only fixed stage names and durations, never text, identifiers or verdicts.
     timings: list[tuple[str, int]] = []
-    result = await service.tutor.turn(
-        assignment_id, question_id, body, owner_cookie, timings=timings
-    )
+    from backend.tutoring.provider import usage
+    counts: list[str] = []
+    token = usage.set(counts)
+    try:
+        result = await service.tutor.turn(
+            assignment_id, question_id, body, owner_cookie, timings=timings
+        )
+    finally:
+        usage.reset(token)
+    if counts:
+        response.headers["X-Claros-Usage"] = ", ".join(counts)
     if timings:
         response.headers["Server-Timing"] = ", ".join(f"{stage};dur={ms}" for stage, ms in timings)
     set_version_etag(response, result.assignment_version)

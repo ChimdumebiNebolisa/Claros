@@ -57,7 +57,7 @@ def main():
         engine = app.state.assignment_service.tutor
         if not parsed.local_speech and not engine.provider:
             raise SystemExit("Provider unavailable")
-        budget = Budgeted(engine.provider, calls=16, cents=35, input_rate=75, output_rate=450)
+        budget = Budgeted(engine.provider, calls=16, cents=35, input_rate=10, output_rate=50)
         if not parsed.local_speech:
             engine.provider = budget
         server = uvicorn.Server(

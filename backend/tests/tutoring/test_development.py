@@ -441,7 +441,7 @@ def test_rt19_blind_review_packet_and_unresolved_disagreement():
 
 
 @pytest.mark.parametrize("stage", ["planner", "assessor"])
-@pytest.mark.parametrize("served", ["priority", "default", None])
+@pytest.mark.parametrize("served", ["fast", "default", None])
 async def test_pilot_reserves_fast_rate_and_settles_actual_tier(stage, served):
     class Meter:
         last_usage = (100, 20)
@@ -452,11 +452,11 @@ async def test_pilot_reserves_fast_rate_and_settles_actual_tier(stage, served):
 
     budget = Budgeted(Meter(), calls=3, cents=20, input_rate=75, output_rate=450)
     before = budget.remaining
-    request = {"service_tier": "priority"}
+    request = {"service_tier": "fast"}
     await budget.complete(stage=stage, request=request, timeout=1)
     assert before - budget.remaining == (18_150 if served == "default" else 36_300)
     entry = budget.log[0]
-    assert entry["requested_tier"] == "priority" and entry["served_tier"] == served
+    assert entry["requested_tier"] == "fast" and entry["served_tier"] == served
     assert entry["input_tokens"] == 100 and entry["output_tokens"] == 20
     budget.provider.last_usage = None
     before = budget.remaining

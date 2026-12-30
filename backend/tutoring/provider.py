@@ -2,13 +2,16 @@
 
 import json
 import logging
+from contextvars import ContextVar
 from threading import BoundedSemaphore
 from typing import Protocol
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
 from pydantic import BaseModel
 
-MODEL = "gpt-5.4-mini-2026-03-17"
+MODEL = "gpt-6-luna"
+# Per HTTP request, propagated to the child decision task. Never log evidence.
+usage: ContextVar[list[str] | None] = ContextVar("tutor_usage", default=None)
 MAX_TOKENS = 32_768
 MAX_OUTPUT = {"planner": 1536, "assessor": 1280}
 _IN_FLIGHT = BoundedSemaphore(4)
@@ -88,7 +91,7 @@ def request_for(
         )
     request = {
         "model": MODEL,
-        "service_tier": "priority" if voice_turn else "default",
+        "service_tier": "fast" if voice_turn else "default",
         "instructions": instructions,
         "input": encode(data),
         "text": {
@@ -147,11 +150,19 @@ class OpenAIProvider:
             _IN_FLIGHT.release()
         if result.usage is not None:
             self.last_usage = (result.usage.input_tokens, result.usage.output_tokens)
-        # A priority request can be served at standard speed and price. Never
+        # A Fast request can be served at standard speed and price. Never
         # opt a typed turn into the premium tier or retry a downgraded turn.
         if result.model != MODEL or result.service_tier not in {"default", request["service_tier"]}:
             raise ValueError("Unexpected model or service tier")
         self.last_service_tier = result.service_tier
+        meter = usage.get()
+        if meter is not None and result.usage is not None:
+            u = result.usage
+            cached = getattr(u.input_tokens_details, "cached_tokens", 0) or 0
+            meter.append(
+                f"{stage} {result.model} {result.service_tier} "
+                f"{u.input_tokens} {cached} {u.output_tokens}"
+            )
         if result.status != "completed" or result.error is not None:
             raise IncompleteReply("Incomplete model response")
         messages = [part for part in result.output if part.type != "reasoning"]

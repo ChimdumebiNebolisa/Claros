@@ -473,3 +473,20 @@ After Send, keep focus in the message field unless the learner asks to switch ta
 An empty first edit has nothing to save. If a save completes after erasure, clear the acknowledged version and retain any newer local words. Show a failed deletion and its retry beside the editor.
 
 Disclose worksheet storage and possible OpenAI processing before file selection or drop. Keep the question number and instructions visible in the preview, stop before the next question on the page and reserve the completed status for a downloadable PDF.
+
+### Reviewed voice over WebRTC
+
+The browser keeps the same authenticated Claros connection and local interruption
+controls. FastAPI negotiates WebRTC with GPT-Live, receives timestamped events
+on its authenticated sideband and holds academic audio until receipt verification.
+A microphone-only browser offer negotiated inactive audio in the provider probe.
+No peer credentials, unreviewed academic media or provider commands cross into the UI.
+Keep the microphone track running on silence for speech wake. Account for the
+provider's final active and paused seconds. Retain the full reservation on uncertainty.
+
+Use local Silero VAD and Smart Turn on bounded, per-session audio. A confident
+prediction can shorten the wait after complete words. Keep extra time for hesitation
+and discard stale estimates. Sentence punctuation alone cannot seal a proposal.
+Review the exact assembled reply with Luna Fast for voice and Luna Standard for
+typing. A later change invalidates the recording. Keep the existing version checks,
+student approval, context restrictions and PDF workflow intact.

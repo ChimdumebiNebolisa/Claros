@@ -673,6 +673,7 @@ async def decide(
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
     live_reply=None,
+    prepare_speech: Callable[[], None] | None = None,
     diagnostic_codes: list[str] | None = None,
     timings: list[tuple[str, int]] | None = None,
 ) -> Decision:
@@ -721,6 +722,9 @@ async def decide(
                     candidate=None,
                 )
             else:
+                if live_reply is not None and prepare_speech is not None:
+                    prepare_speech()
+                    prepare_speech = None
                 plan = await _call(
                     provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
                 )

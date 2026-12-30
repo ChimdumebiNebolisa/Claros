@@ -371,6 +371,10 @@ class TutorEngine:
         ):
             return await planner.decide(ctx, None)
         self.owners.add(m.owner_hash)
+
+        def prepare_speech():
+            self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
+
         proposal = None
         if event.modality == "voice_final" and m.owner_hash in self.speech.live:
             live = self.speech.sessions.get(m.owner_hash)
@@ -387,12 +391,17 @@ class TutorEngine:
             elif timings is not None:
                 timings.append(("live_restricted" if live else "live_missing", 0))
             if not proposal:
-                self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
+                prepare_speech()
         elif event.modality == "voice_final" and timings is not None:
             timings.append(("live_missing", 0))
         job = asyncio.create_task(
             planner.decide(
-                ctx, self.provider, deadline=deadline, timings=timings, live_reply=proposal
+                ctx,
+                self.provider,
+                deadline=deadline,
+                timings=timings,
+                live_reply=proposal,
+                prepare_speech=prepare_speech,
             )
         )
         self.running[event.event_id] = job
@@ -474,7 +483,13 @@ class TutorEngine:
         s._check_rate_limit(scope="tutor", subject=m.owner_hash, limit=30, window_seconds=60)
         ir = None
         if any(item.context_block_ids for item in m.questions):
-            ir = await s._run_storage(partial(s._load_ir, m), version=m.version)
+            # Reuse only immutable document IR from this authorized live session.
+            # All mutable questions, policy, drafts and revision checks stay current.
+            session = self.speech.sessions.get(m.owner_hash)
+            if session and session.binding.assignment_id == m.assignment_id:
+                ir = session.prepared_ir
+            if ir is None:
+                ir = await s._run_storage(partial(s._load_ir, m), version=m.version)
         tasks = []
         for item in m.questions:
             source, image_unavailable = (

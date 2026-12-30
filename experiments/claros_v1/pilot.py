@@ -44,10 +44,10 @@ class Budgeted:
         # Reserve against one shared balance before yielding to the provider.
         # Each lane has a separate client and hence independent last_usage.
         requested = request.get("service_tier", "default")
-        if requested not in {"default", "priority"}:
+        if requested not in {"default", "fast"}:
             raise ValueError("Unpriced service tier")
         maximum = MAX_TOKENS * self.rates[0] + MAX_OUTPUT[stage] * self.rates[1]
-        reserve = math.ceil(maximum * (2 if requested == "priority" else 1) * 1.10)
+        reserve = math.ceil(maximum * (2 if requested == "fast" else 1) * 1.10)
         if self.blocked or len(self.log) >= self.calls or reserve > self.remaining:
             self.blocked = True
             raise RuntimeError("Pilot cost or call ceiling")
@@ -79,7 +79,7 @@ class Budgeted:
                     raise RuntimeError("Provider metering outside reservation")
                 entry["input_tokens"], entry["output_tokens"] = usage
                 actual = usage[0] * self.rates[0] + usage[1] * self.rates[1]
-                if (served or requested) == "priority":
+                if (served or requested) == "fast":
                     actual *= 2
                 entry["estimated_cents"] = actual / 1e6
                 # Retain a 10% margin on every completed, metered call.
@@ -140,7 +140,7 @@ async def run(args):
         "max_output_tokens": MAX_OUTPUT,
         "cents_per_million": [args.input_rate, args.output_rate],
         "uncapped_estimate_cents": math.ceil(
-            1.10
+            2 * 1.10
             * args.calls
             * (MAX_TOKENS * args.input_rate + max(MAX_OUTPUT.values()) * args.output_rate)
             / 1e6
@@ -221,8 +221,8 @@ def main():
     )
     args = parser.parse_args()
     if (
-        args.input_rate < 75
-        or args.output_rate < 450
+        args.input_rate < 10
+        or args.output_rate < 50
         or not 0 < args.cents <= 250
         or not 0 < args.calls <= (500 if args.dev else 96 if args.recheck else 64)
     ):

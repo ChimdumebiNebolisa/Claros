@@ -124,7 +124,7 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     assert result.released_text == example and verified(ctx, result)
     assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
     assert [req["reasoning"]["effort"] for _, req in fake.calls] == ["none", "low"]
-    assert all(req["service_tier"] == "priority" for _, req in fake.calls)
+    assert all(req["service_tier"] == "fast" for _, req in fake.calls)
     assert fake.calls[0][1]["text"]["format"]["name"] == "EvidenceIllustration"
     assert set(fake.calls[0][1]["text"]["format"]["schema"]["required"]) == set(wire)
     assert len(json.dumps(wire)) < len(json.dumps(plan(example)))
@@ -755,8 +755,8 @@ async def test_cancellation_and_request_mutation_suppress_all_releases():
     ("modality", "tier", "served"),
     [
         ("typed", "default", "default"),
-        ("voice_final", "priority", "priority"),
-        ("voice_final", "priority", "default"),
+        ("voice_final", "fast", "fast"),
+        ("voice_final", "fast", "default"),
     ],
 )
 async def test_actual_sdk_transport_options_and_refusal_handling(

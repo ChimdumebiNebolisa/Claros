@@ -103,6 +103,7 @@ WORKDIR /app
 COPY --from=python-build /opt/venv /opt/venv
 COPY --chown=0:0 backend ./backend
 RUN python -m compileall -q backend
+RUN python -c "from backend.realtime.rtc import Microphone; from backend.realtime.turns import Detector, probability; d=Detector(); d.speech(bytes(1920)); probability(bytes(d.audio))"
 COPY --chown=0:0 assets ./assets
 COPY --chown=0:0 public ./public
 COPY --chown=0:0 scripts/gate3-container-entrypoint.py ./scripts/gate3-container-entrypoint.py

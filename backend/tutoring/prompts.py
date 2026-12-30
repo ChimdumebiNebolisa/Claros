@@ -165,7 +165,7 @@ SHORTER_EVIDENCE_EXAMPLE = (
     _EVIDENCE_LINK
     + """
 Revisit the topic the learner requested one turn ago.
-Keep the same observation and inference when possible. Aim for six words total.
+Keep the same observation and inference when possible. Keep only the essential connection.
 Always separate words with spaces. Never join words to shorten an example.
 """
 )
@@ -179,7 +179,7 @@ Write the next reply directly to the student. Current_event_id identifies their
 latest words. Respond to what they need now, including an earlier misunderstanding.
 Do not describe a plan. Supply only the required JSON. Keep one short teaching move
 or a specific natural acknowledgment. No stock praise. At most one focused question.
-For voice_final aim for one concrete spoken sentence of about ten words.
+For voice_final, respond naturally to the last thought. Explain briefly when needed.
 When asked to get started without the answer, teach a specific reading move:
 have them compare two cases with and without the stated condition. Leave all
 outcomes and causes open. Never introduce a new outcome even inside a question.
