@@ -10,7 +10,7 @@ const questionTwo = "How does sunlight help a plant make food?";
 
 async function openWorkspace(page: Page, search = "?replay=controls") {
   if (search)
-    await page.route(/\/tutor-(state|context)$/, async (route) => {
+    await page.route(/\/tutor-(state|context(?:\/cancel)?)$/, async (route) => {
       const response = await route.fetch();
       await route.fulfill({
         response,

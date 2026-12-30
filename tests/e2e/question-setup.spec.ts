@@ -244,9 +244,9 @@ test("real source correction reaches answering and a validated OpenPDF export", 
   await expect(page).toHaveURL(`/app/${created.assignment_id}`);
   const activeQuestion = page.getByRole("heading", { level: 1 });
   await expect(activeQuestion).toContainText(firstQuestion.prompt);
-  await expect(activeQuestion.locator("..")).toContainText(
-    supplementalBlock!.exact_text,
-  );
+  await expect(
+    page.locator("header").filter({ has: activeQuestion }),
+  ).toContainText(supplementalBlock!.exact_text);
 
   const answer =
     "Plants need sunlight because its energy powers photosynthesis in their cells.";
@@ -255,7 +255,7 @@ test("real source correction reaches answering and a validated OpenPDF export", 
   await expect(page.getByText(answer, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Use this exact answer" }).click();
   await page.getByRole("link", { name: "Review answers" }).click();
-  await page.getByRole("button", { name: "Download completed PDF" }).click();
+  await page.getByRole("button", { name: "Create PDF" }).click();
   await expect(
     page.getByRole("heading", { name: "Your completed PDF is ready" }),
   ).toBeVisible();
