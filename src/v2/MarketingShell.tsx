@@ -319,6 +319,12 @@ export default function MarketingShell() {
                 Scanned worksheets aren’t supported. If an answer can’t fit
                 safely beside a question, Claros uses an attached answer page.
               </p>
+              <p className="mt-3 max-w-[48ch] text-sm leading-6 text-[var(--claros-muted)]">
+                Use fictional worksheets only. Claros stores your PDF and may
+                send extracted text to OpenAI to find questions. You can access
+                your work in this browser for up to 24 hours. Stored copies may
+                remain longer while cleanup runs.
+              </p>
             </div>
           </div>
         </section>

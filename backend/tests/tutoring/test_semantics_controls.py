@@ -63,7 +63,8 @@ def test_contact_recognizes_channel_without_inventing_mic_health(text):
     if "there" in text:
         assert typed.released_text == voice.released_text == "I'm here. Take your time."
     else:
-        assert "see your message" in typed.released_text and "mic" in typed.released_text
+        assert "see your message" in typed.released_text
+        assert "try saying" not in typed.released_text.lower()
         assert "heard" in voice.released_text
     assert "transcript" not in voice.released_text
     assert all(
@@ -124,6 +125,7 @@ def test_mixed_or_inferred_intent_never_automatically_mutates(text):
         ("Can you put 6 m as my answer?", "6 m"),
         ("Use 6 m for my answer.", "6 m"),
         ("I might know. I want to dictate 1604.", "1604."),
+        ("I want to write about 2.5 kg.", "about 2.5 kg."),
         ("A seems blue. I want to write that but not the reasons yet.", "A seems blue."),
         ("A stops. No, I meant B stops. Write that.", "B stops."),
         ("I think it falls. That is my answer.", "I think it falls."),
@@ -465,3 +467,44 @@ def test_writing_is_distinct_from_pausing():
         assert deterministic(context(text, draft="Earlier.")).action == "focus_answer"
     assert deterministic(context("I\u2019ll type instead.")).action == "focus_message"
     assert deterministic(context("Pause.")).action == "stop"
+
+
+@pytest.mark.parametrize("modality", ["typed", "voice_final"])
+@pytest.mark.parametrize(
+    ("text", "action"),
+    [
+        ("I want to write it by myself.", "focus_answer"),
+        ("I want to write it by myself, please.", "focus_answer"),
+        ("I want to write one sentence.", "focus_answer"),
+        ("I want to write about plants.", "focus_answer"),
+        ("I want to write an answer.", "focus_answer"),
+        ("I'll write my answer on my own.", "focus_answer"),
+        ("I want to write my own answer.", "focus_answer"),
+        ("I would like to write the answer myself.", "focus_answer"),
+        ("I will type.", "focus_message"),
+        ("Please write it down.", "respond"),
+        ("Write it down.", "respond"),
+        ("My answer is wrong.", "respond"),
+        ("My answer is actually not ready yet.", "respond"),
+    ],
+)
+def test_writing_controls_never_supply_answer_words(text, action, modality):
+    for draft in (None, "My first idea."):
+        result = deterministic(context(text, modality=modality, draft=draft))
+        assert result.action == action and result.candidate is None
+        if action == "respond":
+            assert result.status == "clarify"
+    follow_up = deterministic(context(text, "That is my answer.", modality=modality))
+    assert follow_up.status == "clarify" and follow_up.candidate is None
+    literal = deterministic(context(f"Write: {text}", modality=modality))
+    assert literal.action == "compose" and literal.candidate == text
+
+
+@pytest.mark.parametrize("modality", ["typed", "voice_final"])
+def test_go_back_navigates_only_for_an_unambiguous_direction(modality):
+    for text in ("Go back.", "Back.", "Please go back one question."):
+        result = deterministic(context(text, questions=(Q2, Q1), modality=modality))
+        assert result.action == "navigate" and result.target_question_id == "q2"
+        assert deterministic(context(text, modality=modality)).target_question_id is None
+    assert deterministic(context("Go back to my answer.", modality=modality)) is None
+    assert deterministic(context("Write: Go back.", modality=modality)).candidate == "Go back."

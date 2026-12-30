@@ -625,6 +625,7 @@ export default function WorkspaceShell({
   );
   const pendingClear = useRef<Promise<void> | null>(null);
   const pendingSave = useRef<Promise<unknown> | null>(null);
+  const [saveFailed, setSaveFailed] = useState<string>();
   const { session, failure, retainCaptureForDraft } = tutor;
   const clearSavedDraft = useCallback(() => {
     if (pendingClear.current) return pendingClear.current;
@@ -637,6 +638,12 @@ export default function WorkspaceShell({
     if (!saved || !draft.dirty || draft.text.trim()) return;
 
     pendingClear.current = (async () => {
+      // A save can commit while its editor is being emptied. Clear the newest
+      // acknowledged version, never the one that preceded that save.
+      if (pendingSave.current)
+        await pendingSave.current.catch((error) => {
+          if (!isAbortError(error)) throw error;
+        });
       if (session.reconciling) await session.reconciling;
       const latest = actor.getSnapshot().context;
       const acknowledged = latest.drafts[item.id]?.acknowledgedCandidate;
@@ -673,9 +680,32 @@ export default function WorkspaceShell({
   const activeDraft = question && context.drafts[question.id];
   useEffect(() => {
     // Include saves acknowledged after the student emptied the field.
-    if (answering && activeDraft?.dirty && !activeDraft.text.trim())
-      void clearSavedDraft()?.catch(failure);
-  }, [answering, activeDraft, clearSavedDraft, failure]);
+    if (
+      !answering ||
+      !activeDraft?.dirty ||
+      activeDraft.text.trim() ||
+      saveFailed === messageKey ||
+      tutor.stale
+    )
+      return;
+    let current = true;
+    void clearSavedDraft()?.catch((error) => {
+      if (!current || isAbortError(error)) return;
+      setSaveFailed(messageKey);
+      failure(error);
+    });
+    return () => {
+      current = false;
+    };
+  }, [
+    answering,
+    activeDraft,
+    clearSavedDraft,
+    failure,
+    messageKey,
+    saveFailed,
+    tutor.stale,
+  ]);
 
   const beginVoice = tutor.micControls.onStart;
   const retryVoice = tutor.micControls.onRetry;
@@ -1069,7 +1099,6 @@ export default function WorkspaceShell({
       mutationPendingRef.current = false;
     }
   };
-  const [saveFailed, setSaveFailed] = useState<string>();
   const [retrySave, setRetrySave] = useState(0);
   const saveSettledDraft = useEffectEvent(async () => {
     if (
@@ -2135,6 +2164,7 @@ export default function WorkspaceShell({
               !tutor.stale
                 ? () => {
                     setSaveFailed(undefined);
+                    tutor.setNotice("");
                     setRetrySave((n) => n + 1);
                   }
                 : undefined
@@ -2567,11 +2597,13 @@ export default function WorkspaceShell({
       ? `${answeredCount} of ${assignment.questions.length} answered`
       : isQuestionSetup
         ? "Check questions"
-        : snapshot.matches("exporting") ||
-            snapshot.matches("exportFailed") ||
-            snapshot.matches("exportComplete")
-          ? "Completed PDF"
-          : `Question ${question?.index ?? 1} of ${assignment.questions.length}`;
+        : snapshot.matches("exporting")
+          ? "Preparing PDF"
+          : snapshot.matches("exportFailed")
+            ? "Export incomplete"
+            : snapshot.matches("exportComplete")
+              ? "Completed PDF"
+              : `Question ${question?.index ?? 1} of ${assignment.questions.length}`;
 
   return (
     <main

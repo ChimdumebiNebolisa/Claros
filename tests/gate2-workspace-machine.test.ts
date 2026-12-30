@@ -52,6 +52,39 @@ describe("Claros V2 workspace machine", () => {
     actor.stop();
   });
 
+  it("settles an empty first edit and still clears a late save", () => {
+    const actor = startAssignment();
+    const draft = () => actor.getSnapshot().context.drafts.q_01;
+    actor.send({ type: "CANDIDATE_CHANGED", value: "First edit" });
+    const candidate = actor.getSnapshot().context.candidate!;
+    const localRevision = draft().localRevision;
+    actor.send({ type: "CANDIDATE_CHANGED", value: "" });
+    expect(draft()).toMatchObject({ text: "", dirty: false });
+
+    const assignment = actor.getSnapshot().context.assignment!;
+    actor.send({
+      type: "CANDIDATE_PERSISTED",
+      candidate,
+      localRevision,
+      version: assignment.version + 1,
+    });
+    expect(draft()).toMatchObject({
+      text: "",
+      dirty: true,
+      acknowledgedCandidate: candidate,
+    });
+    actor.send({
+      type: "DRAFT_CLEARED",
+      assignmentId: assignment.id,
+      candidateId: candidate.id,
+      questionId: "q_01",
+      version: assignment.version + 2,
+    });
+    expect(draft()).toMatchObject({ text: "", dirty: false });
+    expect(draft().acknowledgedCandidate).toBeUndefined();
+    actor.stop();
+  });
+
   it("preserves exact Unicode and makes exact review unavoidable", () => {
     const actor = startAssignment();
     const exact = "  Café’s leaves use CO₂ \u2014 not ASCII.\nSecond line.  ";

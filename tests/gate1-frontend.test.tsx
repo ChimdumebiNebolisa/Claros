@@ -115,7 +115,7 @@ describe("AssignmentUploadPanel", () => {
     expect(onValidationError).toHaveBeenCalledWith("file_too_large");
   });
 
-  it("associates a persistent validation message with the file controls", () => {
+  it("announces the validation error before the processing notice on both file controls", () => {
     render(
       <AssignmentUploadPanel
         {...requiredProps}
@@ -125,11 +125,17 @@ describe("AssignmentUploadPanel", () => {
     );
 
     const message = screen.getByRole("alert");
+    const notice = screen.getByText(/may send extracted text to OpenAI/);
     const input = screen.getByLabelText("Choose a PDF worksheet");
     const button = screen.getByRole("button", { name: "Choose a PDF" });
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(input).toHaveAttribute("aria-describedby", message.id);
-    expect(button).toHaveAttribute("aria-describedby", message.id);
+    for (const control of [input, button]) {
+      expect(control).toHaveAttribute(
+        "aria-describedby",
+        `${message.id} ${notice.id}`,
+      );
+    }
+    expect(button).toHaveAccessibleDescription(/Choose a PDF file\..*OpenAI/);
   });
 
   it("announces truthful loading, ready, and recoverable error states", async () => {

@@ -1,5 +1,5 @@
 import { FileCheck2, UploadCloud } from "lucide-react";
-import { useRef, useState, type DragEvent } from "react";
+import { useId, useRef, useState, type DragEvent } from "react";
 import { Button } from "@/v2/ui/Button";
 import { LoadingState } from "@/v2/ui/LoadingState";
 import { StatusNotice } from "./StatusNotice";
@@ -51,6 +51,10 @@ function UploadControl({
   | "validationMessage"
 >) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const noticeId = useId();
+  const description = validationMessage
+    ? `${uploadErrorId} ${noticeId}`
+    : noticeId;
   const [isDragging, setIsDragging] = useState(false);
 
   const acceptFile = (file?: File) => {
@@ -77,6 +81,13 @@ function UploadControl({
 
   return (
     <div className="grid gap-4">
+      <p
+        id={noticeId}
+        className="m-0 max-w-[72ch] text-sm leading-6 text-[var(--claros-muted)]"
+      >
+        Use a fictional worksheet without student records. Claros stores your
+        PDF and may send extracted text to OpenAI to find the questions.
+      </p>
       <div
         className={`grid min-h-[230px] place-items-center rounded-[16px] border border-dashed px-6 py-9 text-center transition-[border-color,background-color,box-shadow] ${isDragging ? "border-[var(--claros-blue)] bg-[var(--claros-blue-mist)] ring-4 ring-[rgba(21,94,239,.1)]" : "border-[var(--claros-control)] bg-[var(--claros-blue-soft)]"}`}
         onDragEnter={(event) => {
@@ -108,7 +119,7 @@ function UploadControl({
             tabIndex={-1}
             aria-label="Choose a PDF worksheet"
             aria-invalid={validationMessage ? true : undefined}
-            aria-describedby={validationMessage ? uploadErrorId : undefined}
+            aria-describedby={description}
             onChange={(event) => {
               const file = event.currentTarget.files?.item(0);
               event.currentTarget.value = "";
@@ -119,7 +130,7 @@ function UploadControl({
             color="primary"
             size="md"
             className="mt-5"
-            aria-describedby={validationMessage ? uploadErrorId : undefined}
+            aria-describedby={description}
             onPress={() => inputRef.current?.click()}
           >
             Choose a PDF
@@ -127,9 +138,6 @@ function UploadControl({
           <span className="mt-3 text-xs text-[var(--claros-muted)]">
             Up to 10 MiB
           </span>
-          <p className="mt-2 text-xs leading-5 text-[var(--claros-muted)]">
-            Use a sample or a worksheet without student records.
-          </p>
         </div>
       </div>
       {validationMessage ? (

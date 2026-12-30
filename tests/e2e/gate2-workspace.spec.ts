@@ -86,6 +86,9 @@ test("the compact microphone and exact review share the light workspace at 320px
     exact: true,
   });
   await settings.click();
+  await expect(
+    page.getByRole("heading", { name: "Read from the worksheet", level: 2 }),
+  ).toBeVisible();
   const voice = page.getByRole("combobox", { name: "Voice", exact: true });
   await expect(voice).toBeVisible();
   await voice.evaluate((select) => {
@@ -585,6 +588,53 @@ test("C05 C06 RT03 pending revision needs explicit retention and ending access c
     ).status(),
   ).toBe(404);
   await expect(page.getByText(later, { exact: true })).toHaveCount(0);
+});
+
+test("keeps keyboard focus for replies and hands it to the editor on request", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  await page.getByRole("button", { name: "Type", exact: true }).click();
+  const message = page.getByRole("textbox", { name: "Message Claros" });
+  const draft = page.getByRole("textbox", { name: "Your answer" });
+  await message.fill("Can you hear me?");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "Send to Claros" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Conversation with Claros")).toContainText(
+    "We can keep typing here.",
+  );
+  await expect(message).toBeFocused();
+  await message.fill("I want to write it by myself.");
+  await message.press("Control+Enter");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("");
+});
+
+test("retries an interrupted deletion and keeps the draft empty after reload", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  const draft = page.getByRole("textbox", { name: "Your answer" });
+  await draft.fill("Keep this until I clear it.");
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+  await page.route(
+    "**/clear-draft",
+    (route) => route.abort("internetdisconnected"),
+    { times: 1 },
+  );
+  await draft.clear();
+  await expect(page.getByText(/Draft not cleared/)).toBeVisible();
+  const cleared = page.waitForResponse(
+    (r) => r.url().endsWith("/clear-draft") && r.ok(),
+  );
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await cleared;
+  await expect(page.getByText(/Only words you approve/)).toBeVisible();
+  await page.reload();
+  await expect(draft).toHaveValue("");
 });
 
 test("keeps writing independent from pausing, restores edits and handles offline revision", async ({

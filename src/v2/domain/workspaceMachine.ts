@@ -743,7 +743,10 @@ export const workspaceMachine = setup({
             text: candidate.text,
             origin: candidate.origin,
             localRevision,
-            dirty: true,
+            // A late save acknowledgement will mark this edit dirty again.
+            dirty: Boolean(
+              candidate.text.trim() || priorDraft?.acknowledgedCandidate,
+            ),
             acknowledgedCandidate: priorDraft?.acknowledgedCandidate,
           },
         },

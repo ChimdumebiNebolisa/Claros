@@ -199,6 +199,8 @@ test("a retry reports the new file error and a valid worksheet clears it", async
   const file = page.getByLabel("Choose a PDF worksheet");
   const picker = page.getByRole("button", { name: "Choose a PDF" });
   await expect(picker).toHaveCount(1);
+  await expect(picker).toHaveAccessibleDescription(/stores your PDF.*OpenAI/);
+  await expect(page.getByText(/without student records/)).toBeVisible();
   const chooser = page.waitForEvent("filechooser");
   await picker.press("Enter");
   await (
@@ -218,6 +220,7 @@ test("a retry reports the new file error and a valid worksheet clears it", async
   });
   await expect(page.getByRole("alert")).toContainText("This file isn’t a PDF");
   await expect(picker).toHaveAccessibleDescription(/PDF with selectable text/);
+  await expect(picker).toHaveAccessibleDescription(/OpenAI/);
   await file.setInputFiles(supportedWorksheet);
   await expect(
     page.getByRole("button", { name: "Looks right. Start" }),

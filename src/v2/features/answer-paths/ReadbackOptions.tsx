@@ -166,7 +166,7 @@ export function ReadbackOptions({
             ) : null,
           )
         : null}
-      <h3>Read from the worksheet</h3>
+      <h2>Read from the worksheet</h2>
       <p>
         Your device reads the text. Check numbers, formulas and symbols against
         the original.

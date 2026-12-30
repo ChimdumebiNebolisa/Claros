@@ -16,6 +16,8 @@ Worksheets, voice, tutoring, rewrites and PDF exports have no shared daily quota
 4. Choose **Review answer**. Check the wording and placement, then select **Use this exact answer**.
 5. Open **Review answers** and choose **Create PDF**, then **Download completed PDF**. You can export after one approval. Unanswered questions stay blank, and the original PDF stays unchanged.
 
+In the conversation, “I want to write it by myself” moves the cursor to **Your answer**. Typing `Write: Go back.` puts “Go back.” in an empty draft without switching questions. If clearing a draft fails, choose **Retry save** before reloading.
+
 ![Detected questions beside the original worksheet](docs/images/claros-question-check.png)
 
 Use a selectable-text, sequential short-answer PDF up to 10 MiB, eight pages, and forty questions. Scans, password-protected PDFs, and unsupported layouts may be rejected. When a grounded answer cannot safely fit on the original page, Claros shows that it will use an attached answer page before asking for approval.

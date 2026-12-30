@@ -369,7 +369,12 @@ export function ConversationWorkspace({
                 color="tertiary"
                 size="sm"
                 iconLeading={Send}
-                onPress={onSendMessage}
+                onPress={() => {
+                  // Send disables when the message clears. Keep the next turn
+                  // reachable without overriding a later focus request.
+                  messageRef.current?.focus();
+                  onSendMessage();
+                }}
                 isDisabled={!hasMessage}
                 className="size-11 min-h-11 p-0"
                 aria-label="Send to Claros"
@@ -415,7 +420,9 @@ export function ConversationWorkspace({
             <div className="answer-actions">
               <span aria-live="polite">
                 {draftState === "unsaved"
-                  ? "Unsaved changes"
+                  ? hasCandidate
+                    ? "Unsaved changes"
+                    : "Draft not cleared. Your previous words may still be saved."
                   : draftState === "saving"
                     ? "Saving…"
                     : draftState === "saved"

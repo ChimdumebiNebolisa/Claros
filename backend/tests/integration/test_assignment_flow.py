@@ -78,6 +78,26 @@ def _create_sample(client: TestClient, *, upload: bool = False) -> dict[str, obj
     return refreshed.json()
 
 
+def test_preview_includes_badge_and_instruction_without_next_question(tmp_path: Path) -> None:
+    with TestClient(create_app(settings=_settings(tmp_path / "objects"))) as client:
+        sample = _create_sample(client)
+        for index, question in enumerate(sample["questions"][:2]):
+            response = client.get(
+                f"/api/v2/assignments/{sample['assignment_id']}/pages/1/context",
+                params={"question_id": question["question_id"]},
+            )
+            assert response.status_code == 200, response.text
+            crop = response.json()["crop"]
+            # Measured bounds of the badges, instruction and next badge in the fixture.
+            offset = index * 160_000
+            assert crop["x_mpt"] <= 36_000
+            right = crop["x_mpt"] + crop["width_mpt"]
+            assert right >= (290_601, 339_995)[index]
+            assert crop["width_mpt"] < 360_000
+            assert crop["y_mpt"] <= 211_000 + offset
+            assert 248_000 + offset <= crop["y_mpt"] + crop["height_mpt"] < 371_000 + offset
+
+
 def test_official_sample_reuses_only_the_analysis_across_owners(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

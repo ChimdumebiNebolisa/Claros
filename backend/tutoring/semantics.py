@@ -252,6 +252,50 @@ _CONTACT = re.compile(
 )
 
 
+def _writing_control(text: str) -> Decision | None:
+    """Recognize a request about writing before interpreting a dictation prefix."""
+    text = text.replace("\u2019", "'")
+    if re.fullmatch(
+        _POLITE + r"(?:my (?:mic|microphone) is off|i(?:'ll| will) type(?: instead)?|"
+        r"(?:type|text) mode)[,.!]*",
+        text,
+        re.I,
+    ):
+        return Decision(action="focus_message", released_text="Sure, you can type here.")
+    if re.fullmatch(
+        _POLITE + r"(?:(?:wait|stop|actually)[,!. ]+)?"
+        r"(?:i (?:already )?know (?:it|the answer)[,!. ]+)?"
+        r"(?:(?:i(?:'ll| can| want to| would like to|'d like to| will)|let me) "
+        r"(?:write|type|say|do|answer|try) (?:"
+        r"(?:(?:it|this|mine|(?:my|the) answer) )?(?:(?:by )?myself|on my own|now)|"
+        r"my own (?:answer|sentence)(?: (?:by )?myself)?)|"
+        r"i(?: want to| would like to|'d like to) (?:write|type)"
+        r"(?: (?:an answer|my answer|(?:a|one) sentence|about [^\W\d_][^.!?]*|it down))?|"
+        r"i have my own (?:sentence|answer|wording) now)(?:,? please)?[,.?!]*",
+        text,
+        re.I,
+    ):
+        return Decision(
+            action="focus_answer",
+            released_text="Of course. Take your time. I'm here if you need me.",
+        )
+    if re.fullmatch(
+        _POLITE + r"(?:(?:can|could|would) you (?:please )?)?"
+        r"(?:write|put) (?:it|this|that)(?: down| in the box)[,.?!]*",
+        text,
+        re.I,
+    ):
+        return _clarify("What would you like me to write down?")
+    if re.fullmatch(
+        _POLITE + r"my answer is (?:actually )?(?:wrong|incorrect|not ready(?: yet)?|"
+        r"not (?:done|finished)(?: yet)?)[,.!]*",
+        text,
+        re.I,
+    ):
+        return _clarify("Take your time. Would you like to change something or talk it through?")
+    return None
+
+
 def _previous(ctx: Context) -> Decision:
     missing = _clarify("Which words would you like to use? You can say them or type them here.")
     if len(ctx.learners) < 2:
@@ -271,6 +315,8 @@ def _previous(ctx: Context) -> Decision:
         return _clarify("We just said hello. What would you like your answer to say?")
     if (
         text.endswith("?")
+        or _writing_control(text)
+        or _navigation(ctx, text)
         or _CONTACT.fullmatch(text)
         or _PREVIOUS.fullmatch(text)
         or re.fullmatch(r"(?:yes|no|okay|ok|sure|hi|help|stop|hello|thanks|yeah)[.!]?", text, re.I)
@@ -451,9 +497,10 @@ def _source(text: str, task: Task) -> Decision | None:
 
 def _navigation(ctx: Context, text: str) -> Decision | None:
     match = re.fullmatch(
-        _POLITE + r"(?:(?:go|move|navigate|return)(?: back)? to )?(?:the )?"
+        _POLITE + r"(?:(?:go|move|navigate|return)(?: back)? to |(?:go|move) (?=back\b))?"
+        r"(?:the )?"
         r"(next|previous|back|move on|skip(?: it| this)?|(?:question|q)\s*\d{1,2})"
-        r"(?: question)?[.!]?",
+        r"(?: (?:one )?question)?[.!]?",
         text,
         re.I,
     )
@@ -467,6 +514,8 @@ def _navigation(ctx: Context, text: str) -> Decision | None:
         index = int(number[0]) - 1
     else:
         index = ids.index(ctx.question_id) + (-1 if move in {"previous", "back"} else 1)
+    if index < 0 and move in {"previous", "back"}:
+        return Decision(released_text="You're already on the first question.")
     if not 0 <= index < len(ids):
         return Decision(released_text="There's no question there. You can choose another question.")
     return Decision(
@@ -632,9 +681,7 @@ def deterministic(ctx: Context) -> Decision | None:
             if re.search(r"\bthere\b", text, re.I):
                 return Decision(released_text="I'm here. Take your time.")
             if event.modality != "voice_final":
-                return Decision(
-                    released_text="I can see your message. Try saying hi to check your mic."
-                )
+                return Decision(released_text="I can see your message. We can keep typing here.")
             if re.search(r"\b(?:that|my words)\b", text, re.I):
                 if (
                     ctx.history_complete
@@ -648,13 +695,8 @@ def deterministic(ctx: Context) -> Decision | None:
             return Decision(released_text="Yes, I heard you. Take your time.")
         if _GREETING.fullmatch(text):
             return Decision(released_text="Hi! I'm here. What's on your mind?")
-        if re.fullmatch(
-            _POLITE + r"(?:my (?:mic|microphone) is off|i(?:'ll| will) type(?: instead)?|"
-            r"(?:type|text) mode)[.!]?",
-            text.replace("\u2019", "'"),
-            re.I,
-        ):
-            return Decision(action="focus_message", released_text="Sure, you can type here.")
+        if control := _writing_control(text):
+            return control
         if re.fullmatch(
             _POLITE + r"(?:that(?:'s| is) not what i said|you (?:misheard|misunderstood) me|"
             r"didn't you hear what i said|you (?:keep )?(?:ignored|ignoring) "
@@ -678,18 +720,6 @@ def deterministic(ctx: Context) -> Decision | None:
                 )
             return _clarify(
                 "I may have misunderstood. Which part did I miss? Your answer hasn't changed."
-            )
-        if re.fullmatch(
-            r"(?:(?:wait|stop|actually)[,!. ]+)?(?:i (?:already )?know (?:it|the answer)[,!. ]+)?"
-            r"(?:i (?:can|want to|will) (?:write|type|say|do|answer|try) "
-            r"(?:it |this |mine |my answer )?"
-            r"(?:myself|on my own|now)|i have my own (?:sentence|answer|wording) now)[.?!]*",
-            text,
-            re.I,
-        ):
-            return Decision(
-                action="focus_answer",
-                released_text="Of course. Take your time. I'm here if you need me.",
             )
         if re.fullmatch(
             r"(?:[\w']+[,!. ]+){0,3}(?:you(?:'re| are) (?:useless|terrible|stupid|shit|awful)|"

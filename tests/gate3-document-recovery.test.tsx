@@ -164,6 +164,8 @@ it("restarts an expired export only on retry and keeps its download identity", a
     return Response.json(worksheet());
   });
   const retry = await screen.findByRole("button", { name: "Retry export" });
+  expect(screen.getByText("Export incomplete")).toBeInTheDocument();
+  expect(screen.queryByText("Completed PDF")).toBeNull();
   expect(requests).toHaveLength(0);
   await user.click(retry);
   const link = await screen.findByRole("link", {
@@ -173,6 +175,7 @@ it("restarts an expired export only on retry and keeps its download identity", a
     "href",
     "/api/v2/assignments/asgn_recovery/exports/exp_test/download",
   );
+  expect(screen.getByText("Completed PDF")).toBeInTheDocument();
   expect(requests).toMatchObject([{ assignment_version: 7 }]);
 });
 

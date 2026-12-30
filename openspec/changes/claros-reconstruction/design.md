@@ -448,3 +448,9 @@ read does not prove a referenced object is safe to delete.
 Keep the worksheet name separate from the question. Put reading actions beside their text and group playback preferences under Voice settings. Show permission only while requesting access, connection while negotiating the session and listening once capture is live. Preserve unfinished speech for editing before manual readback. Keep the newest exchange in view unless the student is reading earlier turns.
 
 The server may direct focus to the answer or the message field without composing or pausing. These actions come from deterministic controls. Greetings and connection checks never supply answer text. Retries reuse the existing transcript entry. Autosave uses the versioned candidate path, and conflicting edits require a choice between the two versions. Saving a draft never confirms it. Exact review precedes approval and the PDF download becomes available after creation.
+
+After Send, keep focus in the message field unless the learner asks to switch tasks. Requests to work independently and input controls cannot become answer text through a later reference. Explicit literal dictation preserves command words. A typed greeting or microphone check must work even when speaking is unavailable.
+
+An empty first edit has nothing to save. If a save completes after erasure, clear the acknowledged version and retain any newer local words. Show a failed deletion and its retry beside the editor.
+
+Disclose worksheet storage and possible OpenAI processing before file selection or drop. Keep the question number and instructions visible in the preview, stop before the next question on the page and reserve the completed status for a downloadable PDF.

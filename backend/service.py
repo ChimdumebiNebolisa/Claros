@@ -615,7 +615,7 @@ class AssignmentApplicationService:
         question = _find_question(manifest, question_id)
         if question.page_number != page_number:
             raise _not_found("question_not_found", "That question could not be found.")
-        crop = _context_crop(physical_ir, question)
+        crop = _context_crop(physical_ir, question, manifest.questions)
         source_url = f"/api/v2/assignments/{assignment_id}/source"
         source_sha256 = manifest.source.sha256
         source_status = SourceStatus.ORIGINAL
@@ -2576,18 +2576,46 @@ def _canonical_review_plan(
     return current_plan
 
 
-def _context_crop(physical_ir: PhysicalDocumentIR, question: QuestionState) -> CanonicalBox:
+def _context_crop(
+    physical_ir: PhysicalDocumentIR, question: QuestionState, questions: tuple[QuestionState, ...]
+) -> CanonicalBox:
     page = physical_ir.pages[question.page_number - 1]
     blocks = tuple(physical_ir.block_by_id(item) for item in question.prompt_block_ids)
     prompt = CanonicalBox.union(tuple(block.bbox for block in blocks))
-    horizontal_padding = 24_000
-    above = 24_000
-    below = 180_000
+    # Use physical order even if the student reordered questions.
+    padding = 16_000
+    next_top = page.height_mpt
+    for other in questions:
+        if other.page_number != question.page_number or other.question_id == question.question_id:
+            continue
+        top = min(physical_ir.block_by_id(key).bbox.y0 for key in other.prompt_block_ids)
+        if top >= prompt.y1:
+            next_top = min(next_top, top)
+    # Keep the margin number in the image, separate from the exact question
+    # text. Include instructions below the prompt, not unrelated page content.
+    bounds = [prompt]
+    for block in page.blocks:
+        box = block.bbox
+        on_prompt_row = block.text and box.y0 < prompt.y1 and box.y1 > prompt.y0
+        follows_prompt = block.id in question.context_block_ids and prompt.y0 <= box.y0 < next_top
+        if on_prompt_row or follows_prompt:
+            bounds.append(box)
+    content = CanonicalBox.union(tuple(bounds))
+    inline = (
+        question.confirmed_answer.placement == DomainPlacement.INLINE
+        if question.confirmed_answer
+        else question.placement_capability == DomainPlacementCapability.INLINE_POSSIBLE
+    )
+    # Only inline answers need the space below the prompt. Zoom in on the
+    # actual text when the words appear separately on an attached answer page.
+    bottom = min(next_top, content.y1 + padding)
+    if inline:
+        bottom = max(bottom, min(prompt.y1 + 180_000, next_top - padding))
     return CanonicalBox(
-        x0=max(0, prompt.x0 - horizontal_padding),
-        y0=max(0, prompt.y0 - above),
-        x1=min(page.width_mpt, prompt.x1 + horizontal_padding),
-        y1=min(page.height_mpt, max(prompt.y1 + below, prompt.y0 + 120_000)),
+        x0=0 if inline else max(0, content.x0 - padding),
+        y0=max(0, content.y0 - padding),
+        x1=page.width_mpt if inline else min(page.width_mpt, content.x1 + padding),
+        y1=bottom,
     )
 
 

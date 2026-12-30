@@ -358,7 +358,7 @@
     padding: 0 12px;
     font-size: 1rem;
   }
-  & .reading-options h3 {
+  & .reading-options h2 {
     border-top: 1px solid var(--claros-line);
     margin: 14px 0 0;
     padding-top: 16px;
