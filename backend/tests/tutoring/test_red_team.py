@@ -248,7 +248,7 @@ def test_turn_timings_contain_only_durations_and_no_duplicate_dispatch(case, mon
     assert recheck.call_count == 2
     assert re.fullmatch(
         r"load;dur=\d+, context;dur=\d+, reserve;dur=\d+, "
-        r"planner;dur=\d+, assessor;dur=\d+, commit;dur=\d+",
+        r"live_missing;dur=0, planner;dur=\d+, assessor;dur=\d+, commit;dur=\d+",
         result.headers["server-timing"],
     )
     replay = client.post(route, json=body, headers=MUTATION_HEADERS)
