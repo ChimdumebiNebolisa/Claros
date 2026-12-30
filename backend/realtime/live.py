@@ -211,6 +211,9 @@ class Conversation:
             return
         # Stream as soon as Live answers. No final text, storage operation,
         # HTTP acknowledgement or supervisor verdict gates playback.
+        if not self.finalized and monotonic() - self.last_voice < 0.12:
+            self.pending.clear()
+            return
         if not self.text and not self.finalized:
             self.pending.append(pcm)
             return
@@ -297,6 +300,14 @@ class Conversation:
                 speaking = self.detector.speech(pcm) if self.detector else voiced(pcm)
                 if speaking:
                     self.score = None
+                    if (
+                        self.text
+                        and self.caption
+                        and now - self.last_voice > 1.4
+                        and now - self.last_word > 0.4
+                    ):
+                        # The learner interrupted playback before the history timer.
+                        await self.finish()
                     if now - self.last_voice > 0.35 and not self.text:
                         self.interrupt()
                         self.finalized = self.blocked = False
@@ -374,10 +385,11 @@ class Conversation:
                     continue
                 self.score = value
             # This timer closes the learner transcript for history only.
-            # An actual response is stronger evidence than punctuation.
+            # Live can already be talking while the last input word is in
+            # flight. A reply alone is never proof that transcription ended.
             complete = self.text.rstrip().endswith((".", "?", "!"))
-            confident = bool(self.caption.strip()) or (complete and (self.score or 0) >= 0.9)
-            quiet = 0.65 if confident else 1.8
+            confident = complete and (bool(self.caption.strip()) or (self.score or 0) >= 0.9)
+            quiet = 0.85 if confident else (2.35 if self.caption else 1.8)
             if re.search(
                 r"(?:\b(?:because|and|um|uh|actually|but|by|with|to|the|my)|…|\.\.\.)[,. ]*$",
                 self.text,
@@ -386,7 +398,7 @@ class Conversation:
                 quiet = 2.4
             if (
                 now - self.last_voice >= quiet
-                and now - self.last_word >= (0.32 if complete and confident else 0.85)
+                and now - self.last_word >= (0.45 if confident else 1.25)
                 and (
                     self.output_time >= self.speech_end + quiet - 0.1
                     or (self.detector and now - self.last_voice >= quiet + 0.12)

@@ -306,3 +306,29 @@ async def test_early_caption_follows_the_new_learner_turn(conversation):
     assert [item["type"] for item in calls] == ["speech", "caption", "partial"]
     assert calls[1]["sequence"] == 1 and calls[1]["text"] == "Hi!"
     assert live.transcript("It rained.The ground is wet.") == "It rained. The ground is wet."
+
+
+@pytest.mark.parametrize(
+    "prefix,last",
+    [("Can you show me a shorter", " example?"), ("Why does that detail count as", " evidence?")],
+)
+async def test_output_caption_does_not_seal_input_early(conversation, prefix, last):
+    c = conversation
+    await c.word(prefix)
+    c.caption = "Because"
+    c.last_voice = live.monotonic() - 1.3
+    c.last_word = live.monotonic() - 0.9
+    c.output_time = 5
+    task = asyncio.create_task(c.monitor())
+    try:
+        await c.audio(LOUD)
+        c.browser.send_bytes.assert_awaited_once_with(LOUD)
+        await asyncio.sleep(0.08)
+        assert not c.finalized
+        await c.word(last)
+        c.last_word = 0
+        await asyncio.sleep(0.08)
+        assert c.question == prefix + last
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
