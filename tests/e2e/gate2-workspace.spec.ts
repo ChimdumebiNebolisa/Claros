@@ -8,6 +8,11 @@ import { createSample } from "./support/app";
 const questionOne = "Why do plants need sunlight?";
 const questionTwo = "How does sunlight help a plant make food?";
 
+test.afterEach(async ({ page }) => {
+  // Let pending context changes finish before Playwright closes the browser.
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function openWorkspace(page: Page, search = "?replay=controls") {
   if (search)
     await page.route(/\/tutor-(state|context(?:\/cancel)?)$/, async (route) => {
