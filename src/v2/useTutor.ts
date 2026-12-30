@@ -650,6 +650,12 @@ export function useTutor(
           actor.send({ type: "VOICE_STATE_CHANGED", state: "listening" });
         } else if (event.type === "state") {
           if (event.state === "listening") started = true;
+          if (event.state === "unavailable") {
+            closeMic();
+            setNotice(event.limitMessage ?? "");
+            actor.send({ type: "VOICE_STATE_CHANGED", state: "unavailable" });
+            return;
+          }
           // A disabled speech budget or unavailable live transport still
           // permits the separately authorized transcription-only path.
           if (useLive && !started && event.state === "disconnected") {

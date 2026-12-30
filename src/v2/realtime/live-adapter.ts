@@ -51,7 +51,10 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     if (audio) void audio.close().catch(() => {});
   }
   function fail(
-    state: "microphone_unavailable" | "disconnected" = "disconnected",
+    state:
+      | "microphone_unavailable"
+      | "unavailable"
+      | "disconnected" = "disconnected",
     limitMessage?: string,
   ) {
     if (closed) return;
@@ -156,6 +159,11 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
             return fail("microphone_unavailable");
           track.enabled = true;
           emit({ type: "state", state: "listening" });
+        } else if (event.type === "provider_limit") {
+          fail(
+            "unavailable",
+            "Voice is temporarily unavailable. You can still type and save your answers.",
+          );
         } else if (event.type === "unavailable") {
           fail(
             "disconnected",

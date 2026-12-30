@@ -89,6 +89,7 @@ class Conversation:
         self.finalized = False
         self.closing = False
         self.seconds = None
+        self.refused = False
 
     async def current(self):
         b = self.binding
@@ -292,6 +293,15 @@ class Conversation:
         ) as self.ws:
             await self.send("start", session=configuration())
             first = json.loads(await asyncio.wait_for(self.ws.recv(), 8))
+            if (
+                first.get("type") == "error"
+                and first.get("error", {}).get("code") == "credit_balance_exhausted"
+            ):
+                # A definite refusal before session.started has no duration.
+                # Never release a claim for an ambiguous or interrupted call.
+                self.refused = True
+                await self.emit("provider_limit")
+                return
             config = first.get("session", {})
             if (
                 first.get("type") != "session.started"
@@ -365,7 +375,11 @@ async def live_session(socket: WebSocket):
                     await session.run(owner)
             finally:
                 duration = session.seconds
-                if type(duration) in (int, float) and 0 < duration <= SECONDS + 15:
+                if session.refused:
+                    await asyncio.to_thread(
+                        speech.budget.update, key, {"status": "refused", "seconds": 0, "charge": 0}
+                    )
+                elif type(duration) in (int, float) and 0 < duration <= SECONDS + 15:
                     await asyncio.to_thread(
                         speech.budget.update,
                         key,

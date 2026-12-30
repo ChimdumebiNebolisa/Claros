@@ -132,7 +132,24 @@ async def test_no_browser_authority(conversation, frame):
         await conversation.listen()
 
 
-async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeypatch):
+async def test_credit_refusal_before_start_never_opens_mic(conversation, monkeypatch):
+    ws = AsyncMock()
+    ws.recv.return_value = json.dumps(
+        {"type": "error", "error": {"code": "credit_balance_exhausted"}}
+    )
+    manager = AsyncMock()
+    manager.__aenter__.return_value = ws
+    monkeypatch.setattr(live, "connect", Mock(return_value=manager))
+    conversation.tutor.speech.key.get_secret_value.return_value = "dummy"
+    await conversation.run("owner")
+    conversation.browser.send_json.assert_awaited_once_with(
+        {"type": "provider_limit", "sequence": 0}
+    )
+    assert conversation.refused
+
+
+@pytest.mark.parametrize("refused", [True, False])
+async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeypatch, refused):
     c = conversation
     b = c.browser
     b.headers = {"origin": "https://useclaros.tech"}
@@ -151,15 +168,16 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     async def run(self, owner):
         assert owner == "owner"
         assert update.call_args.kwargs["reserve"] == live.RESERVATION
-        self.seconds = 17
+        self.refused = refused
+        self.seconds = None if refused else 17
 
     monkeypatch.setattr(live.Conversation, "run", run)
     await live.live_session(b)
     assert update.call_count == 2
     assert update.call_args.args[1] == {
-        "status": "completed",
-        "seconds": 17,
-        "charge": 17 * live.PER_SECOND,
+        "status": "refused" if refused else "completed",
+        "seconds": 0 if refused else 17,
+        "charge": 0 if refused else 17 * live.PER_SECOND,
     }
     assert not c.tutor.speech.live
     assert len(json.dumps(live.configuration())) < 2048

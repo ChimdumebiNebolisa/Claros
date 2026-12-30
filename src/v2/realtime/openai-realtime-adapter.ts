@@ -23,6 +23,7 @@ export type InputEvent =
         | "transcribing"
         | "stale"
         | "microphone_unavailable"
+        | "unavailable"
         | "disconnected";
     }
   | { type: "partial"; text: string }
