@@ -573,10 +573,7 @@ export function useTutor(
     const generation = live.current;
     actor.send({ type: "VOICE_STATE_CHANGED", state: "connecting" });
     try {
-      const [active, transport] = await Promise.all([
-        session.activate(assignment.version, q),
-        loadOpenAIRealtimeAdapter(),
-      ]);
+      const active = await session.activate(assignment.version, q);
       if (generation !== live.current) return;
       // The live socket checks this exact binding before any audio is sent.
       // Refresh separately for transcription-only sessions and changed drafts.
@@ -600,6 +597,8 @@ export function useTutor(
       const useLive = canStream(state);
       if (!useLive && !voice && rate === 1 && !current().muted)
         preloadReviewedVoice();
+      const transport = await loadOpenAIRealtimeAdapter();
+      if (generation !== live.current) return;
       const binding: Capture = {
         assignment_id: assignment.id,
         question_id: q,
