@@ -53,6 +53,18 @@ async def test_preroll_only_released_for_contact(conversation):
     )
 
 
+async def test_delayed_punctuation_preserves_audible_reply(conversation):
+    c = conversation
+    await c.word(" I want to write it by myself")
+    c.caption = "Sure, take"
+    await c.audio(LOUD)
+    await c.word(" ")
+    await c.word(".")
+    await c.finish()
+    assert c.browser.send_json.await_args.args[0]["native"]
+    assert all(call.args[0]["type"] != "cut" for call in c.browser.send_json.await_args_list)
+
+
 async def test_multi_part_request_suppresses_generated_answer(conversation):
     c = conversation
     await c.word("Hello")

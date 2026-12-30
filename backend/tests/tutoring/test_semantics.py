@@ -315,6 +315,12 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         first_request = fake.calls[0][1]
         next_request = follow.calls[0][1]
         assert next_request["text"]["format"]["name"] == "EvidenceIllustration"
+        short_fields = next_request["text"]["format"]["schema"]["$defs"]["_Observation"]
+        assert all(
+            field["pattern"] == r"^\S+( \S+){1,3}$" for field in short_fields["properties"].values()
+        )
+        original = first_request["text"]["format"]["schema"]["$defs"]["_Observation"]
+        assert all("pattern" not in field for field in original["properties"].values())
         assert "a different observation and inference" in next_request["instructions"]
         assert len(next_request["instructions"].encode()) < len(
             first_request["instructions"].encode()

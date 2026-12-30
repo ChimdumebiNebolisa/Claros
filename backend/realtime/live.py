@@ -58,6 +58,12 @@ def configuration():
     }
 
 
+def transcript(text: str) -> str:
+    # Live can deliver a space and punctuation as separate fragments.
+    # Use identical wording to gate playback and to submit the final turn.
+    return re.sub(r" +([,.?!])", r"\1", " ".join(text.split()))
+
+
 def voiced(pcm: bytes) -> bool:
     samples = memoryview(pcm).cast("h")[::8]
     return bool(samples) and sum(v * v for v in samples) > 390**2 * len(samples)
@@ -126,7 +132,7 @@ class Conversation:
         self.last_word = monotonic()
         await self.emit("partial", text=delta)
         was_direct = self.direct
-        self.direct = live_contact(" ".join(self.text.split()))
+        self.direct = live_contact(transcript(self.text))
         if was_direct and not self.direct and self.audible:
             self.interrupt()
             await self.emit("cut")
@@ -151,7 +157,7 @@ class Conversation:
             await self.browser.send_bytes(chunk)
 
     async def finish(self):
-        text = re.sub(r" +([,.?!])", r"\1", " ".join(self.text.split()))
+        text = transcript(self.text)
         self.text = ""
         self.finalized = True
         self.play_until = self.output_time + 4
