@@ -332,14 +332,15 @@ it("captures during speaker startup and closes both audio clocks", async () => {
     audioWorklet: { addModule: vi.fn() },
     createMediaStreamSource: () => ({ connect: vi.fn() }),
   };
-  vi.stubGlobal(
-    "AudioContext",
-    vi.fn(function (options: { sinkId?: { type: string } }) {
-      return options.sinkId?.type === "none" ? mic : speaker;
-    }),
-  );
+  const Context = vi.fn(function (options: { sinkId?: { type: string } }) {
+    return options.sinkId?.type === "none" ? mic : speaker;
+  });
+  Context.prototype.sinkId = "";
+  vi.stubGlobal("AudioContext", Context);
   await adapter.connect(binding);
   event("capture_ready");
+  expect(Context).toHaveBeenCalledOnce();
+  expect(mic.resume).toHaveBeenCalledOnce();
   const data = new Int16Array(960).fill(111).buffer;
   port.onmessage({ data });
   expect(events.at(-1)).toMatchObject({ state: "listening" });

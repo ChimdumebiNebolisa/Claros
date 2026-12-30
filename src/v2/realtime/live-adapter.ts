@@ -226,11 +226,9 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         })
         .catch(() => {});
       const options = { sampleRate: rate, latencyHint: "interactive" } as const;
-      audio = new AudioContext(options);
-      capture = audio;
-      // On a cold start the speaker clock can stall the microphone graph.
-      // Use a silent input clock where supported and warm playback alongside it.
-      if ("sinkId" in audio) {
+      // Opening the speaker can block a cold browser's microphone service.
+      // Start capture on a silent clock first where the browser supports it.
+      if ("sinkId" in AudioContext.prototype) {
         const silent = { ...options, sinkId: { type: "none" } } as const;
         try {
           capture = new AudioContext(silent);
@@ -238,7 +236,10 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           // Some browsers only support a string device ID.
         }
       }
-      if (capture !== audio) void audio.resume().catch(() => fail());
+      if (!capture) {
+        audio = new AudioContext(options);
+        capture = audio;
+      }
       const [track] = await Promise.all([
         openMic(binding),
         capture.resume(),
@@ -256,6 +257,14 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         // An enabled track may still be warming up. Only promise listening
         // once the capture worklet has actually delivered a frame.
         if (!receiving) {
+          if (!audio) {
+            try {
+              audio = new AudioContext(options);
+              void audio.resume().catch(() => fail());
+            } catch {
+              return fail();
+            }
+          }
           receiving = true;
           if (online) window.clearTimeout(timeout);
           emit({ type: "state", state: "listening" });
