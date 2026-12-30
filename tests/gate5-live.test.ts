@@ -164,6 +164,24 @@ it("keeps streaming captions when the receipt arrives first and output is muted"
   adapter.destroy();
 });
 
+it("marks an unfinished caption once when the student speaks over it", async () => {
+  const { adapter, event, events } = setup();
+  await adapter.connect(binding);
+  event("listening");
+  event("speech");
+  event("final", { text: "What is evidence?", native: true, uncertain: false });
+  adapter.deliver({ turn_id: "reply" } as Parameters<
+    typeof adapter.deliver
+  >[0]);
+  event("caption", { text: "One clue is" });
+  event("speech");
+  adapter.interrupt();
+  expect(events.filter((e) => e.type === "caption").map((e) => e.text)).toEqual(
+    ["One clue is", "One clue is…"],
+  );
+  adapter.destroy();
+});
+
 it("absorbs an audio burst and leaves the mic usable after a playback stall", async () => {
   const { adapter, ws, event, start, track } = setup();
   await adapter.connect(binding);

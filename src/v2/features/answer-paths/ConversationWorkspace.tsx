@@ -160,7 +160,7 @@ function ConversationTranscript({
 export function ConversationWorkspace({
   question,
   totalQuestions,
-  turns,
+  turns: recordedTurns,
   message,
   candidateText,
   voiceState,
@@ -215,6 +215,9 @@ export function ConversationWorkspace({
   useLayoutEffect(() => {
     if (typing) messageRef.current?.focus();
   }, [typing]);
+  // Live receipts can arrive before a caption, or stay silent. Keep the
+  // receipt in the machine for late captions, never show an empty speaker.
+  const turns = recordedTurns.filter((turn) => turn.text.trim());
   const latestReply = turns.filter((turn) => turn.speaker === "claros").at(-1);
   const captionHint =
     !voiceAvailable && captureState !== "active"

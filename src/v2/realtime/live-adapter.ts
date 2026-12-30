@@ -45,6 +45,8 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     audible(false);
   }
   function interrupt() {
+    if (turn && caption && !/[.!?…]["’”']?$/u.test(caption))
+      emit({ type: "caption", sourceTurnId: turn, text: caption + "…" });
     silence();
     cut = true;
     turn = undefined;
@@ -165,12 +167,11 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         }
       } else if (!paused) {
         if (event.type === "speech") {
-          silence();
+          interrupt();
           native = false;
           skipAudio = muted;
           cut = false;
           caption = text = "";
-          turn = undefined;
           emit({ type: "speech" });
         } else if (event.type === "partial") {
           text += event.text;

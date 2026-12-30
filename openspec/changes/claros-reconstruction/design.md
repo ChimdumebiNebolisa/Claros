@@ -81,7 +81,12 @@ Retain all required verdict fields and the same release criteria.
 For active live voice, GPT-Live 1.2 owns the spoken conversation. Stream
 audio and captions over the owner-bound /api/v2/realtime/live connection.
 Do not wait for transcription, storage, a planner, review or resynthesis.
-Tell the tutor to guide without supplying assessed work. Luna Fast reviews
+Teach background ideas and name requested terms in everyday language unless
+doing so would supply an assessed part of any worksheet answer. Build on
+the learner’s own idea without grading it. When confused, change the
+explanation instead of repeating a question. Leave room for silence.
+A silent receipt adds no visible reply. Mark an interrupted, unfinished
+caption with an ellipsis without completing it. Luna Fast reviews
 completed exchanges asynchronously. Only fixed guidance for future turns
 can return to the tutor. This cannot prevent or retract a spoken mistake.
 
