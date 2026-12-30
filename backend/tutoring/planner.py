@@ -581,6 +581,9 @@ async def _call(provider, stage, data, deadline, cancelled, timings):
             raise ValueError("No safe illustration")
         observation = result.example.observation.strip().rstrip("., ")
         claim = result.example.claim.strip().rstrip(". ")
+        # The sentence supplies its own connector. Check the remaining claim
+        # for completeness before the independent reviewer sees the sentence.
+        claim = re.sub(r"^(?:suggesting\b\s*)+", "", claim, flags=re.I)
         if not observation or not claim:
             raise ValueError("Incomplete illustration")
         # Assemble before origin checks, repetition checks and independent review.
@@ -625,6 +628,7 @@ _REPAIR = {
     "Credit for request": "perform_the_request_without_inventing_progress",
     "Unprovided explanation": "use_unrelated_example_leave_whole_reason_to_learner",
     "Worksheet topic in illustration": "use_an_observation_and_claim_unrelated_to_every_task",
+    "Repeated inference": "put_the_inference_only_in_claim_and_omit_suggesting",
     "Split learner word": "use_whole_words_with_verified_offsets",
     "Assumed method": "ask_how_the_student_got_the_number_without_assuming_steps",
     "Narrowed recall": "offer_a_retrieval_method_without_feedback_on_the_guess",

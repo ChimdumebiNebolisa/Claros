@@ -102,7 +102,8 @@ def evidence_example(observation, claim):
 
 
 @pytest.mark.parametrize("linked", [False, True])
-async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(linked):
+@pytest.mark.parametrize("claim", ["a breeze is blowing.", "suggesting a breeze is blowing."])
+async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(linked, claim):
     directions = "Use evidence from the lesson in one or two sentences."
     ctx = context(
         "What does use evidence mean? Show me using a weather example.",
@@ -117,7 +118,7 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
         ),
     )
     example = "The flag flutters, suggesting a breeze is blowing."
-    wire = evidence_example("The flag flutters.", "a breeze is blowing.")
+    wire = evidence_example("The flag flutters.", claim)
     fake = Script(wire, verdict(target_refs=["@"]))
     result = await decide(ctx, fake)
     assert result.released_text == example and verified(ctx, result)
@@ -140,9 +141,10 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     [
         ("Plants wilt without sunlight", "light is necessary for growth"),
         ("The weather is sunny", "light gives plants energy for photosynthesis"),
+        ("The flag flutters suggesting wind", "a breeze is blowing"),
     ],
 )
-async def test_spoken_example_cannot_return_to_a_worksheet_topic(observation, claim):
+async def test_spoken_example_repairs_worksheet_overlap_or_repeated_inference(observation, claim):
     ctx = context(
         "What does use evidence mean? Show me using a weather example.",
         modality="voice_final",
@@ -173,6 +175,7 @@ async def test_spoken_example_cannot_return_to_a_worksheet_topic(observation, cl
         {"observation": "Dark clouds gather"},
         {"observation": "Dark clouds gather", "claim": None},
         {"observation": "Dark clouds gather", "claim": "  "},
+        {"observation": "Dark clouds gather", "claim": "suggesting."},
         {"observation": ".", "claim": "a breeze is blowing"},
     ],
 )

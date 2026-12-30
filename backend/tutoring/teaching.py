@@ -164,6 +164,8 @@ def teaching_checks(ctx: Context) -> list[str]:
 def teaching_veto(ctx: Context, text: str, strategy: str, checks: list[str]) -> str | None:
     """Supplement semantic assessment, never use a matching pattern for release."""
     if strategy == "worked_example" and "illustrate_evidence" in checks:
+        if len(re.findall(r"\bsuggesting\b", text, re.I)) > 1:
+            return "Repeated inference"
         # An unrelated observation can still end in a claim that answers a
         # different worksheet question. Check both clauses against every task.
         terms = set(re.findall(r"\b\w{5,}\b", text.casefold()))
