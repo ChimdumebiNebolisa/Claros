@@ -45,6 +45,8 @@ it("keeps the mic usable while thinking and shows the checked reply while voice 
     name: "Conversation with Claros",
   });
   const mic = screen.getByRole("button", { name: "Stop listening" });
+  const controls = screen.getByLabelText("Voice controls");
+  expect(controls).toHaveAttribute("data-voice", "thinking");
   expect(status()).toHaveTextContent("Claros is thinking · Mic on");
   expect(caption).toHaveTextContent("You can keep talking.");
   expect(mic).toBeEnabled();
@@ -99,6 +101,12 @@ it("keeps the mic usable while thinking and shows the checked reply while voice 
     />,
   );
   expect(status()).toHaveTextContent(/^Listening$/);
+  expect(controls).toHaveAttribute("data-voice", "listening");
+  rerender(<ConversationWorkspace {...props} voiceState="speaking" />);
+  expect(controls).toHaveAttribute("data-voice", "speaking");
+  expect(screen.getByRole("button", { name: "Stop listening" })).toBe(mic);
+  rerender(<ConversationWorkspace {...props} voiceState="speaking" muted />);
+  expect(controls).toHaveAttribute("data-voice", "still");
   rerender(
     <ConversationWorkspace
       {...props}
@@ -108,6 +116,7 @@ it("keeps the mic usable while thinking and shows the checked reply while voice 
     />,
   );
   expect(status()).toHaveTextContent(/^Microphone paused$/);
+  expect(controls).toHaveAttribute("data-voice", "still");
   expect(mic).not.toHaveClass("answer-mic--thinking");
 });
 

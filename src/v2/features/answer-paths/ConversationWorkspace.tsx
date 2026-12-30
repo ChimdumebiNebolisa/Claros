@@ -220,11 +220,11 @@ export function ConversationWorkspace({
     !voiceAvailable && captureState !== "active"
       ? "You can still type your message or edit your answer."
       : {
-          listening: "Pause for a reply. Speak again to interrupt.",
+          listening: "Take your time. I’ll listen.",
           thinking:
             captureState === "active"
               ? "You can keep talking."
-              : "Checking this turn.",
+              : "Give me a moment to think.",
           permission: "Choose Allow in your browser to start talking.",
           connecting: "You can type while I connect.",
           captured: "Edit your message or send it when you’re ready.",
@@ -235,7 +235,7 @@ export function ConversationWorkspace({
           transcribing: "Turning your speech into text.",
           interrupted: "You can continue when ready.",
           speaking: "Interrupt at any time.",
-          ready: "Tell me your answer, or we can work it out together.",
+          ready: "Tell me your answer, or let’s work it out together.",
         }[voiceState];
   const hasMessage = /\S/u.test(message);
   const hasCandidate = /\S/u.test(candidateText);
@@ -381,7 +381,9 @@ export function ConversationWorkspace({
                 aria-keyshortcuts="Control+Enter Meta+Enter"
               />
             </div>
-            <ConversationTranscript turns={turns} centered />
+            {turns.length > 0 && (
+              <ConversationTranscript turns={turns} centered />
+            )}
           </section>
           {additionalControls}
           <section className="answer-editor" aria-label="Your answer">

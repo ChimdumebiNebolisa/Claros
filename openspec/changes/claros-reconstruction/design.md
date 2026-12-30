@@ -117,7 +117,11 @@ memory while reserving the budget. Send nothing from the microphone
 until the reservation succeeds, the provider connects and the server rechecks
 ownership and worksheet state. Clear buffered audio on pause, stop or failure.
 Measure click to capture, provider readiness and end of speech to playback
-separately. Clear pending sound on pause, interruption or loss of
+separately. Keep a large microphone centered between Type and Mute replies.
+Bounce the icon gently only during active listening. Pulse the rings and
+waves during spoken playback. Keep the hit target still, show text for every
+state, and disable animation with reduced motion. When paused, make Resume
+the central action and keep Stop available beside the other controls. Clear pending sound on pause, interruption or loss of
 authority. Render live captions separately from the signed record.
 No browser command can select the provider model or inject a tool result.
 Reserve five minutes plus shutdown against the speech ceiling before opening

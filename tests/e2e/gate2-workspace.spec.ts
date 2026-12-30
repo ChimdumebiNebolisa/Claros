@@ -64,7 +64,7 @@ async function sendMessage(page: Page, message: string) {
   await page.getByRole("button", { name: "Send to Claros" }).click();
 }
 
-test("the compact microphone and exact review share the light workspace at 320px", async ({
+test("the centered microphone and exact review share the light workspace at 320px", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 740 });
@@ -75,6 +75,11 @@ test("the compact microphone and exact review share the light workspace at 320px
   await expect(mic).toBeEnabled();
   await expect(mic).toHaveCSS("background-color", "rgb(21, 94, 239)");
   await expect(mic).toHaveCSS("color", "rgb(255, 255, 255)");
+  const circle = await mic.boundingBox();
+  if (!circle) throw new Error("Microphone must be visible");
+  expect(circle.width).toBeGreaterThanOrEqual(80);
+  expect(circle?.height).toBe(circle?.width);
+  expect(Math.abs(circle.x + circle.width / 2 - 160)).toBeLessThan(1);
   await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
   const initial = await review.boundingBox();
   expect(initial?.height).toBe(44);
@@ -120,6 +125,42 @@ test("the compact microphone and exact review share the light workspace at 320px
   );
   await page.getByRole("button", { name: "Change answer" }).click();
   await expect(mic).toBeEnabled();
+});
+
+test("the microphone follows actual listening and playback and respects reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await openWorkspace(page);
+  await page.getByRole("button", { name: "Start speaking" }).click();
+  const mic = page.getByRole("button", { name: "Stop listening" });
+  const glyph = mic.locator(":scope > svg");
+  await expect(glyph).toHaveCSS("animation-name", "mic-listen");
+  const initial = await mic.boundingBox();
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("test:audible", { detail: true })),
+  );
+  await expect(glyph).toHaveCSS("animation-name", "mic-speak");
+  expect(await mic.boundingBox()).toEqual(initial);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(glyph).toHaveCSS("animation-name", "none");
+  await expect(
+    page.getByLabel("Voice controls").getByRole("status"),
+  ).toContainText("Claros is speaking");
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("test:audible", { detail: false })),
+  );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(glyph).toHaveCSS("animation-name", "mic-listen");
+  await page.getByRole("button", { name: "Pause microphone" }).click();
+  await expect(page.locator(".answer-mic")).toHaveAccessibleName(
+    "Resume microphone",
+  );
+  await expect(page.locator(".answer-mic > svg")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
 });
 
 test("deterministic Realtime replay preserves capture intent, typed continuity, and question drafts", async ({
