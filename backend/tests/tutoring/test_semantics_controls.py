@@ -383,7 +383,7 @@ async def test_backchannel_after_teaching_never_endorses_or_accepts_a_draft(word
 
 def test_contact_and_repair_examples_do_not_mutate_or_certify_correctness():
     for word in ("Hallo?", "Hey there."):
-        assert deterministic(context(word)).released_text.startswith("Hi!")
+        assert deterministic(context(word)).released_text == "Hi, I'm here. What's on your mind?"
     repair = deterministic(context("Jesus man, you are shit", draft="Mine."))
     assert repair.status == "clarify" and "pause" in repair.released_text
     assert not repair.academic and not repair.candidate

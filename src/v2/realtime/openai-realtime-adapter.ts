@@ -297,7 +297,6 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       track.enabled = false;
       emit({ type: "state", state: "connecting" });
       track.onended = () => fail("microphone_unavailable");
-      monitor(stream);
       timeout = window.setTimeout(() => fail(), 15000);
       peer = new RTCPeerConnection();
       // OpenAI negotiates sendonly offers as inactive. Discard remote audio
@@ -318,10 +317,14 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       if (closing) return;
       await peer.setLocalDescription(offer);
       if (closing || !offer.sdp) return fail();
-      const credential = await issueRealtimeCredential(
+      const pending = issueRealtimeCredential(
         { ...options, offer_sdp: offer.sdp },
         controller.signal,
       );
+      // Opening the local audio device can block on a cold start. Overlap
+      // it with negotiation while the microphone track is still disabled.
+      monitor(stream);
+      const credential = await pending;
       if (closing) return;
       if (
         credential.model !== "gpt-live-transcribe" ||

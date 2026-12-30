@@ -80,16 +80,30 @@ async def test_loads_ir_only_for_linked_sources_across_all_questions(
     ]
 
 
-async def test_spoken_contact_commits_once_and_replays_receipt(worksheet, monkeypatch):
+@pytest.mark.parametrize(
+    ("words", "action", "reply"),
+    [
+        ("Can you hear me?", "respond", "Yes, I heard you. Take your time."),
+        ("I will type.", "focus_message", "Sure, you can type here."),
+        (
+            "I want to write it by myself.",
+            "focus_answer",
+            "Of course. Take your time. I'm here if you need me.",
+        ),
+    ],
+)
+async def test_spoken_control_commits_once_and_replays_receipt(
+    worksheet, monkeypatch, words, action, reply
+):
     service, cookie, a = worksheet
     engine = service.tutor
     state = await activate(engine, cookie, a)
     aid, qid = a["assignment_id"], state.question_id
-    request = turn(state, "Can you hear me?").model_copy(update={"modality": "voice_final"})
+    request = turn(state, words).model_copy(update={"modality": "voice_final"})
     save = AsyncMock(wraps=engine._save)
     monkeypatch.setattr(engine, "_save", save)
     first = await engine.turn(aid, qid, request, cookie)
-    assert first.released_text == "Yes, I heard you. Take your time."
+    assert first.action == action and first.released_text == reply
     assert first.receipt and first.status == "released"
     second = await engine.turn(aid, qid, request, cookie)
     assert second.status == "duplicate" and second.receipt == first.receipt

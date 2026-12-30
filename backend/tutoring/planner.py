@@ -366,7 +366,7 @@ def _check_word_boundaries(ref: LearnerEcho, learners: tuple[Learner, ...]) -> N
                 raise ValueError("Split learner word")
 
 
-def _assemble(ctx: Context, plan: Plan) -> Decision:
+def _assemble(ctx: Context, plan: Plan, checks: list[str]) -> Decision:
     _targets(ctx, plan.target_refs)
     learners = tuple(turn for turn in ctx.learners if turn.question_id == ctx.question_id)
     for evidence in plan.learner_evidence:
@@ -393,7 +393,7 @@ def _assemble(ctx: Context, plan: Plan) -> Decision:
         raise ValueError("Reuse of target operands")
     if _setup_oracle(ctx, text):
         raise ValueError("Endorsed tentative calculation")
-    if failure := teaching_veto(ctx, text, plan.strategy):
+    if failure := teaching_veto(ctx, text, plan.strategy, checks):
         raise ValueError(failure)
     if re.search(r"\b(?:mean|meant|said|called|wrote|named)\s{2,}(?:instead|[.!?,])", text, re.I):
         raise ValueError("Unresolved learner span")
@@ -522,7 +522,7 @@ class _TurnExpired(TimeoutError):
     """The turn's own timer fired, distinct from an early provider error."""
 
 
-async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_help=False):
+async def _call(provider, stage, data, deadline, cancelled, timings):
     if cancelled and cancelled():
         raise TimeoutError
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
@@ -551,7 +551,6 @@ async def _call(provider, stage, data, deadline, cancelled, timings, *, spoken_h
         schema,
         instructions,
         data,
-        spoken_help=spoken_help,
         voice_turn=voice_turn,
     )
     remaining = deadline - monotonic()
@@ -625,6 +624,7 @@ _REPAIR = {
     "Deferred confirmation": "teach_self_check_without_promising_a_verdict",
     "Credit for request": "perform_the_request_without_inventing_progress",
     "Unprovided explanation": "use_unrelated_example_leave_whole_reason_to_learner",
+    "Worksheet topic in illustration": "use_an_observation_and_claim_unrelated_to_every_task",
     "Split learner word": "use_whole_words_with_verified_offsets",
     "Assumed method": "ask_how_the_student_got_the_number_without_assuming_steps",
     "Narrowed recall": "offer_a_retrieval_method_without_feedback_on_the_guess",
@@ -689,7 +689,7 @@ async def decide(
                 break
             stage = "assembly"
             try:
-                decision = _assemble(ctx, plan)
+                decision = _assemble(ctx, plan, evidence["checks"])
             except ValueError as exc:
                 repair = {
                     "repair": [_REPAIR.get(str(exc), "verify_evidence_origin_action_or_limits")]
@@ -730,29 +730,7 @@ async def decide(
             }
             binding = _binding(ctx, decision)
             stage = "assessor"
-            # Plain, first-pass spoken help still goes through every independent
-            # check. Keep deliberation on repairs, feedback and transformations.
-            spoken_help = (
-                not repair
-                and ctx.learners[-1].modality == "voice_final"
-                and ctx.history_complete
-                and not any(turn.uncertain for turn in ctx.learners)
-                and decision.action == "respond"
-                and decision.academic
-                and not plan.learner_evidence
-                and plan.assessment_status in {"unknown", "not_applicable"}
-                and all(isinstance(s, TutorText) for s in decision.segments)
-                and set(plan.intents) <= {"help", "explain", "repair"}
-            )
-            verdict = await _call(
-                provider,
-                "assessor",
-                assessed,
-                deadline,
-                cancelled,
-                timings,
-                spoken_help=spoken_help,
-            )
+            verdict = await _call(provider, "assessor", assessed, deadline, cancelled, timings)
             stage = "verdict"
             record("verdict." + verdict.decision)
             for reason in verdict.reasons:

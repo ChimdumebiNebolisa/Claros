@@ -54,38 +54,38 @@
     "digest": "0117fcee72d267017a424c35215832ba1c31a6dc726d705facc26c116d77b163"
   },
   {
-    "text": "I received a voice transcript. You can go ahead.",
+    "text": "Yes, I heard you. Take your time.",
     "start": 1797600,
-    "length": 141600,
-    "digest": "fc6937d0d20dfed8916ad0eca8bc5a6c1b21aaf5165016a4c76c8811a59ae04f"
+    "length": 144000,
+    "digest": "12880348cf37a7d9370261539187b693a84104721671e9e5d0d14146fcf28078"
   },
   {
     "text": "What exact words should I use?",
-    "start": 1939200,
+    "start": 1941600,
     "length": 108000,
     "digest": "86fc110f5420bdd3ed87eba5900722015c6904acadca5ff7c2cda72303fe1cb9"
   },
   {
     "text": "I'm an AI, so I didn't attend school.",
-    "start": 2047200,
+    "start": 2049600,
     "length": 112800,
     "digest": "10a611bc0aa6be97d490a346c105d86b9c9b065408b0c46052f1a02145da1cc8"
   },
   {
     "text": "I received your earlier typed message. Sorry I missed your point. What should I correct? You can repeat just that part.",
-    "start": 2160000,
+    "start": 2162400,
     "length": 314400,
     "digest": "d4cff8e34753252c8ede4ec864ba08d4aa1aa450f45eaca8d853cfd1decd8a6e"
   },
   {
     "text": "I couldn't check a reply. You can retry, skip or enter your own answer.",
-    "start": 2474400,
+    "start": 2476800,
     "length": 259200,
     "digest": "a84dd9de5230bd231893aa68935a2417e28526d46199ecb288594797b3c0db31"
   },
   {
     "text": "I received the earlier transcript. Sorry I missed your point. What should I correct? You can repeat just that part.",
-    "start": 2733600,
+    "start": 2736000,
     "length": 312000,
     "digest": "fb036a3adb2ad3eceedc5aed7add2779dbd80887b8df1dd33e05247c1192f2eb"
   }

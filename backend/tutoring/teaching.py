@@ -161,9 +161,18 @@ def teaching_checks(ctx: Context) -> list[str]:
     return checks
 
 
-def teaching_veto(ctx: Context, text: str, strategy: str) -> str | None:
+def teaching_veto(ctx: Context, text: str, strategy: str, checks: list[str]) -> str | None:
     """Supplement semantic assessment, never use a matching pattern for release."""
-    checks = teaching_checks(ctx)
+    if strategy == "worked_example" and "illustrate_evidence" in checks:
+        # An unrelated observation can still end in a claim that answers a
+        # different worksheet question. Check both clauses against every task.
+        terms = set(re.findall(r"\b\w{5,}\b", text.casefold()))
+        terms.difference_update({"about", "after", "before", "could", "other", "their", "would"})
+        if any(
+            terms.intersection(re.findall(r"\b\w{5,}\b", q.prompt.casefold()))
+            for q in ctx.questions
+        ):
+            return "Worksheet topic in illustration"
     # Refuse answer offers disguised as a switch of channel or wording.
     # Keep ordinary invitations to ask for help with a method.
     if re.search(

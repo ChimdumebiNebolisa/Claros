@@ -489,11 +489,15 @@ class TutorEngine:
             q.confirmed_answer.exact_text if q.confirmed_answer else None,
         )
         record("context", started)
-        # A fixed spoken acknowledgment needs no remote work between reserve and
+        # A fixed acknowledgment or focus handoff needs no remote work between reserve and
         # commit. Publish both in one generation-checked write. A racing change
         # still fails the same CAS, and a retry still gets the committed receipt.
         decision = deterministic(ctx) if body.modality == "voice_final" else None
-        if decision and decision.action == "respond" and decision.status == "released":
+        if (
+            decision
+            and decision.action in {"respond", "focus_answer", "focus_message"}
+            and decision.status == "released"
+        ):
             latest = reserved = observed
             active = m.model_copy(update={"tutor": t})
         else:

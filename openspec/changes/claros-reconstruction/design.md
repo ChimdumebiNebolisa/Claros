@@ -74,9 +74,9 @@ Instructions that reference missing lesson material are not lesson evidence.
 An unrelated illustration may demonstrate a method without answering any
 worksheet target. The independent assessment still checks the full release.
 Use the compact active-question reference `@` only in model output and
-resolve it before checking targets. For straightforward first-pass spoken
-help, the independent assessor can run without extra reasoning. Retain
-all required verdict fields and the same release criteria.
+resolve it before checking targets. Use low reasoning effort for each
+independent assessment, including the first spoken reply and any repair.
+Retain all required verdict fields and the same release criteria.
 
 Browser Realtime is transcription-only and requires verified provider scope.
 Never grant a general generation credential. Revalidate before display and

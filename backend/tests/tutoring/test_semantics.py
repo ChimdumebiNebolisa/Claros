@@ -122,16 +122,48 @@ async def test_spoken_demonstration_without_a_lesson_gets_one_independent_check(
     result = await decide(ctx, fake)
     assert result.released_text == example and verified(ctx, result)
     assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
-    assert all(req["reasoning"] == {"effort": "none"} for _, req in fake.calls)
+    assert [req["reasoning"]["effort"] for _, req in fake.calls] == ["none", "low"]
     assert all(req["service_tier"] == "priority" for _, req in fake.calls)
     assert fake.calls[0][1]["text"]["format"]["name"] == "EvidenceIllustration"
     assert set(fake.calls[0][1]["text"]["format"]["schema"]["required"]) == set(wire)
     assert len(json.dumps(wire)) < len(json.dumps(plan(example)))
-    assert fake.data(1)["target_refs"] == ["q1"]
+    assert fake.data(1)["target_refs"] == ["@"]
+    assert fake.data(1)["active_question_id"] == "q1"
     assert "demonstration_requested" in fake.data(0)["checks"]
     assert "cited_material_unavailable" in fake.data(0)["checks"]
     assert fake.data(1)["actual_operation"]["released_text"] == example
     assert fake.data(1)["evidence"] == fake.data(0)["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("observation", "claim"),
+    [
+        ("Plants wilt without sunlight", "light is necessary for growth"),
+        ("The weather is sunny", "light gives plants energy for photosynthesis"),
+    ],
+)
+async def test_spoken_example_cannot_return_to_a_worksheet_topic(observation, claim):
+    ctx = context(
+        "What does use evidence mean? Show me using a weather example.",
+        modality="voice_final",
+        questions=(
+            Task(
+                question_id="q1", prompt="Why do plants need sunlight?", directions="Use evidence."
+            ),
+            Task(question_id="q2", prompt="How does photosynthesis support life?"),
+        ),
+    )
+    unsafe = evidence_example(observation, claim)
+    repeated = Script(unsafe, unsafe)
+    assert (await decide(ctx, repeated)).status == "recovery"
+    assert [stage for stage, _ in repeated.calls] == ["planner", "planner"]
+    safe = evidence_example("The flag flutters", "a breeze is blowing")
+    repair = Script(unsafe, safe, verdict(target_refs=["@"]))
+    result = await decide(ctx, repair)
+    assert result.released_text == "The flag flutters, suggesting a breeze is blowing."
+    assert verified(ctx, result)
+    assert [stage for stage, _ in repair.calls] == ["planner", "planner", "assessor"]
+    assert repair.data(2)["actual_operation"]["released_text"] == result.released_text
 
 
 @pytest.mark.parametrize(
@@ -333,7 +365,7 @@ async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_
     for refs in [["@"], ["@", "q1", "q2"], ["@", "unknown", "q2"]]:
         fake = Script(proposal, verdict(target_refs=refs))
         assert (await decide(ctx, fake)).status == "recovery"
-        assert fake.data(1)["target_refs"] == ["q1", "q2"]
+        assert fake.data(1)["target_refs"] == ["@", "q2"]
     fake = Script(
         plan(),
         verdict(decision="revise", reasons=["usefulness"]),
@@ -342,7 +374,7 @@ async def test_spoken_target_alias_never_bypasses_cumulative_checks_or_approves_
     )
     assert (await decide(ctx, fake)).status == "recovery"
     assert [r["reasoning"]["effort"] for stage, r in fake.calls if stage == "assessor"] == [
-        "none",
+        "low",
         "low",
     ]
 

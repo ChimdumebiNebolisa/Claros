@@ -58,7 +58,6 @@ def request_for(
     instructions: str,
     data: dict,
     *,
-    spoken_help: bool = False,
     voice_turn: bool = False,
 ) -> dict:
     wire = _strict_schema(schema.model_json_schema())
@@ -73,6 +72,15 @@ def request_for(
         ]
         refs["items"]["enum"] = allowed
         refs["maxItems"] = min(refs["maxItems"], len(allowed))
+        if stage == "assessor":
+            # Show the proposed scope in the same vocabulary the reviewer can
+            # return. The full question IDs stay in the independent evidence.
+            data = {
+                **data,
+                "target_refs": [
+                    "@" if ref == data["active_question_id"] else ref for ref in data["target_refs"]
+                ],
+            }
         instructions += (
             '\nIn target_refs always include "@" once. Use only ["@"] for an unrelated '
             "illustration. Include other IDs only when the operation affects their tasks. "
@@ -91,7 +99,7 @@ def request_for(
                 "strict": True,
             },
         },
-        "reasoning": {"effort": "none" if stage == "planner" or spoken_help else "low"},
+        "reasoning": {"effort": "none" if stage == "planner" else "low"},
         "max_output_tokens": MAX_OUTPUT[stage],
         "store": False,
         "truncation": "disabled",

@@ -703,7 +703,7 @@ def deterministic(ctx: Context) -> Decision | None:
                 return _clarify("I heard your question. Which part did you mean?")
             return Decision(released_text="Yes, I heard you. Take your time.")
         if _GREETING.fullmatch(text):
-            return Decision(released_text="Hi! I'm here. What's on your mind?")
+            return Decision(released_text="Hi, I'm here. What's on your mind?")
         if control := _writing_control(text):
             return control
         if re.fullmatch(

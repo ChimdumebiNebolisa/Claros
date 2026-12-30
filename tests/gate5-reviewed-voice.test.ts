@@ -23,9 +23,17 @@ afterEach(() => {
 });
 
 describe("reviewed speech release", () => {
+  it("matches the released greeting and microphone check exactly", () => {
+    for (const text of [
+      "Hi, I'm here. What's on your mind?",
+      "Yes, I heard you. Take your time.",
+    ]) {
+      expect(reviewedLine({ ...reply, released_text: text })?.text).toBe(text);
+    }
+  });
   it("binds every heard PCM sample to exactly one approved line", async () => {
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-      "a23c4bd273cafbf0919df91571f77a85a767ca0c47b154096e5acb9a98cc15ab",
+      "97bec7adbc6b7612f689092f99be321a033060044d43a3d4d13174a95467f07f",
     );
     expect(new Set(clips.map((c) => c.text)).size).toBe(15);
     let pos = 0;
