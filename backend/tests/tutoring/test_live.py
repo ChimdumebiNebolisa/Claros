@@ -176,6 +176,7 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     async def run(self, owner):
         assert owner == "owner"
         assert update.call_args.kwargs["reserve"] == live.RESERVATION
+        b.send_json.assert_awaited_once_with({"type": "capture_ready", "sequence": 0})
         self.refused = refused
         self.seconds = None if refused else 17
 
@@ -189,11 +190,16 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
         **({} if refused else dict(reviews=0, flags=0, review_attempts=0, review_cost=0)),
     }
     assert not c.tutor.speech.live
+    b.send_json.reset_mock()
+    update.reset_mock()
+    update.return_value = False
+    await live.live_session(b)
+    b.send_json.assert_awaited_once_with({"type": "unavailable"})
     assert len(json.dumps(live.configuration())) < 2048
     b.headers["origin"] = "https://other.example"
     await live.live_session(b)
     b.close.assert_awaited_with(code=1008)
-    assert update.call_count == 2
+    assert update.call_count == 1
 
 
 async def test_late_supervisor_cannot_steer_a_new_turn(conversation):
@@ -420,3 +426,19 @@ async def test_finished_reply_cannot_restart_in_thinking_time(conversation):
     await c.audio(LOUD)
     c.browser.send_bytes.assert_awaited_once_with(LOUD)
     assert c.sequence == 2 and not c.caption
+
+
+async def test_provider_detects_soft_opening_before_local_vad(conversation):
+    c = conversation
+    c.blocked = True
+    c.input_time = 1
+    await c.word("Can you hear me?")
+    assert not c.blocked and c.quiet() == 0
+    c.input_time += 1.2
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+    await c.finish()
+    assert c.browser.send_json.await_args.args[0]["native"]
+    c.interrupt()
+    await c.word(" late text")
+    assert c.blocked and not c.text

@@ -107,9 +107,14 @@ silence. Later replies stream immediately. Finalize the transcript separately.
 After a completed sentence and 2.4 seconds of silent output audio, leave the
 floor to the learner until new speech. Keep inference warm for 15 seconds
 of inactivity to reduce wake-up delays on follow-ups.
-Overlap audio worklet loading with socket setup after permission. Load speech
-detection during negotiation and require both authorization and local readiness
-before enabling capture. Clear pending sound on pause, interruption or loss of
+After explicit start with a prior permission grant, open the socket and device
+in parallel. On a new grant, wait for permission. Enable local capture only
+after owner, worksheet, rate and budget checks and actual worklet readiness.
+Buffer at most two seconds of opening speech in tab memory. Send nothing
+from the microphone until the provider connects and the server rechecks
+ownership and worksheet state. Clear buffered audio on pause, stop or failure.
+Measure click to capture, provider readiness and end of speech to playback
+separately. Clear pending sound on pause, interruption or loss of
 authority. Render live captions separately from the signed record.
 No browser command can select the provider model or inject a tool result.
 Reserve five minutes plus shutdown against the speech ceiling before opening

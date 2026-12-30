@@ -204,3 +204,72 @@ it("negotiates while loading the worklet and waits for both before listening", a
   expect(events.at(-1)).toEqual({ type: "state", state: "listening" });
   adapter.destroy();
 });
+
+it("captures the first words locally and releases them once in order after authorization", async () => {
+  const { adapter, ws, port, track, events, event } = setup();
+  await adapter.connect(binding);
+  event("capture_ready");
+  expect(track.enabled).toBe(true);
+  const a = new Int16Array(960).fill(111).buffer;
+  const b = new Int16Array(960).fill(222).buffer;
+  port.onmessage({ data: a });
+  port.onmessage({ data: b });
+  expect(ws.send).not.toHaveBeenCalled();
+  event("listening", { model: "gpt-live-1.2" });
+  expect(ws.send.mock.calls).toEqual([[a], [b]]);
+  expect(
+    events.filter((e) => e.type === "state" && e.state === "listening"),
+  ).toHaveLength(1);
+  adapter.destroy();
+});
+
+it("discards the opening buffer across pause and waits for explicit resume", async () => {
+  const { adapter, ws, port, event, track } = setup();
+  await adapter.connect(binding);
+  event("capture_ready");
+  const data = new Int16Array(960).fill(444).buffer;
+  port.onmessage({ data });
+  adapter.pause(true);
+  adapter.pause(false);
+  event("listening", { model: "gpt-live-1.2" });
+  expect(track.enabled).toBe(false);
+  event("listening");
+  expect(track.enabled).toBe(true);
+  expect(ws.send).not.toHaveBeenCalledWith(data);
+  adapter.destroy();
+});
+
+it("stops rather than leaking or truncating a full startup buffer", async () => {
+  const { adapter, event, port, track, ws } = setup();
+  await adapter.connect(binding);
+  event("capture_ready");
+  for (let i = 0; i < 51; i++)
+    port.onmessage({ data: new Int16Array(960).fill(500).buffer });
+  event("listening");
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(ws.send).not.toHaveBeenCalled();
+});
+
+it("overlaps opening a previously granted device and a single live session", async () => {
+  const { adapter, event, track, events } = setup();
+  let grant!: (s: MediaStream) => void;
+  const pending = new Promise<MediaStream>((done) => {
+    grant = done;
+  });
+  vi.stubGlobal("navigator", {
+    permissions: { query: async () => ({ state: "granted" }) },
+    mediaDevices: { getUserMedia: () => pending },
+  });
+  const starting = adapter.connect(binding);
+  await vi.waitFor(() => expect(WebSocket).toHaveBeenCalledOnce());
+  event("capture_ready");
+  expect(events.at(-1)).toMatchObject({ state: "permission" });
+  grant({
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  } as unknown as MediaStream);
+  await starting;
+  expect(WebSocket).toHaveBeenCalledOnce();
+  expect(track.enabled).toBe(true);
+  adapter.destroy();
+});

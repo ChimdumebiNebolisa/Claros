@@ -9,6 +9,11 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
   let stream: MediaStream | undefined;
   let input: AudioWorkletNode | undefined;
   let socket: WebSocket | undefined;
+  // 50 capture frames = two seconds, the relay's maximum startup burst.
+  const opening: ArrayBuffer[] = [];
+  let online = false;
+  let authorized = false;
+  let awaitingResume = false;
   let closed = false;
   let muted = false;
   let skipAudio = false;
@@ -44,6 +49,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
   }
   function destroy() {
     closed = true;
+    opening.length = 0;
     window.clearTimeout(timeout);
     silence();
     if (input) input.port.onmessage = null;
@@ -99,9 +105,103 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       );
     }
   }
+  function listen() {
+    if (closed || paused || !input || !authorized) return;
+    const track = stream?.getAudioTracks()[0];
+    if (track?.readyState !== "live") return fail("microphone_unavailable");
+    if (track.enabled) return;
+    track.enabled = true;
+    emit({ type: "state", state: "listening" });
+  }
+
+  function negotiate(binding: Capture) {
+    if (closed || socket) return;
+    const url = new URL("/api/v2/realtime/live", window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(url);
+    socket = ws;
+    timeout = window.setTimeout(() => fail(), 18000);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => send(binding);
+    ws.onclose = () => fail();
+    ws.onerror = () => fail();
+    ws.onmessage = ({ data }) => {
+      if (closed) return;
+      if (data instanceof ArrayBuffer) return play(data);
+      const event = JSON.parse(data);
+      if (event.type === "capture_ready") {
+        authorized = true;
+        listen();
+      } else if (event.type === "listening") {
+        online = true;
+        window.clearTimeout(timeout);
+        // A pause during setup must wait for its own resume authorization.
+        if (event.model && awaitingResume) return;
+        awaitingResume = false;
+        authorized = true;
+        if (!paused) {
+          for (const frame of opening) ws.send(frame);
+          opening.length = 0;
+          listen();
+        }
+      } else if (event.type === "provider_limit") {
+        fail(
+          "unavailable",
+          "Voice is temporarily unavailable. You can still type and save your answers.",
+        );
+      } else if (event.type === "unavailable") {
+        fail(
+          "disconnected",
+          "Live voice has reached its limit. You can keep typing.",
+        );
+      } else if (event.type === "disconnected") fail();
+      else if (event.type === "cut") {
+        interrupt();
+        if (event.continuing) {
+          caption = "";
+          cut = false;
+        }
+      } else if (!paused) {
+        if (event.type === "speech") {
+          silence();
+          native = false;
+          skipAudio = muted;
+          cut = false;
+          caption = text = "";
+          turn = undefined;
+          emit({ type: "speech" });
+        } else if (event.type === "partial") {
+          text += event.text;
+          emit({ type: "partial", text: event.text });
+        } else if (event.type === "caption") {
+          caption = event.text.trim();
+          if (turn && caption && !cut)
+            emit({ type: "caption", sourceTurnId: turn, text: caption });
+        } else if (event.type === "final") {
+          text = "";
+          native = event.native;
+          emit({
+            type: "final",
+            text: event.text,
+            uncertain: event.uncertain,
+            automatic: true,
+          });
+        }
+      }
+    };
+  }
+
   async function connect(binding: Capture) {
     emit({ type: "state", state: "permission" });
     try {
+      // Only an explicit start with an existing grant can overlap device
+      // startup and negotiation. New grants wait for getUserMedia.
+      void navigator.permissions
+        ?.query({ name: "microphone" as PermissionName })
+        .then(({ state }) => {
+          if (state === "granted") negotiate(binding);
+        })
+        .catch(() => {});
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -118,79 +218,11 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       track.enabled = false;
       track.onended = () => fail("microphone_unavailable");
       emit({ type: "state", state: "connecting" });
-      timeout = window.setTimeout(() => fail(), 18000);
+      negotiate(binding);
       audio = new AudioContext({
         sampleRate: rate,
         latencyHint: "interactive",
       });
-      const url = new URL("/api/v2/realtime/live", window.location.href);
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(url);
-      socket = ws;
-      ws.binaryType = "arraybuffer";
-      ws.onopen = () => send(binding);
-      ws.onclose = () => fail();
-      ws.onerror = () => fail();
-      let authorized = false;
-      function listen() {
-        if (closed || paused || !input || !authorized) return;
-        window.clearTimeout(timeout);
-        if (track.readyState !== "live") return fail("microphone_unavailable");
-        track.enabled = true;
-        emit({ type: "state", state: "listening" });
-      }
-      ws.onmessage = ({ data }) => {
-        if (closed) return;
-        if (data instanceof ArrayBuffer) return play(data);
-        const event = JSON.parse(data);
-        if (event.type === "listening") {
-          authorized = true;
-          listen();
-        } else if (event.type === "provider_limit") {
-          fail(
-            "unavailable",
-            "Voice is temporarily unavailable. You can still type and save your answers.",
-          );
-        } else if (event.type === "unavailable") {
-          fail(
-            "disconnected",
-            "Live voice has reached its limit. You can keep typing.",
-          );
-        } else if (event.type === "disconnected") fail();
-        else if (event.type === "cut") {
-          interrupt();
-          if (event.continuing) {
-            caption = "";
-            cut = false;
-          }
-        } else if (!paused) {
-          if (event.type === "speech") {
-            silence();
-            native = false;
-            skipAudio = muted;
-            cut = false;
-            caption = text = "";
-            turn = undefined;
-            emit({ type: "speech" });
-          } else if (event.type === "partial") {
-            text += event.text;
-            emit({ type: "partial", text: event.text });
-          } else if (event.type === "caption") {
-            caption = event.text.trim();
-            if (turn && caption && !cut)
-              emit({ type: "caption", sourceTurnId: turn, text: caption });
-          } else if (event.type === "final") {
-            text = "";
-            native = event.native;
-            emit({
-              type: "final",
-              text: event.text,
-              uncertain: event.uncertain,
-              automatic: true,
-            });
-          }
-        }
-      };
       await Promise.all([
         audio.resume(),
         audio.audioWorklet.addModule(workletUrl),
@@ -202,10 +234,18 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       input.onprocessorerror = () => fail();
       audio.createMediaStreamSource(stream).connect(input);
       input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-        if (closed || !track.enabled || ws.readyState !== WebSocket.OPEN)
+        if (closed || !track.enabled || socket?.readyState !== WebSocket.OPEN)
           return;
-        if (ws.bufferedAmount > 96000) return fail();
-        ws.send(data);
+        if (!online) {
+          // Skip digital silence before the first sample, never drop words.
+          if (!opening.length && !new Int16Array(data).some((x) => x !== 0))
+            return;
+          if (opening.length === 50) return fail();
+          opening.push(data);
+          return;
+        }
+        if (socket.bufferedAmount > 96000) return fail();
+        socket.send(data);
         // Cut the speaker locally while the new words are still in flight.
         const samples = new Int16Array(data);
         let energy = 0;
@@ -257,6 +297,9 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     pause(value: boolean) {
       paused = value;
       if (paused) {
+        opening.length = 0;
+        authorized = false;
+        awaitingResume = true;
         text = "";
         interrupt();
         stream?.getTracks().forEach((t) => {

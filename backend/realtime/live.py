@@ -201,6 +201,12 @@ class Conversation:
         if self.paused or self.finalized or not (self.text or delta.strip()):
             return
         if not self.text:
+            # A soft opening can reach Live before local VAD fires. Otherwise
+            # the first transcript stays blocked and invokes the text planner.
+            if self.blocked:
+                self.blocked = False
+                self.last_voice = monotonic()
+                self.speech_end = self.input_time
             self.sequence += 1
             await self.emit("speech")
         self.text += delta
@@ -581,6 +587,13 @@ async def live_session(socket: WebSocket):
                 await socket.send_json({"type": "unavailable"})
                 return
             try:
+                # Permit bounded, local-only capture while the provider connects.
+                # The browser waits for the second authorization before uploading.
+                try:
+                    await session.emit("capture_ready")
+                except Exception:
+                    session.refused = True
+                    raise
                 async with asyncio.timeout(SECONDS + 12):
                     await session.run(owner)
             finally:

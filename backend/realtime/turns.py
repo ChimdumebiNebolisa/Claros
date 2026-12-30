@@ -50,7 +50,6 @@ def probability(pcm):
 class Detector:
     def __init__(self):
         self.vad = _model("silero")
-        _model("smart")
         self.memory = np.zeros((2, 1, 128), dtype=np.float32)
         self.buf = np.zeros(64, dtype=np.float32)
         self.audio = bytearray()
