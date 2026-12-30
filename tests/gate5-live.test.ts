@@ -264,6 +264,7 @@ it("overlaps opening a previously granted device and a single live session", asy
   });
   const starting = adapter.connect(binding);
   await vi.waitFor(() => expect(WebSocket).toHaveBeenCalledOnce());
+  expect(AudioContext).toHaveBeenCalledOnce();
   event("capture_ready");
   expect(events.at(-1)).toMatchObject({ state: "permission" });
   grant({
@@ -285,4 +286,35 @@ it("drops local-only frames on budget refusal without uploading", async () => {
   event("listening");
   expect(ws.send).not.toHaveBeenCalled();
   expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it("releases a late device if audio startup fails during permission", async () => {
+  const { adapter, events, track } = setup();
+  let grant!: (s: MediaStream) => void;
+  const pending = new Promise<MediaStream>((done) => {
+    grant = done;
+  });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => pending } });
+  const close = vi.fn(async () => {});
+  vi.stubGlobal(
+    "AudioContext",
+    vi.fn(function () {
+      return {
+        resume: vi.fn(),
+        audioWorklet: {
+          addModule: async () => {
+            throw new Error("unavailable");
+          },
+        },
+        close,
+      };
+    }),
+  );
+  await adapter.connect(binding);
+  expect(close).toHaveBeenCalledOnce();
+  grant({ getTracks: () => [track] } as unknown as MediaStream);
+  await pending;
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(WebSocket).not.toHaveBeenCalled();
+  expect(events.at(-1)).toMatchObject({ state: "disconnected" });
 });

@@ -191,6 +191,27 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     };
   }
 
+  async function openMic(binding: Capture) {
+    const mic = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+      },
+    });
+    if (closed) {
+      mic.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    stream = mic;
+    const track = stream.getAudioTracks()[0];
+    track.enabled = false;
+    track.onended = () => fail("microphone_unavailable");
+    emit({ type: "state", state: "connecting" });
+    negotiate(binding);
+    return track;
+  }
+
   async function connect(binding: Capture) {
     emit({ type: "state", state: "permission" });
     try {
@@ -202,32 +223,18 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           if (state === "granted") negotiate(binding);
         })
         .catch(() => {});
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      });
-      if (closed) {
-        mic.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      stream = mic;
-      const track = stream.getAudioTracks()[0];
-      track.enabled = false;
-      track.onended = () => fail("microphone_unavailable");
-      emit({ type: "state", state: "connecting" });
-      negotiate(binding);
       audio = new AudioContext({
         sampleRate: rate,
         latencyHint: "interactive",
       });
-      await Promise.all([
+      // Start the audio clock on the same click. Waiting for the device
+      // first can lose a short greeting while the output device wakes up.
+      const [track] = await Promise.all([
+        openMic(binding),
         audio.resume(),
         audio.audioWorklet.addModule(workletUrl),
       ]);
-      if (closed) return;
+      if (closed || !track || !stream) return;
       input = new AudioWorkletNode(audio, "claros-live", {
         numberOfOutputs: 0,
       });
