@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationWorkspace } from "./ConversationWorkspace";
 import { QuestionHeader } from "./QuestionHeader";
@@ -118,6 +124,63 @@ it("keeps the mic usable while thinking and shows the checked reply while voice 
   expect(status()).toHaveTextContent(/^Microphone paused$/);
   expect(controls).toHaveAttribute("data-voice", "still");
   expect(mic).not.toHaveClass("answer-mic--thinking");
+});
+
+it("keeps silent voice receipts out of history and shows a later caption once", async () => {
+  const turns = [
+    {
+      id: "1",
+      speaker: "claros" as const,
+      text: "A clue is something you noticed.",
+    },
+    { id: "2", speaker: "student" as const, text: "Hmm" },
+    { id: "3", speaker: "claros" as const, sourceTurnId: "silent", text: "" },
+    {
+      id: "4",
+      speaker: "student" as const,
+      text: "What is the process called?",
+    },
+  ];
+  const workspace = (text: string) => (
+    <ConversationWorkspace
+      question={{
+        id: "q",
+        index: 0,
+        prompt: "Why do plants need sunlight?",
+        instruction: "",
+        pageNumber: 1,
+        placement: "inline",
+      }}
+      totalQuestions={1}
+      turns={[
+        ...turns,
+        { id: "5", speaker: "claros", sourceTurnId: "late", text },
+      ]}
+      message=""
+      candidateText=""
+      voiceState="listening"
+      captureState="active"
+      onMessageChange={vi.fn()}
+      onSendMessage={vi.fn()}
+      onCandidateChange={vi.fn()}
+      onMakeClearer={vi.fn()}
+      onReview={vi.fn()}
+    />
+  );
+  const { rerender } = render(workspace("  "));
+  const current = screen.getByRole("region", {
+    name: "Conversation with Claros",
+  });
+  expect(current).toHaveTextContent(turns[0].text);
+  fireEvent.click(screen.getByText("History"));
+  const history = within(
+    await screen.findByRole("region", { name: "Conversation transcript" }),
+  );
+  expect(history.getAllByRole("listitem")).toHaveLength(3);
+  expect(history.getByText("Hmm")).toBeVisible();
+  rerender(workspace("It’s called photosynthesis."));
+  expect(history.getAllByRole("listitem")).toHaveLength(4);
+  expect(history.getByText("It’s called photosynthesis.")).toBeVisible();
 });
 
 it("separates an extracted direction and removes a stray item number from the heading", () => {
