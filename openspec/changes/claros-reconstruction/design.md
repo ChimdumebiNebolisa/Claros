@@ -100,8 +100,13 @@ wording separately from pending edits and require deliberate export choice.
 
 Send mono PCM16 at 24 kHz in 40 ms frames. Keep the microphone open while
 listening and during playback. Local activity cuts playback immediately.
-The relay waits for quiet and the provider audio timeline to catch up before
-finalizing a turn. Clear pending sound on pause, interruption or loss of
+Count quiet on the captured microphone timeline. Hold early sound and captions
+together for the first 1.08 seconds of quiet while GPT-Live generates. On
+resumed speech discard the provisional reply and drain stale audio through
+silence. Later replies stream immediately. Finalize the transcript separately.
+Overlap audio worklet loading with socket setup after permission. Load speech
+detection during negotiation and require both authorization and local readiness
+before enabling capture. Clear pending sound on pause, interruption or loss of
 authority. Render live captions separately from the signed record.
 No browser command can select the provider model or inject a tool result.
 Reserve five minutes plus shutdown against the speech ceiling before opening

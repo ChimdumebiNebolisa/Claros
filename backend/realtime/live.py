@@ -22,6 +22,10 @@ from backend.tutoring.models import Identifier, Record
 from backend.tutoring.semantics import restriction
 
 MODEL = "gpt-live-1.2"
+# The mic sends 40 ms frames. Count captured quiet, never time spent
+# waiting for a packet, inference, or a transcript. This runs concurrently
+# with generation, so an ordinary later reply streams immediately.
+TURN_QUIET = 1.08
 # Five cents per active minute, in millionths of a cent. Reserve before
 # connecting, including shutdown time. Missing final usage retains the claim.
 SECONDS = 300
@@ -102,7 +106,9 @@ class Conversation:
         self.input_end_ms = 0
         self.input_time = self.output_time = self.speech_end = 0.0
         self.blocked = True
-        self.pending = deque(maxlen=5)
+        self.pending = deque()
+        self.released = False
+        self.draining = False
         self.finalized = False
         self.closing = False
         self.seconds = None
@@ -182,6 +188,7 @@ class Conversation:
     def interrupt(self):
         self.schedule_review()
         self.blocked = True
+        self.released = self.draining = False
         self.pending.clear()
         self.caption = self.question = ""
         self.reviewed = False
@@ -192,34 +199,79 @@ class Conversation:
         if not self.text:
             self.sequence += 1
             await self.emit("speech")
-            # The provider can caption a short greeting before transcribing
-            # the learner. Publish it only after the new turn owns the UI.
-            if self.caption.strip():
-                await self.emit("caption", text=transcript(self.caption))
         self.text += delta
         if len(self.text.encode()) > 8192:
             raise ValueError("Voice turn too long")
         self.last_word = monotonic()
-        await self.emit("partial", text=delta)
         if restriction(transcript(self.text), "active") != "active":
             self.interrupt()
             await self.emit("cut")
+        elif self.caption or self.pending:
+            await self.release()
+        await self.emit("partial", text=delta)
+
+    def quiet(self):
+        return self.input_time - self.speech_end if self.speech_end else math.inf
+
+    async def release(self):
+        if (
+            self.released
+            or self.blocked
+            or self.paused
+            or self.draining
+            or not (self.text or self.finalized)
+            or self.quiet() < TURN_QUIET
+        ):
+            return
+        self.released = True
+        if self.caption.strip():
+            await self.emit("caption", text=transcript(self.caption))
+        while self.pending:
+            await self.browser.send_bytes(self.pending.popleft())
 
     async def audio(self, pcm):
         self.output_time += len(pcm) / 48000
         if self.paused or self.blocked:
             return
-        # Stream as soon as Live answers. No final text, storage operation,
-        # HTTP acknowledgement or supervisor verdict gates playback.
-        if not self.finalized and monotonic() - self.last_voice < 0.12:
-            self.pending.clear()
+        # Live is full duplex. A cut does not stop the old PCM stream.
+        # Drain its tail through silence instead of unmuting mid-word.
+        if self.draining or self.quiet() < 0.44:
+            self.draining = voiced(pcm)
             return
-        if not self.text and not self.finalized:
+        await self.release()
+        if self.released:
+            await self.browser.send_bytes(pcm)
+        elif len(self.pending) < 16:
             self.pending.append(pcm)
+
+    async def activity(self, speaking):
+        if not speaking:
+            if self.pending or self.caption:
+                await self.release()
             return
-        while self.pending:
-            await self.browser.send_bytes(self.pending.popleft())
-        await self.browser.send_bytes(pcm)
+        self.score = None
+        gap = self.quiet()
+        if (
+            self.text
+            and self.released
+            and self.caption
+            and gap > 1.4
+            and monotonic() - self.last_word > 0.4
+        ):
+            await self.finish()
+        if gap > 0.35 and not self.text:
+            self.interrupt()
+            self.finalized = self.blocked = False
+        elif not self.finalized:
+            if self.released and gap > 0.28:
+                await self.emit("cut", continuing=True)
+            if self.caption or any(voiced(frame) for frame in self.pending):
+                self.draining = True
+            self.released = False
+            self.caption = ""
+            self.pending.clear()
+        self.last_voice = monotonic()
+        self.speech_end = self.input_time
 
     async def finish(self):
         text = transcript(self.text)
@@ -266,13 +318,15 @@ class Conversation:
             elif kind == "session.output_transcript.delta" and not self.paused and not self.blocked:
                 # Transcript fragments can arrive after the student has already
                 # resumed. Never join a false start to a later utterance.
+                if self.draining or self.quiet() < 0.44:
+                    continue
                 end_ms = event.get("end_ms")
                 if end_ms is not None and end_ms + 350 < self.input_end_ms:
                     self.pending.clear()
                     continue
                 self.caption = (self.caption + event["delta"])[-4096:]
                 self.last_caption = monotonic()
-                if (self.text or self.finalized) and self.caption.strip():
+                if self.released and self.caption.strip():
                     await self.emit("caption", text=transcript(self.caption))
             elif kind == "session.output_audio.delta" and not self.paused:
                 pcm = base64.b64decode(event["delta"], validate=True)
@@ -298,30 +352,7 @@ class Conversation:
                 self.input_time += len(pcm) / 48000
                 await self.mic.push(pcm)
                 speaking = self.detector.speech(pcm) if self.detector else voiced(pcm)
-                if speaking:
-                    self.score = None
-                    if (
-                        self.text
-                        and self.caption
-                        and now - self.last_voice > 1.4
-                        and now - self.last_word > 0.4
-                    ):
-                        # The learner interrupted playback before the history timer.
-                        await self.finish()
-                    if now - self.last_voice > 0.35 and not self.text:
-                        self.interrupt()
-                        self.finalized = self.blocked = False
-                    elif not self.finalized and now - self.last_voice > 0.28 and self.caption:
-                        self.caption = ""
-                        self.pending.clear()
-                        await self.emit("cut", continuing=True)
-                    if not self.finalized and (not self.text or self.caption):
-                        # An interrupted reply may have a trailing word in flight
-                        # while the next utterance is still being transcribed.
-                        self.caption = ""
-                        self.pending.clear()
-                    self.last_voice = now
-                    self.speech_end = self.input_time
+                await self.activity(speaking)
                 continue
             if len(msg["text"]) > 8192:
                 raise ValueError("Oversized voice control")
@@ -397,7 +428,8 @@ class Conversation:
             ):
                 quiet = 2.4
             if (
-                now - self.last_voice >= quiet
+                self.quiet() >= TURN_QUIET
+                and now - self.last_voice >= quiet
                 and now - self.last_word >= (0.45 if confident else 1.25)
                 and (
                     self.output_time >= self.speech_end + quiet - 0.1
@@ -406,7 +438,14 @@ class Conversation:
             ):
                 await self.finish()
 
+    async def prepare_detector(self):
+        try:
+            self.detector = await asyncio.to_thread(Detector)
+        except Exception:
+            logging.getLogger(__name__).warning("Local speech detector unavailable")
+
     async def run(self, owner):
+        detector = asyncio.create_task(self.prepare_detector())
         try:
             async with media_session(
                 self.tutor.speech.key.get_secret_value(), owner, configuration(self.context)
@@ -421,23 +460,23 @@ class Conversation:
                     or config.get("delegation", {}).get("type") != "client"
                 ):
                     raise ValueError("Unexpected Live session")
-                await self.serve(pc, connected)
+                await self.serve(pc, connected, detector)
         except CreditLimit:
             self.refused = True
             await self.emit("provider_limit")
+        finally:
+            detector.cancel()
+            await asyncio.gather(detector, return_exceptions=True)
 
-    async def serve(self, pc, connected):
+    async def serve(self, pc, connected, detector):
         observer = asyncio.create_task(self.observe())
         listeners = []
         preload = None
         try:
             await asyncio.wait_for(connected.wait(), 7)
+            await detector
             if pc.connectionState != "connected" or observer.done():
                 raise ValueError("Voice link unavailable")
-            try:
-                self.detector = await asyncio.to_thread(Detector)
-            except Exception:
-                logging.getLogger(__name__).warning("Local speech detector unavailable")
             manifest = await self.current()
             await self.emit(
                 "listening",

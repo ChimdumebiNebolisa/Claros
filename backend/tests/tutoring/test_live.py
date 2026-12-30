@@ -36,8 +36,9 @@ async def test_preroll_released_on_speech_without_waiting_for_final(conversation
     c = conversation
     await c.audio(LOUD)
     c.caption = "Yes, I hear you."
-    await c.word(" Can you")
     c.browser.send_bytes.assert_not_awaited()
+    await c.word(" Can you")
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
     await c.word(" hear me?")
     await c.audio(LOUD)
     assert c.browser.send_bytes.await_count == 2
@@ -332,3 +333,62 @@ async def test_output_caption_does_not_seal_input_early(conversation, prefix, la
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_one_second_pause_keeps_speech_and_caption_provisional(conversation):
+    c = conversation
+    c.input_time = 1.0
+    await c.activity(True)
+    await c.word("Plants need light to grow.")
+    c.input_time += 1.0
+    await c.audio(LOUD)
+    c.caption = "What observation"
+    c.last_voice = live.monotonic() - 3  # waiting on a packet is not more quiet
+    await c.activity(False)
+    assert not c.released
+    c.browser.send_bytes.assert_not_awaited()
+    await c.activity(True)
+    assert not c.pending and not c.caption
+    await c.word(" Is that enough evidence?")
+    c.input_time += 0.6
+    await c.audio(LOUD)  # late syllable of the interrupted reply
+    c.browser.send_bytes.assert_not_awaited()
+    await c.audio(bytes(len(LOUD)))
+    c.input_time += 0.6
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+    assert c.text.endswith("grow. Is that enough evidence?")
+    assert not c.finalized
+    assert not any(
+        e.args[0]["type"] in {"cut", "caption"} for e in c.browser.send_json.await_args_list
+    )
+
+
+async def test_quiet_releases_early_frames_once_without_waiting_for_more_output(conversation):
+    c = conversation
+    c.input_time = 1.0
+    await c.activity(True)
+    await c.word("Can you hear me?")
+    c.input_time += 0.8
+    await c.audio(LOUD)
+    c.caption = "Yes!"
+    c.browser.send_bytes.assert_not_awaited()
+    c.input_time += 0.32
+    await c.activity(False)
+    await c.activity(False)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+    c.browser.send_json.assert_awaited_with({"type": "caption", "sequence": 1, "text": "Yes!"})
+    assert not c.finalized
+
+
+async def test_interrupt_clears_provisional_audio(conversation):
+    c = conversation
+    c.input_time = 1.0
+    await c.activity(True)
+    await c.word("Hello")
+    c.input_time += 0.8
+    await c.audio(LOUD)
+    c.interrupt()
+    c.input_time += 1.0
+    await c.activity(False)
+    c.browser.send_bytes.assert_not_awaited()

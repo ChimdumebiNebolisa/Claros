@@ -84,6 +84,11 @@ async def media_session(key, owner, config):
             raise ValueError("Voice negotiation failed")
         answer = result.json()
         sid = quote(answer["session"]["id"], safe="")
+        # Start ICE and DTLS while the separate event socket connects.
+        await pc.setRemoteDescription(
+            RTCSessionDescription(sdp=answer["transport"]["sdp"], type="answer")
+        )
+        await sink.start()
         ws = await connect(
             f"wss://api.openai.com/v1/live/sessions/{sid}/attach",
             additional_headers=headers,
@@ -91,10 +96,6 @@ async def media_session(key, owner, config):
             close_timeout=1,
             max_size=512000,
         )
-        await pc.setRemoteDescription(
-            RTCSessionDescription(sdp=answer["transport"]["sdp"], type="answer")
-        )
-        await sink.start()
         yield mic, ws, pc, connected
     finally:
         if ws is not None:

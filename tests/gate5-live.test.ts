@@ -181,3 +181,26 @@ it("absorbs an audio burst and leaves the mic usable after a playback stall", as
   expect(start).toHaveBeenCalledTimes(count + 1);
   adapter.destroy();
 });
+
+it("negotiates while loading the worklet and waits for both before listening", async () => {
+  const { adapter, event, track, ws, events } = setup();
+  let ready!: () => void;
+  const module = new Promise<void>((done) => {
+    ready = done;
+  });
+  const context = new AudioContext();
+  context.audioWorklet.addModule = () => module;
+  vi.stubGlobal("AudioContext", function () {
+    return context;
+  });
+  const starting = adapter.connect(binding);
+  await vi.waitFor(() => expect(WebSocket).toHaveBeenCalledOnce());
+  ws.onopen();
+  event("listening");
+  expect(track.enabled).toBe(false);
+  ready();
+  await starting;
+  expect(track.enabled).toBe(true);
+  expect(events.at(-1)).toEqual({ type: "state", state: "listening" });
+  adapter.destroy();
+});

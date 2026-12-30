@@ -123,16 +123,6 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         sampleRate: rate,
         latencyHint: "interactive",
       });
-      await Promise.all([
-        audio.resume(),
-        audio.audioWorklet.addModule(workletUrl),
-      ]);
-      if (closed) return;
-      input = new AudioWorkletNode(audio, "claros-live", {
-        numberOfOutputs: 0,
-      });
-      input.onprocessorerror = () => fail();
-      audio.createMediaStreamSource(stream).connect(input);
       const url = new URL("/api/v2/realtime/live", window.location.href);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(url);
@@ -141,32 +131,21 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       ws.onopen = () => send(binding);
       ws.onclose = () => fail();
       ws.onerror = () => fail();
-      input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-        if (closed || !track.enabled || ws.readyState !== WebSocket.OPEN)
-          return;
-        if (ws.bufferedAmount > 96000) return fail();
-        ws.send(data);
-        // Cut the speaker locally while the new words are still in flight.
-        const samples = new Int16Array(data);
-        let energy = 0;
-        for (let i = 0; i < samples.length; i += 8) energy += samples[i] ** 2;
-        loud = energy > (500 ** 2 * samples.length) / 8 ? loud + 1 : 0;
-        if (loud === 3 && !text) {
-          interrupt();
-          emit({ type: "speech" });
-        }
-      };
+      let authorized = false;
+      function listen() {
+        if (closed || paused || !input || !authorized) return;
+        window.clearTimeout(timeout);
+        if (track.readyState !== "live") return fail("microphone_unavailable");
+        track.enabled = true;
+        emit({ type: "state", state: "listening" });
+      }
       ws.onmessage = ({ data }) => {
         if (closed) return;
         if (data instanceof ArrayBuffer) return play(data);
         const event = JSON.parse(data);
         if (event.type === "listening") {
-          window.clearTimeout(timeout);
-          if (paused) return;
-          if (track.readyState !== "live")
-            return fail("microphone_unavailable");
-          track.enabled = true;
-          emit({ type: "state", state: "listening" });
+          authorized = true;
+          listen();
         } else if (event.type === "provider_limit") {
           fail(
             "unavailable",
@@ -212,6 +191,32 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           }
         }
       };
+      await Promise.all([
+        audio.resume(),
+        audio.audioWorklet.addModule(workletUrl),
+      ]);
+      if (closed) return;
+      input = new AudioWorkletNode(audio, "claros-live", {
+        numberOfOutputs: 0,
+      });
+      input.onprocessorerror = () => fail();
+      audio.createMediaStreamSource(stream).connect(input);
+      input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+        if (closed || !track.enabled || ws.readyState !== WebSocket.OPEN)
+          return;
+        if (ws.bufferedAmount > 96000) return fail();
+        ws.send(data);
+        // Cut the speaker locally while the new words are still in flight.
+        const samples = new Int16Array(data);
+        let energy = 0;
+        for (let i = 0; i < samples.length; i += 8) energy += samples[i] ** 2;
+        loud = energy > (500 ** 2 * samples.length) / 8 ? loud + 1 : 0;
+        if (loud === 3 && !text) {
+          interrupt();
+          emit({ type: "speech" });
+        }
+      };
+      listen();
     } catch (e) {
       fail(
         e instanceof DOMException &&
