@@ -318,3 +318,36 @@ it("releases a late device if audio startup fails during permission", async () =
   expect(WebSocket).not.toHaveBeenCalled();
   expect(events.at(-1)).toMatchObject({ state: "disconnected" });
 });
+
+it("captures during speaker startup and closes both audio clocks", async () => {
+  const { adapter, event, port, ws, events } = setup();
+  const speaker = {
+    sinkId: "",
+    resume: vi.fn(() => new Promise<void>(() => {})),
+    close: vi.fn(async () => {}),
+  };
+  const mic = {
+    resume: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+    audioWorklet: { addModule: vi.fn() },
+    createMediaStreamSource: () => ({ connect: vi.fn() }),
+  };
+  vi.stubGlobal(
+    "AudioContext",
+    vi.fn(function (options: { sinkId?: { type: string } }) {
+      return options.sinkId?.type === "none" ? mic : speaker;
+    }),
+  );
+  await adapter.connect(binding);
+  event("capture_ready");
+  const data = new Int16Array(960).fill(111).buffer;
+  port.onmessage({ data });
+  expect(events.at(-1)).toMatchObject({ state: "listening" });
+  expect(speaker.resume).toHaveBeenCalledOnce();
+  expect(ws.send).not.toHaveBeenCalled();
+  event("listening");
+  expect(ws.send).toHaveBeenCalledWith(data);
+  adapter.destroy();
+  expect(mic.close).toHaveBeenCalledOnce();
+  expect(speaker.close).toHaveBeenCalledOnce();
+});

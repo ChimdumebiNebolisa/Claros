@@ -6,6 +6,7 @@ const rate = 24000;
 
 export function createLiveAdapter(emit: (event: InputEvent) => void) {
   let audio: AudioContext | undefined;
+  let capture: AudioContext | undefined;
   let stream: MediaStream | undefined;
   let input: AudioWorkletNode | undefined;
   let socket: WebSocket | undefined;
@@ -56,6 +57,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     if (input) input.port.onmessage = null;
     stream?.getTracks().forEach((t) => t.stop());
     socket?.close();
+    if (capture && capture !== audio) void capture.close().catch(() => {});
     if (audio) void audio.close().catch(() => {});
   }
   function fail(
@@ -223,23 +225,31 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           if (state === "granted") negotiate(binding);
         })
         .catch(() => {});
-      audio = new AudioContext({
-        sampleRate: rate,
-        latencyHint: "interactive",
-      });
-      // Start the audio clock on the same click. Waiting for the device
-      // first can lose a short greeting while the output device wakes up.
+      const options = { sampleRate: rate, latencyHint: "interactive" } as const;
+      audio = new AudioContext(options);
+      capture = audio;
+      // On a cold start the speaker clock can stall the microphone graph.
+      // Use a silent input clock where supported and warm playback alongside it.
+      if ("sinkId" in audio) {
+        const silent = { ...options, sinkId: { type: "none" } } as const;
+        try {
+          capture = new AudioContext(silent);
+        } catch {
+          // Some browsers only support a string device ID.
+        }
+      }
+      if (capture !== audio) void audio.resume().catch(() => fail());
       const [track] = await Promise.all([
         openMic(binding),
-        audio.resume(),
-        audio.audioWorklet.addModule(workletUrl),
+        capture.resume(),
+        capture.audioWorklet.addModule(workletUrl),
       ]);
       if (closed || !track || !stream) return;
-      input = new AudioWorkletNode(audio, "claros-live", {
+      input = new AudioWorkletNode(capture, "claros-live", {
         numberOfOutputs: 0,
       });
       input.onprocessorerror = () => fail();
-      audio.createMediaStreamSource(stream).connect(input);
+      capture.createMediaStreamSource(stream).connect(input);
       input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
         if (closed || !track.enabled || socket?.readyState !== WebSocket.OPEN)
           return;
