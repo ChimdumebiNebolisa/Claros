@@ -2,8 +2,10 @@
 
 The Worker serves the Vite build on `https://useclaros.tech`. The public
 `/health` endpoint checks the Worker only and leaves the container asleep.
-Worksheet API requests use a single named Durable Object that starts the
-existing Docker backend as needed. The backend writes to a private R2 binding
+Worksheet API requests and live sockets share a named Durable Object per
+Worker version. Each release starts its own Docker backend on demand so a
+warm container cannot keep serving a previous image to the new release.
+Reconnect voice after switching versions. The backend writes to a private R2 binding
 through a Container outbound HTTP intercept.
 
 ## Runtime updates

@@ -24,6 +24,22 @@ function testEnv(enabled = "true") {
   return { env, seen };
 }
 
+test("live and worksheet calls share a backend within each release", async () => {
+  const { env } = testEnv();
+  const names = [];
+  env.CLAROS_CONTAINER.getByName = (name) => {
+    names.push(name);
+    return { async fetch() { return new Response("api"); } };
+  };
+  const headers = { Origin: origin, Upgrade: "websocket" };
+  for (const id of ["first", "second"]) {
+    env.CF_VERSION_METADATA = { id };
+    await route(request("/api/v2/realtime/live", { headers }), env);
+    await route(request("/api/v2/assignments/asgn_1"), env);
+  }
+  assert.deepEqual(names, ["public-first", "public-first", "public-second", "public-second"]);
+});
+
 test("only a same-origin live upgrade can reach the audio bridge", async () => {
   const { env, seen } = testEnv();
   const path = "/api/v2/realtime/live";

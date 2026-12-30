@@ -107,7 +107,9 @@ export async function route(request, env) {
     if (!(await env.API_RATE.limit({ key })).success) {
       return apiError(429, "rate_limit_exceeded", "Too many requests. Wait a moment and try again.", 60);
     }
-    return await env.CLAROS_CONTAINER.getByName("public").fetch(request);
+    // A running container keeps its image. Route both Live and HTTP to this release.
+    const release = env.CF_VERSION_METADATA?.id;
+    return await env.CLAROS_CONTAINER.getByName(release ? `public-${release}` : "public").fetch(request);
   } catch {
     return apiError(503, "backend_unavailable", "Claros could not open the workspace. Try again shortly.", 10);
   }

@@ -382,8 +382,14 @@ class TutorEngine:
                 and ctx.explicit_intent in {"none", "help"}
             ):
                 proposal = live.claim(m, event, ctx.learners[-1].text)
+                if not proposal and timings is not None:
+                    timings.append(("live_unmatched", 0))
+            elif timings is not None:
+                timings.append(("live_restricted" if live else "live_missing", 0))
             if not proposal:
                 self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
+        elif event.modality == "voice_final" and timings is not None:
+            timings.append(("live_missing", 0))
         job = asyncio.create_task(
             planner.decide(
                 ctx, self.provider, deadline=deadline, timings=timings, live_reply=proposal

@@ -467,7 +467,7 @@ class Conversation:
             ):
                 raise ValueError("Unexpected Live session")
             await self.current()
-            await self.emit("listening", model=MODEL)
+            await self.emit("listening", model=MODEL, tutoring="reviewed_live")
             observer = asyncio.create_task(self.observe())
             listeners = [asyncio.create_task(self.listen()), asyncio.create_task(self.monitor())]
             try:
