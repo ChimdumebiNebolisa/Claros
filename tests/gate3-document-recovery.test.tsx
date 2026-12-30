@@ -62,6 +62,7 @@ function open(
     context_epoch: "epoch_1",
     tutor_revision: 1,
     latest_turn_id: "",
+    generation_available: true,
     policy: "active",
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -111,9 +112,7 @@ it("refreshes a delayed answer before exporting the newer worksheet version", as
   expect(await screen.findByText(latest)).toBeInTheDocument();
   expect(screen.queryByText(original.text)).not.toBeInTheDocument();
   expect(reads).toBe(2);
-  await user.click(
-    screen.getByRole("button", { name: "Download completed PDF" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Create PDF" }));
   expect(requests).toMatchObject([{ assignment_version: 7 }]);
 });
 
@@ -122,9 +121,7 @@ it("stops after one refresh if the worksheet keeps changing", async () => {
   open("/review", () => Response.json(worksheet(++reads === 1 ? 4 : 8)));
   expect(await screen.findByText(/changed in another tab/)).toBeInTheDocument();
   expect(reads).toBe(2);
-  expect(
-    screen.queryByRole("button", { name: "Download completed PDF" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create PDF" })).toBeNull();
 });
 
 it("distinguishes a historical PDF and links back to current answers", async () => {

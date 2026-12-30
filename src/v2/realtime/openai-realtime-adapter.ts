@@ -15,6 +15,8 @@ export type InputEvent =
       limitMessage?: string;
       automatic?: boolean;
       state:
+        | "permission"
+        | "connecting"
         | "listening"
         | "paused"
         | "transcribing"
@@ -283,6 +285,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     if (closing || peer || binding) return;
     binding = options;
     try {
+      emit({ type: "state", state: "permission" });
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
@@ -292,6 +295,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
       }
       track = stream.getAudioTracks()[0];
       track.enabled = false;
+      emit({ type: "state", state: "connecting" });
       track.onended = () => fail("microphone_unavailable");
       monitor(stream);
       timeout = window.setTimeout(() => fail(), 15000);

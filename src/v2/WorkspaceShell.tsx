@@ -1,10 +1,11 @@
 import "./answering.css";
-import { ChevronRight, ExternalLink, Eye, FileText } from "lucide-react";
+import { ChevronRight, Eye, FileText, Volume2 } from "lucide-react";
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -190,6 +191,10 @@ export default function WorkspaceShell({
     Record<string, string>
   >({});
   const messageKey = `${context.assignment?.id ?? ""}:${context.assignment?.questions[context.activeQuestionIndex]?.id ?? ""}`;
+  const [inputFocus, setInputFocus] = useState<{
+    key: string;
+    field: "focus_answer" | "focus_message";
+  }>();
   const guidedDraft = questionMessages[messageKey] ?? "";
   const [undo, setUndo] = useState<{
     key: string;
@@ -567,10 +572,13 @@ export default function WorkspaceShell({
       size="sm"
       className="min-h-11 px-0"
       iconLeading={FileText}
-      iconTrailing={ExternalLink}
+      aria-label="View original worksheet"
       onPress={() => setWorksheetOpen(true)}
     >
-      View original worksheet
+      <span>
+        <span className="action-detail">View </span>original
+        <span className="action-detail"> worksheet</span>
+      </span>
     </Button>
   );
   const answeredCount = Object.keys(context.confirmedAnswers).length;
@@ -583,6 +591,14 @@ export default function WorkspaceShell({
         snapshot.matches("exportFailed") ||
         snapshot.matches("exportComplete"));
   const activeAnswer = question && context.confirmedAnswers[question.id];
+  const previewQuestion =
+    showsCompletedPreview && !activeAnswer
+      ? (assignment?.questions.find(
+          (item) => context.confirmedAnswers[item.id],
+        ) ?? question)
+      : question;
+  const previewAnswer =
+    previewQuestion && context.confirmedAnswers[previewQuestion.id];
   const inlineCount =
     assignment?.questions.filter((item) => item.placement === "inline")
       .length ?? 0;
@@ -671,7 +687,7 @@ export default function WorkspaceShell({
       aria-label="Live captions"
       className="whitespace-pre-wrap break-words text-sm"
     >
-      Unfinished transcript · {tutor.partial}
+      {tutor.partial}
     </p>
   ) : null;
   const cancelReview = () => {
@@ -688,11 +704,16 @@ export default function WorkspaceShell({
   }, [snapshot, context.review, tutor]);
   const endSession = async () => {
     if (!assignment || !question || !tutor.session) return;
+    if (pendingSave.current) await pendingSave.current.catch(() => {});
     tutor.closeMic();
     tutor.cancel();
     try {
-      await tutor.session.end(assignment.version, question.id);
+      await tutor.session.end(
+        actor.getSnapshot().context.assignment!.version,
+        question.id,
+      );
       setQuestionMessages({});
+      setComparison(undefined);
       setUndo(undefined);
       setEndRequested(false);
       persistedCandidateRef.current = null;
@@ -955,6 +976,173 @@ export default function WorkspaceShell({
     return persisted;
   };
 
+  // Save only a settled edit. The machine checks question, epoch and local
+  // revision before an acknowledgement can replace what's in the editor.
+  const [comparison, setComparison] = useState<{
+    key: string;
+    data: ReturnType<typeof mapAssignment>;
+  }>();
+  const incoming = comparison?.key === messageKey ? comparison.data : undefined;
+  const savedWords =
+    question &&
+    incoming &&
+    (incoming.drafts.find((d) => d.questionId === question.id)?.text ??
+      incoming.confirmedAnswers[question.id]?.text);
+  const compareDrafts = async () => {
+    if (!question || !assignment || !tutor.stale) return;
+    try {
+      const data = mapAssignment(
+        await getAssignment(assignment.id, new AbortController().signal),
+      );
+      const item = data.assignment.questions[context.activeQuestionIndex];
+      if (
+        data.assignment.id !== assignment.id ||
+        item?.id !== question.id ||
+        item.prompt !== question.prompt
+      )
+        throw Error();
+      setComparison({ key: messageKey, data });
+    } catch {
+      tutor.setNotice(
+        "I couldn’t load the saved version. Your words are still here. Try again.",
+      );
+    }
+  };
+  const resolveDraft = async (local: boolean) => {
+    if (!incoming || !question || mutationPendingRef.current || !tutor.stale)
+      return;
+    if (
+      Object.entries(context.drafts).some(
+        ([id, d]) => id !== question.id && d.dirty && d.text.trim(),
+      )
+    ) {
+      tutor.setNotice(
+        "Another question has unsaved words. Keep a copy of those words first.",
+      );
+      return;
+    }
+    mutationPendingRef.current = true;
+    try {
+      const version = incoming.assignment.version;
+      if (!(await tutor.reclaim(version))) {
+        setComparison(undefined);
+        return;
+      }
+      const now = actor.getSnapshot();
+      if (
+        !now.matches("conversation") ||
+        now.context.assignment?.id !== assignment?.id ||
+        now.context.contextEpoch !== context.contextEpoch
+      )
+        return;
+      const words = now.context.candidate?.text ?? "";
+      if (!local && words !== context.candidate?.text) {
+        failure(
+          new ClarosApiError(
+            {
+              code: "assignment_version_conflict",
+              message: "Your draft changed.",
+              recoverable: true,
+            },
+            409,
+          ),
+        );
+        return;
+      }
+      persistedCandidateRef.current = null;
+      setSaveFailed(undefined);
+      setUndo(undefined);
+      actor.send({
+        type: "RELOAD_DRAFTS",
+        assignment: incoming.assignment,
+        confirmedAnswers: incoming.confirmedAnswers,
+        questionSetup: context.questionSetup ?? undefined,
+        activeQuestionIndex: context.activeQuestionIndex,
+        candidate:
+          incoming.drafts.find((d) => d.questionId === question.id) ?? null,
+        drafts: incoming.drafts,
+      });
+      if (local) actor.send({ type: "CANDIDATE_CHANGED", value: words });
+      setInputFocus({ key: messageKey, field: "focus_answer" });
+      setComparison(undefined);
+    } finally {
+      mutationPendingRef.current = false;
+    }
+  };
+  const [saveFailed, setSaveFailed] = useState<string>();
+  const [retrySave, setRetrySave] = useState(0);
+  const saveSettledDraft = useEffectEvent(async () => {
+    if (
+      !answering ||
+      !activeDraft?.dirty ||
+      !activeDraft.text.trim() ||
+      !session ||
+      tutor.stale ||
+      tutor.partial ||
+      tutor.restricted ||
+      endRequested
+    )
+      return;
+    if (
+      mutationPendingRef.current ||
+      pendingSave.current ||
+      pendingClear.current ||
+      session.busy ||
+      session.reconciling
+    ) {
+      setRetrySave((n) => n + 1);
+      return;
+    }
+    const save = persistCurrentCandidate();
+    pendingSave.current = save;
+    try {
+      await save;
+      setSaveFailed(undefined);
+    } catch (error) {
+      if (!isAbortError(error)) {
+        setSaveFailed(messageKey);
+        failure(error);
+      }
+    } finally {
+      if (pendingSave.current === save) pendingSave.current = null;
+    }
+  });
+  useEffect(() => {
+    if (
+      !answering ||
+      !session ||
+      tutor.stale ||
+      tutor.partial ||
+      !activeDraft?.dirty ||
+      !activeDraft.text.trim()
+    )
+      return;
+    const timer = window.setTimeout(() => void saveSettledDraft(), 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    answering,
+    session,
+    tutor.stale,
+    tutor.partial,
+    activeDraft,
+    retrySave,
+    messageKey,
+  ]);
+  useEffect(() => {
+    if (
+      !session ||
+      !Object.values(context.drafts).some(
+        (d) => d.dirty && (d.text.trim() || d.acknowledgedCandidate),
+      )
+    )
+      return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [context.drafts, session]);
   const requestRephrase = async () => {
     if (!usesRealApi) {
       actor.send({ type: "REQUEST_REPHRASE" });
@@ -971,6 +1159,30 @@ export default function WorkspaceShell({
         status: "accepted",
         message: "Exact review is ready. The answer is not approved yet.",
       };
+    }
+    if (tutor.stale)
+      return {
+        status: "failed",
+        message: "Resolve the changes in this worksheet before review.",
+      };
+    if (pendingSave.current) {
+      try {
+        await pendingSave.current;
+      } catch (error) {
+        if (!isAbortError(error))
+          return {
+            status: "failed",
+            message: "Check your draft before reviewing.",
+          };
+      }
+      if (
+        !actor.getSnapshot().matches("conversation") ||
+        actor.getSnapshot().context.contextEpoch !== context.contextEpoch
+      )
+        return {
+          status: "superseded",
+          message: "The active question changed.",
+        };
     }
     if (mutationPendingRef.current) {
       return {
@@ -1039,10 +1251,13 @@ export default function WorkspaceShell({
             "The draft or active question changed before review completed.",
         };
       }
-      actor.send({
-        type: "REQUEST_FAILED",
-        error: toRecoverableError(error),
-      });
+      if (error instanceof ClarosApiError && error.status === 409)
+        tutor.failure(error);
+      else
+        actor.send({
+          type: "REQUEST_FAILED",
+          error: toRecoverableError(error),
+        });
       return {
         status: "failed",
         message: "The application could not open exact review.",
@@ -1302,6 +1517,7 @@ export default function WorkspaceShell({
   };
 
   const exportAssignment = async () => {
+    if (pendingSave.current) await pendingSave.current.catch(() => {});
     if (
       usesRealApi &&
       (mutationPendingRef.current ||
@@ -1446,7 +1662,7 @@ export default function WorkspaceShell({
       !question ||
       !tutor.session ||
       !text.trim() ||
-      (mutationPendingRef.current && !(transcript && pendingSave.current)) ||
+      (mutationPendingRef.current && !pendingSave.current) ||
       tutor.stale ||
       tutor.restricted ||
       tutor.paused
@@ -1484,17 +1700,26 @@ export default function WorkspaceShell({
         : tutor.liveDelivery(
             () => valid() && playback === tutor.playbackGeneration(),
           );
+    let optimisticId: string | undefined;
+    const appendTurn = () => {
+      actor.send({
+        type: "GUIDED_STUDENT_TURN",
+        text,
+        input: voice ? "voice" : "typed",
+      });
+      optimisticId = actor.getSnapshot().context.guidedTurns.at(-1)?.id;
+    };
     let handedOff = false;
     try {
       // A completed utterance stays visible even when a correction interrupts
       // the pending save. Only the current turn enters the server history.
-      if (transcript !== undefined)
-        actor.send({ type: "GUIDED_STUDENT_TURN", text, input: "voice" });
+      if (transcript !== undefined) appendTurn();
       if (tutor.session.reconciling) {
         await tutor.session.reconciling;
         if (!canSubmit()) return;
       }
       if (pendingSave.current) {
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "thinking" });
         await pendingSave.current.catch((error) => {
           if (!isAbortError(error)) throw error;
         });
@@ -1521,12 +1746,7 @@ export default function WorkspaceShell({
         }
         if (!canSubmit()) return;
       }
-      if (transcript === undefined)
-        actor.send({
-          type: "GUIDED_STUDENT_TURN",
-          text,
-          input: voice ? "voice" : "typed",
-        });
+      if (transcript === undefined) appendTurn();
       if (!rephrase && transcript === undefined) {
         setGuidedDraft((value) => (value === text ? "" : value));
         tutor.setHeard(undefined);
@@ -1615,6 +1835,11 @@ export default function WorkspaceShell({
       } else if (result.action === "rephrase") {
         showComparison(result);
         return;
+      } else if (
+        result.action === "focus_message" ||
+        result.action === "focus_answer"
+      ) {
+        setInputFocus({ key: messageKey, field: result.action });
       } else if (result.action === "stop") {
         tutor.closeMic();
         tutor.setPaused(true);
@@ -1633,6 +1858,8 @@ export default function WorkspaceShell({
       }
     } catch (error) {
       if (!valid()) return;
+      if (optimisticId)
+        actor.send({ type: "STUDENT_TURN_FAILED", id: optimisticId });
       if (!rephrase) setGuidedDraft((value) => value || text);
       if (!isAbortError(error)) {
         actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
@@ -1847,6 +2074,25 @@ export default function WorkspaceShell({
     }
     if (!assignment || !question) return null;
 
+    const readQuestion = (
+      <Button
+        color="link-color"
+        aria-label="Read question"
+        iconLeading={Volume2}
+        onPress={() =>
+          void tutor.speak(
+            "From the worksheet. " +
+              question.prompt +
+              " " +
+              question.instruction,
+          )
+        }
+      >
+        <span>
+          Read<span className="action-detail"> question</span>
+        </span>
+      </Button>
+    );
     if (snapshot.matches("conversation")) {
       return (
         <>
@@ -1854,7 +2100,7 @@ export default function WorkspaceShell({
             question={question}
             totalQuestions={assignment.questions.length}
             turns={questionTurns}
-            sourceAction={viewOriginal}
+            sourceAction={readQuestion}
             readback={
               <ReadbackOptions
                 key={question.id}
@@ -1871,6 +2117,30 @@ export default function WorkspaceShell({
                 }
                 answer={context.candidate?.text}
               />
+            }
+            inputFocus={inputFocus?.key === messageKey ? inputFocus : undefined}
+            canRewrite={
+              usesRealApi ? tutor.status?.generation_available === true : true
+            }
+            draftState={
+              session && activeDraft?.dirty
+                ? saveFailed === messageKey || tutor.stale
+                  ? "unsaved"
+                  : "saving"
+                : activeDraft?.acknowledgedCandidate
+                  ? "saved"
+                  : undefined
+            }
+            onRetrySave={
+              !tutor.stale
+                ? () => {
+                    setSaveFailed(undefined);
+                    setRetrySave((n) => n + 1);
+                  }
+                : undefined
+            }
+            onReadDraft={() =>
+              void tutor.speak("Draft. " + context.candidate?.text)
             }
             voiceAvailable={tutor.status?.voice_available}
             onPause={tutor.micControls.onPause}
@@ -1959,6 +2229,7 @@ export default function WorkspaceShell({
             }}
             onSendMessage={() => void sendGuidedTurn()}
             onCandidateChange={(value) => {
+              setSaveFailed(undefined);
               setUndo(undefined);
               tutor.cancel();
               actor.send({ type: "CANDIDATE_CHANGED", value });
@@ -2102,7 +2373,7 @@ export default function WorkspaceShell({
             question={question}
             totalQuestions={assignment.questions.length}
             turns={questionTurns}
-            sourceAction={viewOriginal}
+            sourceAction={readQuestion}
             readback={
               <ReadbackOptions
                 key={question.id}
@@ -2186,7 +2457,7 @@ export default function WorkspaceShell({
             question={question}
             totalQuestions={assignment.questions.length}
             turns={questionTurns}
-            sourceAction={viewOriginal}
+            sourceAction={readQuestion}
             readback={
               <ReadbackOptions
                 key={question.id}
@@ -2303,12 +2574,12 @@ export default function WorkspaceShell({
           : `Question ${question?.index ?? 1} of ${assignment.questions.length}`;
 
   return (
-    <main className="v2-app-shell" data-answering={answering || undefined}>
+    <main
+      className="v2-app-shell"
+      data-answering={conversationIsVisible || undefined}
+    >
       <header className="v2-topbar">
         <Brand />
-        <span className="v2-topbar-title" title={assignment?.title}>
-          {assignment?.title}
-        </span>
         <span className="v2-topbar-progress" role="status">
           {progress}
           {question && conversationIsVisible && assignment ? (
@@ -2360,12 +2631,59 @@ export default function WorkspaceShell({
           <div
             className={`v2-task-inner${usesWideTask ? " v2-task-inner--wide" : ""}`}
           >
+            {assignment && !isQuestionSetup && (
+              <section
+                className="worksheet-identity"
+                aria-label="Worksheet details"
+              >
+                <div>
+                  <span>Name of worksheet</span>
+                  <strong title={assignment.title}>
+                    {assignment.title.replace(/[_-]+/gu, " ")}
+                  </strong>
+                </div>
+                {!showsSourcePane &&
+                  !snapshot.matches("questionChoice") &&
+                  viewOriginal}
+              </section>
+            )}
             {tutor.notice ? (
               <p role="status" className="mb-2 text-sm">
                 {tutor.notice}
               </p>
             ) : null}
-            {tutor.stale ? (
+            {tutor.stale && answering && activeDraft?.dirty ? (
+              <section
+                className="draft-conflict"
+                aria-label="Resolve draft conflict"
+              >
+                {incoming ? (
+                  <>
+                    <strong>Saved on the worksheet</strong>
+                    <p>{savedWords ?? "No saved answer yet."}</p>
+                    <strong>In this tab</strong>
+                    <p>{activeDraft.text || "Empty draft"}</p>
+                    <Button onPress={() => void resolveDraft(true)}>
+                      Keep my draft
+                    </Button>
+                    <Button
+                      color="secondary"
+                      onPress={() => void resolveDraft(false)}
+                    >
+                      Use saved version
+                    </Button>
+                    <p>
+                      Approved wording stays in place until you review and
+                      approve a change.
+                    </p>
+                  </>
+                ) : (
+                  <Button onPress={() => void compareDrafts()}>
+                    Compare drafts
+                  </Button>
+                )}
+              </section>
+            ) : tutor.stale ? (
               <Button color="secondary" onPress={() => void tutor.reclaim()}>
                 Reclaim this tab
               </Button>
@@ -2426,14 +2744,6 @@ export default function WorkspaceShell({
                 {context.error.message}
               </StatusNotice>
             ) : null}
-            {assignment &&
-            question &&
-            !showsSourcePane &&
-            !usesWideTask &&
-            !snapshot.matches("questionChoice") &&
-            !conversationIsVisible
-              ? viewOriginal
-              : null}
             {showsSourcePane ? (
               <div className="v2-mobile-document-action">
                 <Button
@@ -2462,9 +2772,9 @@ export default function WorkspaceShell({
                     : "Worksheet preview"}
                 </strong>
                 <span>
-                  {activeAnswer?.placement === "appendix"
+                  {previewAnswer?.placement === "appendix"
                     ? "Answer on an attached page"
-                    : activeAnswer && !showsCompletedPreview
+                    : previewAnswer && !showsCompletedPreview
                       ? "Answer approved · original page shown"
                       : "Focused on the current question"}
                 </span>
@@ -2487,12 +2797,23 @@ export default function WorkspaceShell({
             >
               <DocumentCrop
                 contextUrl={
-                  usesRealApi && assignment && question
-                    ? `/api/v2/assignments/${encodeURIComponent(assignment.id)}/pages/${question.pageNumber}/context?question_id=${encodeURIComponent(question.id)}${showsCompletedPreview ? "&preview=confirmed" : ""}`
-                    : `/api/v2/fixtures/biology/page-context?question_id=${encodeURIComponent(question?.id ?? "q_01")}${showsCompletedPreview ? "&preview=confirmed" : ""}`
+                  usesRealApi && assignment && previewQuestion
+                    ? `/api/v2/assignments/${encodeURIComponent(assignment.id)}/pages/${previewQuestion.pageNumber}/context?question_id=${encodeURIComponent(previewQuestion.id)}${showsCompletedPreview ? "&preview=confirmed" : ""}`
+                    : `/api/v2/fixtures/biology/page-context?question_id=${encodeURIComponent(previewQuestion?.id ?? "q_01")}${showsCompletedPreview ? "&preview=confirmed" : ""}`
                 }
               />
             </Suspense>
+            {showsCompletedPreview &&
+              previewAnswer?.placement === "appendix" && (
+                <section className="mt-4 rounded-lg border border-[var(--claros-line)] bg-white p-4">
+                  <h2 className="text-sm font-semibold">
+                    Approved answer · Question {previewQuestion?.index}
+                  </h2>
+                  <p className="mt-2 whitespace-pre-wrap break-words">
+                    {previewAnswer.text}
+                  </p>
+                </section>
+              )}
           </aside>
         ) : null}
       </div>

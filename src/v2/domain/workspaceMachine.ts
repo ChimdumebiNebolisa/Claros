@@ -86,7 +86,7 @@ export type QuestionDraft = {
 export type WorkspaceEvent =
   | { type: "START_ANALYSIS" }
   | {
-      type: "ANALYSIS_READY";
+      type: "ANALYSIS_READY" | "RELOAD_DRAFTS";
       assignment?: Assignment;
       questionSetup?: QuestionSetup;
       confirmedAnswers?: Readonly<Record<string, ConfirmedAnswer>>;
@@ -150,6 +150,7 @@ export type WorkspaceEvent =
       sourceTurnId?: string;
       sessionId?: string;
     }
+  | { type: "STUDENT_TURN_FAILED"; id: string }
   | { type: "GUIDED_READY_TO_ANSWER" }
   | { type: "REQUEST_REPHRASE" }
   | {
@@ -574,7 +575,8 @@ export const workspaceMachine = setup({
     ),
     clearForAnalysis: assign(() => createInitialWorkspaceContext()),
     setAnalysisReady: assign(({ event }) =>
-      event.type === "ANALYSIS_READY" && event.assignment
+      (event.type === "ANALYSIS_READY" || event.type === "RELOAD_DRAFTS") &&
+      event.assignment
         ? {
             assignment: event.assignment,
             questionSetup: event.questionSetup ?? null,
@@ -750,12 +752,6 @@ export const workspaceMachine = setup({
         originalCandidate: null,
         rephraseId: null,
         error: null,
-        voiceState:
-          context.captureState === "active"
-            ? ("listening" as const)
-            : context.captureState === "suspended"
-              ? ("paused" as const)
-              : ("captured" as const),
       };
     }),
     acknowledgeDraftClear: assign(({ context, event }) => {
@@ -1348,6 +1344,29 @@ export const workspaceMachine = setup({
         VOICE_SPEAKING: { actions: "setVoiceSpeaking" },
         GUIDED_STUDENT_TURN: {
           actions: ["appendStudentTurn", "setVoiceThinking"],
+        },
+        RELOAD_DRAFTS: {
+          guard: ({ context, event }) =>
+            !!event.assignment &&
+            event.assignment.id === context.assignment?.id &&
+            event.assignment.version >= context.assignment.version,
+          actions: [
+            "setAnalysisReady",
+            assign(({ context }) => ({
+              contextEpoch: context.contextEpoch + 1,
+              suggestion: null,
+              review: null,
+              rephraseId: null,
+              originalCandidate: null,
+            })),
+          ],
+        },
+        STUDENT_TURN_FAILED: {
+          actions: assign(({ context, event }) => ({
+            guidedTurns: context.guidedTurns.filter(
+              (turn) => turn.id !== event.id,
+            ),
+          })),
         },
         GUIDED_REPLY: { actions: "appendClarosTurn" },
         CANDIDATE_CHANGED: { actions: "updateCandidate" },

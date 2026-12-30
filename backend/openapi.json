@@ -2524,6 +2524,8 @@
               "review",
               "navigate",
               "stop",
+              "focus_answer",
+              "focus_message",
               "readback"
             ],
             "title": "Action",

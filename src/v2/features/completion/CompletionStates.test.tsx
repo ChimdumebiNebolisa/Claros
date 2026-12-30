@@ -138,9 +138,7 @@ describe("Gate 2 completion states", () => {
     ).toBeVisible();
     expect(screen.getAllByText("Unanswered")).toHaveLength(2);
 
-    await user.click(
-      screen.getByRole("button", { name: "Download completed PDF" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Create PDF" }));
     expect(onExport).toHaveBeenCalledOnce();
   });
 

@@ -468,6 +468,7 @@ export function WorksheetReview({
       <ol className={styles.questionList} aria-label="Worksheet questions">
         {assignment.questions.map((question) => {
           const answer = confirmedAnswers[question.id];
+          const draft = drafts?.[question.id]?.text;
           return (
             <li key={question.id} className={styles.questionRow}>
               <div className={styles.questionNumber} aria-hidden="true">
@@ -479,7 +480,11 @@ export function WorksheetReview({
                   <span
                     className={`${styles.stateLabel} ${answer ? styles.stateAnswered : styles.stateUnanswered}`}
                   >
-                    {answer ? "Answered" : "Unanswered"}
+                    {answer
+                      ? "Answered"
+                      : draft?.trim()
+                        ? "Draft · excluded"
+                        : "Unanswered"}
                   </span>
                 </div>
                 {answer ? (
@@ -526,6 +531,8 @@ export function WorksheetReview({
                       </span>
                     </div>
                   </>
+                ) : draft?.trim() ? (
+                  <p className={styles.answerPreview}>{draft}</p>
                 ) : (
                   <p className={styles.unansweredCopy}>
                     No answer has been approved for this question.
@@ -548,7 +555,7 @@ export function WorksheetReview({
                       className={styles.rowControl}
                       onPress={() => onGoToQuestion(question.id)}
                     >
-                      Answer question
+                      {draft?.trim() ? "Review draft" : "Answer question"}
                     </Button>
                   )}
                 </div>
@@ -573,7 +580,7 @@ export function WorksheetReview({
           showTextWhileLoading
           onPress={onExport}
         >
-          Download completed PDF
+          Create PDF
         </Button>
       </div>
     </section>

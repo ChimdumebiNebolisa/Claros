@@ -30,24 +30,26 @@ export function QuestionHeader({
       ? [instruction, trailingDirection].filter(Boolean).join("\n")
       : instruction;
   return (
-    <header className="border-b border-[var(--claros-line)] pb-3">
+    <header className="question-heading border-b border-[var(--claros-line)] pb-3">
       {sourceAction ? null : (
         <p className="m-0 text-sm font-semibold text-[var(--claros-blue-dark)]">
           Question {question.index} of {totalQuestions}
         </p>
       )}
-      <Heading
-        className="break-words text-xl font-semibold leading-tight tracking-[-0.02em] text-[var(--claros-ink)] sm:text-2xl"
-        tabIndex={-1}
-      >
-        {stem}
-      </Heading>
+      <div className="question-row">
+        <Heading
+          className="break-words text-xl font-semibold leading-tight tracking-[-0.02em] text-[var(--claros-ink)] sm:text-2xl"
+          tabIndex={-1}
+        >
+          {stem}
+        </Heading>
+        {sourceAction}
+      </div>
       {directions ? (
         <p className="mt-3 max-w-[720px] whitespace-pre-line break-words text-[15px] leading-6 text-[var(--claros-muted)]">
           {directions}
         </p>
       ) : null}
-      {sourceAction ? <div className="mt-2">{sourceAction}</div> : null}
     </header>
   );
 }

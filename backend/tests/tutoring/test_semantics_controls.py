@@ -60,8 +60,12 @@ def context(*words, modality="typed", uncertain=False, **kwargs):
 def test_contact_recognizes_channel_without_inventing_mic_health(text):
     typed = deterministic(context(text))
     voice = deterministic(context(text, modality="voice_final"))
-    assert "typed" in typed.released_text and "test your microphone" in typed.released_text
-    assert "transcript" in voice.released_text
+    if "there" in text:
+        assert typed.released_text == voice.released_text == "I'm here. Take your time."
+    else:
+        assert "see your message" in typed.released_text and "mic" in typed.released_text
+        assert "heard" in voice.released_text
+    assert "transcript" not in voice.released_text
     assert all(
         d.action == "respond" and d.candidate is None and not d.academic for d in (typed, voice)
     )
@@ -377,7 +381,7 @@ async def test_backchannel_after_teaching_never_endorses_or_accepts_a_draft(word
 
 def test_contact_and_repair_examples_do_not_mutate_or_certify_correctness():
     for word in ("Hallo?", "Hey there."):
-        assert deterministic(context(word)).released_text.startswith("Hi,")
+        assert deterministic(context(word)).released_text.startswith("Hi!")
     repair = deterministic(context("Jesus man, you are shit", draft="Mine."))
     assert repair.status == "clarify" and "pause" in repair.released_text
     assert not repair.academic and not repair.candidate
@@ -429,7 +433,7 @@ def test_isolated_voice_fragment_after_frustration_requests_repair_without_overr
 
 
 @pytest.mark.parametrize(
-    "channel,receipt", [("typed", "typed message"), ("voice_final", "transcript")]
+    "channel,receipt", [("typed", "I saw your message"), ("voice_final", "I heard you")]
 )
 def test_missed_message_receipt_is_truthful_scoped_and_private(channel, receipt):
     ctx = context("Private thought", "Didn't you hear what I said?", modality=channel)
@@ -446,3 +450,18 @@ def test_missed_message_receipt_is_truthful_scoped_and_private(channel, receipt)
     )
     assert deterministic(context("I will skip for now.")).action == "navigate"
     assert deterministic(context("I will skip for now. Is that sensible?")) is None
+
+
+@pytest.mark.parametrize("greeting", ["Hello,", "Hello.", "Hey!", "Hi…", "Good evening"])
+def test_greetings_never_become_quotes(greeting):
+    assert deterministic(context(greeting, modality="voice_final")).action == "respond"
+    decision = deterministic(context(greeting, "That is my answer.", modality="voice_final"))
+    assert decision.candidate is None and decision.status == "clarify"
+    assert "What would you like your answer to say?" in decision.released_text
+
+
+def test_writing_is_distinct_from_pausing():
+    for text in ("I want to write it myself.", "I can type my answer myself"):
+        assert deterministic(context(text, draft="Earlier.")).action == "focus_answer"
+    assert deterministic(context("I\u2019ll type instead.")).action == "focus_message"
+    assert deterministic(context("Pause.")).action == "stop"

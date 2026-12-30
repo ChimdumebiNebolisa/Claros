@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, PencilLine, Send } from "lucide-react";
+import { History, ChevronRight, PencilLine, Send, Volume2 } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
@@ -23,6 +23,11 @@ import {
 export type ConversationWorkspaceProps = {
   question: Question;
   totalQuestions: number;
+  inputFocus?: { field: "focus_answer" | "focus_message" };
+  canRewrite?: boolean;
+  draftState?: "saving" | "saved" | "unsaved";
+  onRetrySave?: () => void;
+  onReadDraft?: () => void;
   turns: readonly ConversationTurnType[];
   message: string;
   candidateText: string;
@@ -80,9 +85,27 @@ function ConversationTranscript({
   turns: readonly ConversationTurnType[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const region = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [unread, setUnread] = useState(false);
+  const latest = turns.at(-1)?.id;
+  function jumpToLatest() {
+    const el = region.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    follow.current = true;
+    setUnread(false);
+  }
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    if (follow.current) jumpToLatest();
+    else setUnread(true);
+  }, [expanded, latest]);
   return (
     <details
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
+      onToggle={(event) => {
+        follow.current = true;
+        setExpanded(event.currentTarget.open);
+      }}
       className={
         centered ? "answer-history" : "mt-2 text-sm text-[var(--claros-muted)]"
       }
@@ -90,8 +113,13 @@ function ConversationTranscript({
       <summary className="min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-[var(--claros-blue)]">
         {centered ? (
           <>
-            <ChevronDown size={15} aria-hidden="true" />
-            {expanded ? "Hide" : "Show"} conversation transcript
+            <History size={16} aria-hidden="true" />
+            <span className="sr-only">
+              {expanded ? "Hide" : "Show"} conversation transcript
+            </span>
+            <span aria-hidden="true">
+              {expanded ? "Close history" : "History"}
+            </span>
           </>
         ) : (
           "Conversation transcript"
@@ -99,6 +127,13 @@ function ConversationTranscript({
       </summary>
       {expanded ? (
         <div
+          ref={region}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            follow.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+            if (follow.current) setUnread(false);
+          }}
           role="region"
           aria-label="Conversation transcript"
           tabIndex={0}
@@ -112,6 +147,11 @@ function ConversationTranscript({
           </ol>
         </div>
       ) : null}
+      {expanded && unread && (
+        <Button color="link-color" onPress={jumpToLatest}>
+          Jump to latest
+        </Button>
+      )}
     </details>
   );
 }
@@ -124,6 +164,11 @@ export function ConversationWorkspace({
   message,
   candidateText,
   voiceState,
+  inputFocus,
+  canRewrite = true,
+  draftState,
+  onReadDraft,
+  onRetrySave,
   onCancelPlayback,
   voiceAvailable = true,
   captureState,
@@ -154,7 +199,19 @@ export function ConversationWorkspace({
   const candidateId = useId();
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const [typing, setTyping] = useState(false);
+  const answerRef = useRef<HTMLTextAreaElement>(null);
+  const [lastFocus, setLastFocus] = useState(inputFocus);
+  if (inputFocus !== lastFocus) {
+    setLastFocus(inputFocus);
+    if (inputFocus) setTyping(inputFocus.field === "focus_message");
+  }
   const showMessage = typing || Boolean(message);
+  useLayoutEffect(() => {
+    if (inputFocus?.field === "focus_answer") answerRef.current?.focus();
+    if (inputFocus?.field === "focus_message") {
+      messageRef.current?.focus();
+    }
+  }, [inputFocus]);
   useLayoutEffect(() => {
     if (typing) messageRef.current?.focus();
   }, [typing]);
@@ -168,8 +225,9 @@ export function ConversationWorkspace({
             captureState === "active"
               ? "You can keep talking."
               : "Checking this turn.",
-          permission: "Allow microphone access or keep typing.",
-          captured: "Check your words before sending.",
+          permission: "Choose Allow in your browser to start talking.",
+          connecting: "You can type while I connect.",
+          captured: "Edit your message or send it when you’re ready.",
           paused: "Resume when you’re ready.",
           disconnected: "Retry voice or keep typing.",
           microphone_unavailable: "Retry voice or keep typing.",
@@ -177,7 +235,7 @@ export function ConversationWorkspace({
           transcribing: "Turning your speech into text.",
           interrupted: "You can continue when ready.",
           speaking: "Interrupt at any time.",
-          ready: "Say your answer or ask for help with this question.",
+          ready: "Tell me your answer, or we can work it out together.",
         }[voiceState];
   const hasMessage = /\S/u.test(message);
   const hasCandidate = /\S/u.test(candidateText);
@@ -188,7 +246,7 @@ export function ConversationWorkspace({
   if (reviewContent) {
     return (
       <section
-        className="grid w-full min-w-0 grid-cols-1 gap-5"
+        className="answer-column answer-review"
         aria-label="Conversation workspace"
       >
         <QuestionHeader
@@ -240,10 +298,24 @@ export function ConversationWorkspace({
                   aria-label="Conversation with Claros"
                 >
                   <p
+                    className={
+                      latestReply &&
+                      (voiceState === "ready" || voiceState === "listening")
+                        ? "answer-latest"
+                        : undefined
+                    }
                     aria-live={announceTutor ? "polite" : "off"}
                     aria-atomic="true"
                   >
-                    {voiceState === "thinking" && captureState !== "suspended"
+                    {[
+                      "connecting",
+                      "permission",
+                      "disconnected",
+                      "microphone_unavailable",
+                      "unavailable",
+                      "captured",
+                    ].includes(voiceState) ||
+                    (voiceState === "thinking" && captureState !== "suspended")
                       ? captionHint
                       : (latestReply?.text ?? captionHint)}
                   </p>
@@ -308,18 +380,30 @@ export function ConversationWorkspace({
           </section>
           {additionalControls}
           <section className="answer-editor" aria-label="Your answer">
-            <label
-              htmlFor={candidateId}
-              className="text-base font-semibold text-[var(--claros-ink)]"
-            >
-              Your answer
-            </label>
+            <div className="answer-label">
+              <label
+                htmlFor={candidateId}
+                className="text-base font-semibold text-[var(--claros-ink)]"
+              >
+                Your answer
+              </label>
+              {hasCandidate && onReadDraft && (
+                <Button
+                  color="link-color"
+                  iconLeading={Volume2}
+                  onPress={onReadDraft}
+                >
+                  Read draft
+                </Button>
+              )}
+            </div>
             <p id={candidateHelpId} className="sr-only">
               Edit your answer here. Review its exact wording before adding it
               to the worksheet.
             </p>
             <Textarea
               id={candidateId}
+              textAreaRef={answerRef}
               autoComplete="off"
               aria-describedby={candidateHelpId}
               value={candidateText}
@@ -329,20 +413,37 @@ export function ConversationWorkspace({
               className="mt-2 min-h-11 bg-white text-base placeholder:text-[var(--claros-muted)]"
             />
             <div className="answer-actions">
-              <span>
-                {voiceAvailable
-                  ? "Edit or continue speaking."
-                  : "Edit your answer here."}
+              <span aria-live="polite">
+                {draftState === "unsaved"
+                  ? "Unsaved changes"
+                  : draftState === "saving"
+                    ? "Saving…"
+                    : draftState === "saved"
+                      ? "Draft saved"
+                      : hasCandidate
+                        ? "Ready for review"
+                        : "Only words you approve go into the PDF."}
               </span>
+              {draftState === "unsaved" && onRetrySave && (
+                <Button color="link-color" onPress={onRetrySave}>
+                  Retry save
+                </Button>
+              )}
               {hasCandidate && (
                 <>
-                  <Button
-                    color="secondary"
-                    iconLeading={PencilLine}
-                    onPress={onMakeClearer}
-                  >
-                    Make it clearer
-                  </Button>
+                  {canRewrite ? (
+                    <Button
+                      color="secondary"
+                      iconLeading={PencilLine}
+                      onPress={onMakeClearer}
+                    >
+                      Make it clearer
+                    </Button>
+                  ) : (
+                    <span className="rewrite-off">
+                      Rewriting unavailable. You can still edit.
+                    </span>
+                  )}
                   <Button
                     color="primary"
                     iconTrailing={ChevronRight}
@@ -359,12 +460,14 @@ export function ConversationWorkspace({
             <details>
               <summary>Voice and privacy</summary>
               <p>
-                OpenAI may process messages, worksheet details and drafts for
-                help, and audio for transcription. This tab keeps your
-                transcript in memory. Claros saves answers and academic guidance
-                with the worksheet. After you start speaking, pause for a reply.
-                The microphone stays on until you stop it. Claros uses an
-                AI-generated voice.
+                OpenAI may process speech, messages, drafts and worksheet
+                details. Your conversation stays in this tab. Claros saves
+                drafts, approved answers and academic guidance with the
+                worksheet.
+              </p>
+              <p>
+                Pause for a reply. Mute silences replies only. Use Stop to turn
+                off the microphone.
               </p>
             </details>
           </div>

@@ -17,6 +17,7 @@ export type AnswerPath = "conversation" | "direct" | "guided";
 export type PlacementKind = "inline" | "appendix";
 export type VoiceState =
   | "permission"
+  | "connecting"
   | "paused"
   | "unavailable"
   | "ready"

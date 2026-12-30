@@ -815,7 +815,7 @@ async def test_conversation_repair_uses_same_question_and_distinct_intent():
     assert decision.status == "clarify" and not decision.candidate
     different = previous.model_copy(update={"question_id": "q2"})
     assert (await decide(context(words, history=(different,)))).status == "recovery"
-    assert (await decide(context("I can do this on my own."))).action == "stop"
+    assert (await decide(context("I can do this on my own."))).action == "focus_answer"
     frustrated = await decide(context("This is frustrating!"))
     assert frustrated.status == "clarify" and frustrated.action == "respond"
 
@@ -1239,7 +1239,7 @@ async def test_unavailable_evidence_and_omitted_word_repair_keep_actual_contribu
     assert set(fake.data(0)["checks"]) >= {"cited_material_unavailable", "explanation_attempt"}
     assert fake.data(1)["repair"] == ["use_verified_spans_exactly_or_omit_the_quote"]
     assert fake.data(2)["checks"] == fake.data(0)["checks"]
-    assert (await decide(context("Actually I have my own sentence now."))).action == "stop"
+    assert (await decide(context("Actually I have my own sentence now."))).action == "focus_answer"
 
 
 @pytest.mark.parametrize(

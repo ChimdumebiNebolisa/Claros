@@ -1286,6 +1286,8 @@ export interface components {
         | "review"
         | "navigate"
         | "stop"
+        | "focus_answer"
+        | "focus_message"
         | "readback";
       /** Assignment Version */
       assignment_version: number;

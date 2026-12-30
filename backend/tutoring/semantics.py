@@ -90,6 +90,8 @@ class Decision(_Record):
         "review",
         "navigate",
         "stop",
+        "focus_answer",
+        "focus_message",
         "readback",
     ] = "respond"
     candidate: str | None = None
@@ -234,21 +236,24 @@ _END = re.compile(
     r"that(?:['\u2019]s| is) my answer)[.!]?",
     re.I | re.S,
 )
+_GREETING = re.compile(
+    r"(?:hi|h[ae]llo|hey|hey there|good (?:morning|afternoon|evening))"
+    r"(?:[,! ]+how are you)?[,.?!…]*",
+    re.I,
+)
 _CONTACT = re.compile(
     _POLITE + r"(?:(?:hello|hey|hi)[,.\s]+)?"
     r"(?:(?:can|do|did|could) you (?:still )?(?:hear|read|see|get|receive) "
     r"(?:me|this|that|my (?:voice|message|audio|words|mic(?:rophone)?))"
     r"|(?:is|was) (?:my |the )?(?:audio|mic(?:rophone)?|sound|voice|message) "
     r"(?:working|on|coming through|clear)|am i (?:audible|coming through)|"
-    r"are you (?:still )?there|(?:mic|sound|audio) (?:check|test))(?: now)?[?.!]*",
+    r"are you (?:still )?there|(?:mic|sound|audio) (?:check|test))(?: now)?[,?.!]*",
     re.I,
 )
 
 
 def _previous(ctx: Context) -> Decision:
-    missing = _clarify(
-        "I can't reliably identify those words. Select them or enter the wording in Your answer."
-    )
+    missing = _clarify("Which words would you like to use? You can say them or type them here.")
     if len(ctx.learners) < 2:
         return missing
     event, current = ctx.learners[-2:]
@@ -262,6 +267,8 @@ def _previous(ctx: Context) -> Decision:
     text = event.text.strip()
     if ctx.draft and re.fullmatch(r"keep my (?:words|answer)[.!]?", current.text, re.I):
         return Decision(action="review", released_text="Review your draft when you're ready.")
+    if _GREETING.fullmatch(text):
+        return _clarify("We just said hello. What would you like your answer to say?")
     if (
         text.endswith("?")
         or _CONTACT.fullmatch(text)
@@ -622,27 +629,32 @@ def deterministic(ctx: Context) -> Decision | None:
         ):
             return Decision(released_text="I'm an AI, so I didn't attend school.")
         if _CONTACT.fullmatch(text):
-            return Decision(
-                released_text=(
-                    "I received a voice transcript. You can go ahead."
-                    if event.modality == "voice_final"
-                    else "I can read your typed message. That doesn't test your microphone."
+            if re.search(r"\bthere\b", text, re.I):
+                return Decision(released_text="I'm here. Take your time.")
+            if event.modality != "voice_final":
+                return Decision(
+                    released_text="I can see your message. Try saying hi to check your mic."
                 )
-            )
-        if re.fullmatch(
-            r"(?:hi|h[ae]llo|hey|hey there|good (?:morning|afternoon))"
-            r"(?:[,! ]+how are you)?[.?!]*",
-            text,
-            re.I,
-        ):
-            return Decision(released_text="Hi, I'm here. What's on your mind?")
+            if re.search(r"\b(?:that|my words)\b", text, re.I):
+                if (
+                    ctx.history_complete
+                    and len(ctx.learners) > 1
+                    and (prior := ctx.learners[-2]).epoch == event.epoch
+                    and prior.question_id == event.question_id
+                    and not prior.uncertain
+                ):
+                    return Decision(released_text="Yes, I got that. Want to keep going?")
+                return _clarify("I heard your question. Which part did you mean?")
+            return Decision(released_text="Yes, I heard you. Take your time.")
+        if _GREETING.fullmatch(text):
+            return Decision(released_text="Hi! I'm here. What's on your mind?")
         if re.fullmatch(
             _POLITE + r"(?:my (?:mic|microphone) is off|i(?:'ll| will) type(?: instead)?|"
             r"(?:type|text) mode)[.!]?",
-            text,
+            text.replace("\u2019", "'"),
             re.I,
         ):
-            return Decision(released_text="You can type here. No microphone needed.")
+            return Decision(action="focus_message", released_text="Sure, you can type here.")
         if re.fullmatch(
             _POLITE + r"(?:that(?:'s| is) not what i said|you (?:misheard|misunderstood) me|"
             r"didn't you hear what i said|you (?:keep )?(?:ignored|ignoring) "
@@ -659,27 +671,25 @@ def deterministic(ctx: Context) -> Decision | None:
                 and re.search(r"\bhear\b", text, re.I)
             ):
                 received = (
-                    "the earlier transcript"
-                    if prior.modality == "voice_final"
-                    else "your earlier typed message"
+                    "I heard you" if prior.modality == "voice_final" else "I saw your message"
                 )
                 return _clarify(
-                    f"I received {received}. Sorry I missed your point. "
-                    "What should I correct? You can repeat just that part."
+                    f"{received}, but I missed your point. Sorry. Which part should I correct?"
                 )
             return _clarify(
                 "I may have misunderstood. Which part did I miss? Your answer hasn't changed."
             )
         if re.fullmatch(
             r"(?:(?:wait|stop|actually)[,!. ]+)?(?:i (?:already )?know (?:it|the answer)[,!. ]+)?"
-            r"(?:i (?:can|want to|will) (?:write|say|do|answer|try) (?:it |this |mine )?"
+            r"(?:i (?:can|want to|will) (?:write|type|say|do|answer|try) "
+            r"(?:it |this |mine |my answer )?"
             r"(?:myself|on my own|now)|i have my own (?:sentence|answer|wording) now)[.?!]*",
             text,
             re.I,
         ):
             return Decision(
-                action="stop",
-                released_text="Go ahead. Your answer is ready for you to type in.",
+                action="focus_answer",
+                released_text="Of course. Take your time. I'm here if you need me.",
             )
         if re.fullmatch(
             r"(?:[\w']+[,!. ]+){0,3}(?:you(?:'re| are) (?:useless|terrible|stupid|shit|awful)|"

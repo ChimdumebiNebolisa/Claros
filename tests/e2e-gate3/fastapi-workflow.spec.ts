@@ -416,7 +416,7 @@ test("built FastAPI app preserves an authenticated partial export across restart
       "1 of 2 answered. Unanswered questions will stay blank.",
     );
 
-    await page.getByRole("button", { name: "Download completed PDF" }).click();
+    await page.getByRole("button", { name: "Create PDF" }).click();
     await expect(
       page.getByRole("heading", {
         level: 1,

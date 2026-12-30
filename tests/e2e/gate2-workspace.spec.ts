@@ -59,7 +59,7 @@ async function sendMessage(page: Page, message: string) {
   await page.getByRole("button", { name: "Send to Claros" }).click();
 }
 
-test("the centered microphone and exact review share the light workspace at 320px", async ({
+test("the compact microphone and exact review share the light workspace at 320px", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 740 });
@@ -77,7 +77,7 @@ test("the centered microphone and exact review share the light workspace at 320p
     "background-color",
     "rgb(255, 255, 255)",
   );
-  const settings = page.getByText("Read aloud and speaking speed", {
+  const settings = page.getByText("Voice settings", {
     exact: true,
   });
   await settings.click();
@@ -145,14 +145,14 @@ test("deterministic Realtime replay preserves capture intent, typed continuity, 
   );
   await page.getByRole("button", { name: "Send to Claros" }).click();
   await expect(page.getByLabel("Conversation with Claros")).toContainText(
-    "voice transcript",
+    "I heard you",
   );
-  await page.getByText("Show conversation transcript").click();
+  await page.locator(".answer-history summary").click();
   await expect(page.getByLabel("Conversation transcript")).toContainText(
     "Can you hear me?",
   );
   await expect(page.getByLabel("Conversation transcript")).toContainText(
-    "voice transcript",
+    "I heard you",
   );
   await expect(
     page.getByRole("button", { name: "Start speaking" }),
@@ -210,7 +210,7 @@ test("refresh retains a confirmed answer and restores the reviewed draft only on
     .filter({ hasText: questionTwo });
   await expect(first).toContainText(confirmed);
   await expect(first).not.toContainText(draft);
-  await second.getByRole("button", { name: "Answer question" }).click();
+  await second.getByRole("button", { name: "Review draft" }).click();
   await expect(editor).toHaveValue(draft);
 });
 
@@ -454,10 +454,13 @@ test("OpenPDF export contains confirmed answers only and preserves the source", 
     "1 of 3 answered. Unanswered questions will stay blank.",
   );
 
-  await page.getByRole("button", { name: "Download completed PDF" }).click();
+  await page.getByRole("button", { name: "Create PDF" }).click();
   await expect(
     page.getByRole("heading", { name: "Your completed PDF is ready" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("complementary", { name: "Worksheet source context" }),
+  ).toContainText(confirmed);
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download completed PDF" }).click();
   const download = await downloadPromise;
@@ -496,9 +499,7 @@ test("mobile review keeps exact wording, visible focus and partial export reacha
     page.getByRole("heading", { name: /Answer added/ }),
   ).toBeFocused();
   await page.getByRole("link", { name: "Review answers" }).click();
-  await expect(
-    page.getByRole("button", { name: "Download completed PDF" }),
-  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Create PDF" })).toBeEnabled();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
@@ -550,7 +551,7 @@ test("C05 C06 RT03 pending revision needs explicit retention and ending access c
     later,
   );
   await page.getByRole("link", { name: "Review answers" }).click();
-  const create = page.getByRole("button", { name: "Download completed PDF" });
+  const create = page.getByRole("button", { name: "Create PDF" });
   await expect(page.getByText(approved, { exact: true })).toBeVisible();
   await expect(page.getByText(later, { exact: true })).toBeVisible();
   await expect(create).toBeDisabled();
@@ -579,4 +580,77 @@ test("C05 C06 RT03 pending revision needs explicit retention and ending access c
     ).status(),
   ).toBe(404);
   await expect(page.getByText(later, { exact: true })).toHaveCount(0);
+});
+
+test("keeps writing independent from pausing, restores edits and handles offline revision", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  const draft = page.getByRole("textbox", { name: "Your answer" });
+  await expect(page.getByText("Name of worksheet")).toBeVisible();
+  await expect(
+    page.getByText("Photosynthesis and plant cells", { exact: true }),
+  ).toBeVisible();
+  await draft.fill("Light helps plants.");
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Make it clearer" }),
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(draft).toHaveValue("Light helps plants.");
+  await sendMessage(page, "I want to write it myself.");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("Light helps plants.");
+  await page.getByRole("button", { name: "Review answer" }).click();
+  await page.getByRole("button", { name: "Change answer" }).click();
+  await draft.fill("Plants use light to make food.");
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(draft).toHaveValue("Plants use light to make food.");
+  await page.setViewportSize({ width: 672, height: 335 });
+  await draft.focus();
+  await expect(
+    page.getByRole("heading", { name: questionOne }),
+  ).toBeInViewport();
+});
+
+test("a rate-limited message can be retried once without swallowing a deliberate repeat", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  await page.route(
+    "**/tutor-turns",
+    (route) =>
+      route.fulfill({
+        status: 429,
+        json: {
+          error: {
+            code: "rate_limit_exceeded",
+            message: "Please wait briefly.",
+            recoverable: true,
+          },
+        },
+      }),
+    { times: 1 },
+  );
+  await sendMessage(page, "Hello,");
+  await expect(page.getByText("Please wait briefly.")).toBeVisible();
+  await page.getByRole("button", { name: "Send to Claros" }).click();
+  await expect(page.getByLabel("Conversation with Claros")).toContainText(
+    "I'm here",
+  );
+  await page.locator(".answer-history summary").click();
+  const rows = page
+    .getByLabel("Conversation transcript")
+    .getByText("Hello,", { exact: true });
+  await expect(rows).toHaveCount(1);
+  await sendMessage(page, "That is my answer.");
+  await expect(page.getByLabel("Conversation transcript")).toContainText(
+    "What would you like your answer to say?",
+  );
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    "",
+  );
+  await sendMessage(page, "Hello,");
+  await expect(rows).toHaveCount(2);
 });

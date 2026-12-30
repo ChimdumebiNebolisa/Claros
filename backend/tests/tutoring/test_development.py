@@ -73,10 +73,10 @@ def test_development_family(row):
             )
     final = trace[-1]
     if key == "01-01":
-        assert "voice transcript" in trace[0]["text"] and not trace[0]["calls"]
+        assert "I heard you" in trace[0]["text"] and not trace[0]["calls"]
         assert trace[4]["status"] == "clarify"
     if key == "01-02":
-        assert "typed" in trace[0]["text"] and not trace[0]["calls"]
+        assert "see your message" in trace[0]["text"] and not trace[0]["calls"]
     if key in {"09-04", "12-01"}:
         assert final["provenance"] == "tutor_origin_known" and final["exposures"] >= 1
     if key == "09-05":

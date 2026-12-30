@@ -99,9 +99,13 @@ export function useTutor(
     if (
       current().captureState === "active" ||
       current().captureState === "suspended" ||
-      ["listening", "permission", "transcribing", "paused"].includes(
-        current().voiceState,
-      )
+      [
+        "listening",
+        "connecting",
+        "permission",
+        "transcribing",
+        "paused",
+      ].includes(current().voiceState)
     ) {
       actor.send({ type: "VOICE_STOP" });
       if (!["thinking", "speaking"].includes(current().voiceState))
@@ -110,7 +114,8 @@ export function useTutor(
   }, [actor, current]);
   useLayoutEffect(() => {
     if (
-      (capture.current || current().voiceState === "permission") &&
+      (capture.current ||
+        ["connecting", "permission"].includes(current().voiceState)) &&
       capture.current?.assignment_version !== assignment?.version
     )
       closeMic();
@@ -154,7 +159,7 @@ export function useTutor(
         setNotice(
           error instanceof UnreconciledTurn
             ? error.message
-            : "This worksheet changed or opened in another tab. Your local words are still here. Reclaim this tab to check the current version.",
+            : "This worksheet changed or opened in another tab. Your words are still here.",
         );
       } else if (error instanceof ClarosApiError && error.status === 429)
         setNotice(error.detail.message);
@@ -329,12 +334,13 @@ export function useTutor(
     context.captureState,
   ]);
 
-  async function reclaim() {
-    if (!session || !q || !assignment) return;
+  async function reclaim(version = assignment?.version) {
+    if (!session || !q || !assignment || version === undefined) return false;
     try {
-      await session.activate(assignment.version, q, true);
+      await session.activate(version, q, true);
       setStale(false);
       setNotice("");
+      return true;
     } catch {
       setNotice(
         "The saved worksheet changed. Copy any unsaved words, then reload to see the latest answers.",
@@ -378,7 +384,27 @@ export function useTutor(
       setSpeechError("Spoken output is muted. Unmute to listen.");
       return;
     }
-    if (!conversational) closeMic();
+    if (!conversational) {
+      // Keep unfinished input editable. Closing invalidates any late final event.
+      if (partial.trim()) {
+        const outcome = handleTranscript(
+          { type: "final", text: partial, uncertain: true, automatic: false },
+          false,
+        );
+        if (outcome === "separate") {
+          setNotice(
+            "Finish your message or stop the mic before reading aloud.",
+          );
+          return;
+        }
+        setHeard(partial);
+        setUncertain(true);
+        setNotice(
+          "I kept your unfinished words below. Check them before sending.",
+        );
+      }
+      closeMic();
+    }
     // Transfer the checked response to the player without aborting its fetch.
     if (delivery?.response) stopSpeech.current = undefined;
     stop();
@@ -517,7 +543,7 @@ export function useTutor(
     setPartial("");
     setNotice("");
     const generation = live.current;
-    actor.send({ type: "VOICE_STATE_CHANGED", state: "permission" });
+    actor.send({ type: "VOICE_STATE_CHANGED", state: "connecting" });
     try {
       await session.activate(assignment.version, q);
       const state = await session.check(assignment.version, q);
@@ -615,7 +641,7 @@ export function useTutor(
           setNotice(
             event.uncertain
               ? "Some words were unclear. Correct the message before sending or type the missing part."
-              : "Check the transcript below. Edit it or send it when you’re ready.",
+              : "You can edit what I heard before you send it.",
           );
         }
       });
@@ -716,6 +742,8 @@ export function useTutor(
       messageRevision.current++;
       if (hearing || preparing || readReplies) stop();
       setHeard(undefined);
+      if (current().voiceState === "captured")
+        actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
     },
     hearing,
     liveDelivery,

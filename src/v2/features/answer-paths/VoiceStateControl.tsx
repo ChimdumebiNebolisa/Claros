@@ -34,12 +34,13 @@ export type VoiceStateControlProps = {
 
 const voiceLabels: Record<VoiceState, string> = {
   ready: "Ready to listen",
-  permission: "Waiting for microphone access",
+  permission: "Allow microphone access",
+  connecting: "Connecting…",
   paused: "Microphone paused",
   unavailable: "Voice input unavailable",
   listening: "Listening",
   transcribing: "Transcribing",
-  captured: "Words captured",
+  captured: "Message ready",
   thinking: "Claros is thinking",
   speaking: "Claros is speaking",
   interrupted: "Speech stopped",
@@ -49,7 +50,8 @@ const voiceLabels: Record<VoiceState, string> = {
 
 const helpForState: Record<VoiceState, string> = {
   ready: "Speak or type below.",
-  permission: "Allow microphone access or keep typing.",
+  permission: "Choose Allow or keep typing.",
+  connecting: "You can keep typing.",
   paused: "Resume when you’re ready.",
   unavailable: "You can still type, review and export.",
   listening: "Pause for a reply. Speak again to interrupt.",
@@ -95,7 +97,10 @@ export function VoiceStateControl({
   if (prominent) {
     const suspended = captureState === "suspended";
     const active = captureState === "active" || suspended;
-    const pending = state === "permission" || state === "transcribing";
+    const pending =
+      state === "permission" ||
+      state === "connecting" ||
+      (state === "transcribing" && !active);
     const retry =
       label === "disconnected" || label === "microphone_unavailable";
     const button = pending
@@ -124,12 +129,16 @@ export function VoiceStateControl({
     const thinking = status === "thinking" || loadingVoice;
     return (
       <div aria-label="Voice controls">
-        <div className="answer-status" role="status">
+        <div
+          className="answer-status"
+          data-active={status === "listening"}
+          role="status"
+        >
           <strong>
             {loadingVoice
               ? "Getting ready to speak"
               : status === "ready"
-                ? "Claros is ready to listen"
+                ? "Ready to listen"
                 : voiceLabels[status]}
           </strong>
           {captureState === "active" &&
@@ -142,16 +151,6 @@ export function VoiceStateControl({
         </div>
         {caption}
         <div className="answer-controls">
-          <Button
-            color="tertiary"
-            className="answer-side"
-            aria-label="Type"
-            aria-expanded={typing}
-            onPress={onType}
-          >
-            <Keyboard aria-hidden="true" size={21} />
-            Type
-          </Button>
           <Button
             color="tertiary"
             className={
@@ -168,6 +167,15 @@ export function VoiceStateControl({
             ) : (
               <Mic size={30} aria-hidden="true" />
             )}
+            <span>
+              {active && !pending
+                ? "Stop"
+                : pending
+                  ? "Cancel"
+                  : retry
+                    ? "Retry"
+                    : "Speak"}
+            </span>
             {thinking && (
               <span className="answer-thinking-dots" aria-hidden="true">
                 <span />
@@ -175,6 +183,36 @@ export function VoiceStateControl({
                 <span />
               </span>
             )}
+          </Button>
+          {active && onPause && (
+            <Button
+              className="answer-pause"
+              color="tertiary"
+              aria-label={suspended ? "Resume microphone" : "Pause microphone"}
+              onPress={onPause}
+            >
+              {suspended ? "Resume" : "Pause"}
+            </Button>
+          )}
+          {active && !pending && onCancelCapture && (
+            <Button
+              color="tertiary"
+              className="answer-discard"
+              aria-label="Cancel microphone"
+              onPress={onCancelCapture}
+            >
+              Discard
+            </Button>
+          )}
+          <Button
+            color="tertiary"
+            className="answer-side"
+            aria-label="Type"
+            aria-expanded={typing}
+            onPress={onType}
+          >
+            <Keyboard aria-hidden="true" size={21} />
+            Type
           </Button>
           <Button
             color="tertiary"
@@ -187,7 +225,10 @@ export function VoiceStateControl({
             ) : (
               <Volume2 size={21} aria-hidden="true" />
             )}
-            {muted ? "Unmute" : "Mute"}
+            <span>
+              {muted ? "Unmute" : "Mute"}
+              <span className="action-detail"> replies</span>
+            </span>
           </Button>
         </div>
         <div className="answer-live-actions">
@@ -200,16 +241,6 @@ export function VoiceStateControl({
               onPress={onCancelPlayback ?? onInterrupt}
             >
               {onCancelPlayback ? "Cancel playback" : "Interrupt Claros"}
-            </Button>
-          )}
-          {active && onPause && (
-            <Button color="tertiary" onPress={onPause}>
-              {suspended ? "Resume microphone" : "Pause microphone"}
-            </Button>
-          )}
-          {active && !pending && onCancelCapture && (
-            <Button color="tertiary" onPress={onCancelCapture}>
-              Cancel microphone
             </Button>
           )}
           {(isFailure || retry) && (
@@ -264,7 +295,7 @@ export function VoiceStateControl({
 
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {!isFailure &&
-        !["transcribing", "permission"].includes(state) &&
+        !["transcribing", "permission", "connecting"].includes(state) &&
         captureState !== "active" ? (
           <Button
             color={inAnswer ? "secondary" : "tertiary"}
@@ -290,6 +321,7 @@ export function VoiceStateControl({
         {onCancelCapture &&
         (captureState === "active" ||
           state === "permission" ||
+          state === "connecting" ||
           state === "transcribing") ? (
           <Button color="tertiary" onPress={onCancelCapture}>
             Cancel microphone

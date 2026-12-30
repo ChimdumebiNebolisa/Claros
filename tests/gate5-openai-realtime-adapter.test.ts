@@ -476,7 +476,11 @@ describe("transcription-only adapter", () => {
     });
     expect(fetch).toHaveBeenCalledOnce();
     await emit("session.created", { session });
-    expect(events).toEqual([{ type: "state", state: "listening" }]);
+    expect(events).toEqual([
+      { type: "state", state: "permission" },
+      { type: "state", state: "connecting" },
+      { type: "state", state: "listening" },
+    ]);
     expect(track.enabled).toBe(true);
     transport.destroy();
     expect(track.stop).toHaveBeenCalledOnce();
@@ -487,7 +491,11 @@ describe("transcription-only adapter", () => {
     await transport.connect(authorized);
     expect(track.enabled).toBe(false);
     expect(track.stop).toHaveBeenCalledOnce();
-    expect(events).toEqual([{ type: "state", state: "disconnected" }]);
+    expect(events).toEqual([
+      { type: "state", state: "permission" },
+      { type: "state", state: "connecting" },
+      { type: "state", state: "disconnected" },
+    ]);
   });
   it.each([
     { context_epoch: "new" },
@@ -504,7 +512,11 @@ describe("transcription-only adapter", () => {
       await emit("session.created", { session });
       expect(track.enabled).toBe(false);
       expect(track.stop).toHaveBeenCalledOnce();
-      expect(events).toEqual([{ type: "state", state: "stale" }]);
+      expect(events).toEqual([
+        { type: "state", state: "permission" },
+        { type: "state", state: "connecting" },
+        { type: "state", state: "stale" },
+      ]);
     },
   );
   it("RT08 ignores ownership checks that resolve after local cancellation", async () => {
@@ -514,7 +526,10 @@ describe("transcription-only adapter", () => {
     transport.destroy();
     await check;
     expect(track.enabled).toBe(false);
-    expect(events).toEqual([]);
+    expect(events).toEqual([
+      { type: "state", state: "permission" },
+      { type: "state", state: "connecting" },
+    ]);
   });
   it("RT08 revalidates after a pause before sending microphone audio", async () => {
     const { start, transport, track, status, events } = harness();
@@ -580,7 +595,11 @@ describe("transcription-only adapter", () => {
         name: "draft_answer",
         input: "Use this exact answer",
       });
-      expect(events).toEqual([{ type: "state", state: "listening" }]);
+      expect(events).toEqual([
+        { type: "state", state: "permission" },
+        { type: "state", state: "connecting" },
+        { type: "state", state: "listening" },
+      ]);
       expect(channel.send).not.toHaveBeenCalled();
       transport.destroy();
     },
@@ -659,6 +678,7 @@ describe("transcription-only adapter", () => {
     await transport.connect(authorized);
     vi.runAllTimers();
     expect(events).toEqual([
+      { type: "state", state: "permission" },
       { type: "state", state: "microphone_unavailable" },
     ]);
     expect(getUserMedia).toHaveBeenCalledOnce();
@@ -681,7 +701,7 @@ describe("transcription-only adapter", () => {
     resolve({ getAudioTracks: () => [track], getTracks: () => [track] });
     await connecting;
     expect(track.stop).toHaveBeenCalledOnce();
-    expect(events).toEqual([]);
+    expect(events).toEqual([{ type: "state", state: "permission" }]);
   });
   it.each(["timeout", "track", "provider"])(
     "closes once and ignores late ASR on %s",

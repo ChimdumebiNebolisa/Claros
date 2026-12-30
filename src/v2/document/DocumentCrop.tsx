@@ -136,7 +136,7 @@ function CropRenderer({ context, documentId, onRetry }: CropRendererProps) {
       <figcaption>
         <span>
           {context.sourceStatus === "completed_copy_preview"
-            ? "Confirmed answer preview"
+            ? "Completed worksheet"
             : "Original worksheet"}
         </span>
         <span className={styles.cropStatus}>

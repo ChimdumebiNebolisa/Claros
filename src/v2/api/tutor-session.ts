@@ -369,6 +369,8 @@ export class TutorSession {
           "rephrase",
           "navigate",
           "stop",
+          "focus_answer",
+          "focus_message",
           "readback",
           "review",
         ].includes(result.action) ||

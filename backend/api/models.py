@@ -535,6 +535,8 @@ class TutorTurnResult(TutorState):
         "review",
         "navigate",
         "stop",
+        "focus_answer",
+        "focus_message",
         "readback",
     ] = "respond"
     target_question_id: str | None = None

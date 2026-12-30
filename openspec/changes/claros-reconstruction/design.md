@@ -442,3 +442,9 @@ version. Preserve any prior approval and require the usual explicit choice
 for an unfinished revision. Never turn an empty string into a candidate.
 On ambiguous storage writes, reread the manifest before cleanup. A failed
 read does not prove a referenced object is safe to delete.
+
+### Conversation and draft recovery
+
+Keep the worksheet name separate from the question. Put reading actions beside their text and group playback preferences under Voice settings. Show permission only while requesting access, connection while negotiating the session and listening once capture is live. Preserve unfinished speech for editing before manual readback. Keep the newest exchange in view unless the student is reading earlier turns.
+
+The server may direct focus to the answer or the message field without composing or pausing. These actions come from deterministic controls. Greetings and connection checks never supply answer text. Retries reuse the existing transcript entry. Autosave uses the versioned candidate path, and conflicting edits require a choice between the two versions. Saving a draft never confirms it. Exact review precedes approval and the PDF download becomes available after creation.

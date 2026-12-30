@@ -225,12 +225,15 @@ describe("Gate 3 runtime boundaries", () => {
     expect(proposed()).toHaveValue("");
     await user.click(screen.getByRole("link", { name: "Review answers" }));
     await user.click(
-      screen.getAllByRole("button", { name: "Answer question" })[1],
+      screen.getAllByRole("button", {
+        name: /^(Answer question|Review draft)$/,
+      })[1],
     );
     expect(proposed()).toHaveValue(candidate.text);
   });
 
   it("keeps the original draft when a suggestion saves after Change answer", async () => {
+    state.generation_available = true;
     const original = {
       question_id: "q_runtime",
       candidate_id: "first",
@@ -339,6 +342,7 @@ describe("Gate 3 runtime boundaries", () => {
 
   it("ignores a late wording selection review after moving to another question", async () => {
     apiMocks.getQuestionSetup.mockResolvedValue(questionSetupFor(twoQuestions));
+    state.generation_available = true;
     const original = {
       question_id: "q_runtime",
       candidate_id: "first",
@@ -403,7 +407,9 @@ describe("Gate 3 runtime boundaries", () => {
     ).toBe(true);
     await user.click(screen.getByRole("link", { name: "Review answers" }));
     await user.click(
-      screen.getAllByRole("button", { name: "Answer question" })[1],
+      screen.getAllByRole("button", {
+        name: /^(Answer question|Review draft)$/,
+      })[1],
     );
     await act(async () => {
       finishReview(
@@ -559,7 +565,7 @@ describe("Gate 3 runtime boundaries", () => {
     expect(screen.getByText(/previously supplied by Claros/)).toBeVisible();
     expect(screen.getByText("Selected wording")).toBeVisible();
     expect(screen.queryByText("Your words")).toBeNull();
-    const download = button("Download completed PDF");
+    const download = button("Create PDF");
     expect(download).toBeDisabled();
     await user.click(
       screen.getByRole("checkbox", {
@@ -1376,7 +1382,9 @@ describe("Gate 3 runtime boundaries", () => {
     await user.type(editor, "3/4 is larger.");
     await user.click(screen.getByRole("link", { name: "Review answers" }));
     await user.click(
-      screen.getAllByRole("button", { name: "Answer question" })[1],
+      screen.getAllByRole("button", {
+        name: /^(Answer question|Review draft)$/,
+      })[1],
     );
     await screen.findByRole("heading", { name: "Second question?" });
     expect(apiMocks.cancelTutor).toHaveBeenCalledWith(
@@ -1393,7 +1401,9 @@ describe("Gate 3 runtime boundaries", () => {
     );
     await user.click(screen.getByRole("link", { name: "Review answers" }));
     await user.click(
-      screen.getAllByRole("button", { name: "Answer question" })[0],
+      screen.getAllByRole("button", {
+        name: /^(Answer question|Review draft)$/,
+      })[0],
     );
     expect(screen.getByRole("textbox", { name: "Your answer" })).toHaveValue(
       "3/4 is larger.",

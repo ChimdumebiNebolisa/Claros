@@ -49,62 +49,29 @@ export function ReadbackOptions({
     }
   }
   return (
-    <details className="text-sm leading-6 open:[&>*+*]:mt-3">
-      <summary className="min-h-11 cursor-pointer py-2 font-semibold text-[var(--claros-blue-dark)]">
-        Read aloud and speaking speed
-      </summary>
-      <p>
-        Your device reads answers and worksheet text. Check symbols, numbers and
-        formulas against the exact text.
-      </p>
-      {conversation ? (
-        <>
-          <p>
-            At normal speed, Claros can send the displayed reply to OpenAI for
-            AI-generated speech. Spoken words may vary. Choose Device only to
-            keep playback local.
-          </p>
-          {tutor.replay && (
-            <Button color="secondary" onPress={tutor.replay}>
-              Replay reply
-            </Button>
-          )}
-          <label className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              checked={tutor.readReplies}
-              onChange={(e) => tutor.setReadReplies(e.target.checked)}
-            />
-            Read replies to typed messages aloud. Typing stops playback.
-          </label>
-        </>
-      ) : null}
-      <label className="flex min-h-11 flex-wrap items-center gap-2">
-        Voice
-        <select
-          className="max-w-full"
-          value={tutor.voice}
-          onChange={(e) => tutor.setVoice(e.target.value)}
-        >
-          <option value="">
-            {conversation ? "Claros and device" : "Device default"}
-          </option>
-          {(conversation || tutor.voice === "local") && (
-            <option value="local">Device only</option>
-          )}
-          {tutor.voices.map((v) => (
-            <option key={v.voiceURI} value={v.voiceURI}>
-              {v.name} ({v.lang})
+    <details className="reading-options">
+      <summary>Voice settings</summary>
+      <div className="reading-fields">
+        <label className="flex min-h-11 flex-wrap items-center gap-2">
+          Voice
+          <select
+            className="max-w-full"
+            value={tutor.voice}
+            onChange={(e) => tutor.setVoice(e.target.value)}
+          >
+            <option value="">
+              {conversation ? "Claros and device" : "Device default"}
             </option>
-          ))}
-        </select>
-      </label>
-      {!conversation && tutor.preparing ? (
-        <Button color="secondary" onPress={tutor.stop}>
-          Cancel playback
-        </Button>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
+            {(conversation || tutor.voice === "local") && (
+              <option value="local">Device only</option>
+            )}
+            {tutor.voices.map((v) => (
+              <option key={v.voiceURI} value={v.voiceURI}>
+                {v.name} ({v.lang})
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           Speed{" "}
           <select
@@ -118,30 +85,51 @@ export function ReadbackOptions({
             ))}
           </select>
         </label>
-        <Button
-          color="secondary"
-          onPress={() =>
-            void tutor.speak(
-              "From the worksheet. " +
-                question.prompt +
-                " " +
-                question.instruction,
-            )
-          }
-        >
-          Read question
-        </Button>
-        <Button color="tertiary" onPress={tutor.micControls.onToggleMute}>
-          {tutor.muted ? "Unmute spoken output" : "Mute spoken output"}
-        </Button>
-        {answer ? (
+      </div>
+      {conversation ? (
+        <p>
+          At 1×, OpenAI can read replies in an AI voice. Spoken words may vary.
+          Choose Device only for local playback at any speed.
+        </p>
+      ) : null}
+      <div className="reading-actions">
+        {conversation ? (
           <>
-            <Button
-              color="secondary"
-              onPress={() => void tutor.speak(label + ". " + answer)}
-            >
-              Read {label.toLowerCase()}
-            </Button>
+            {tutor.replay && (
+              <Button color="secondary" onPress={tutor.replay}>
+                Replay reply
+              </Button>
+            )}
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={tutor.readReplies}
+                onChange={(e) => tutor.setReadReplies(e.target.checked)}
+              />
+              Read replies to typed messages aloud. Typing stops playback.
+            </label>
+          </>
+        ) : null}
+        {!conversation && tutor.preparing ? (
+          <Button color="secondary" onPress={tutor.stop}>
+            Cancel playback
+          </Button>
+        ) : null}
+        {!conversation && (
+          <Button color="tertiary" onPress={tutor.micControls.onToggleMute}>
+            {tutor.muted ? "Unmute spoken output" : "Mute spoken output"}
+          </Button>
+        )}
+        {answer && (
+          <>
+            {!conversation && (
+              <Button
+                color="secondary"
+                onPress={() => void tutor.speak(label + ". " + answer)}
+              >
+                Read {label.toLowerCase()}
+              </Button>
+            )}
             <Button
               color="tertiary"
               onPress={() =>
@@ -160,10 +148,10 @@ export function ReadbackOptions({
                 )
               }
             >
-              Spell it
+              Spell {label.toLowerCase()}
             </Button>
           </>
-        ) : null}
+        )}
       </div>
       {answer && answer.split("\n").length > 1
         ? answer.split("\n").map((line, i) =>
@@ -178,23 +166,32 @@ export function ReadbackOptions({
             ) : null,
           )
         : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <label>
-          Worksheet page{" "}
-          <select
-            disabled={loading}
-            value={page}
-            onChange={(e) => {
-              tutor.stop();
-              setPage(Number(e.target.value));
-              setBlocks([]);
-            }}
-          >
-            {Array.from({ length: assignment.pageCount }, (_, i) => (
-              <option key={i}>{i + 1}</option>
-            ))}
-          </select>
-        </label>
+      <h3>Read from the worksheet</h3>
+      <p>
+        Your device reads the text. Check numbers, formulas and symbols against
+        the original.
+      </p>
+      <div className="reading-actions">
+        {assignment.pageCount === 1 ? (
+          <span>Page 1 of 1</span>
+        ) : (
+          <label>
+            Worksheet page{" "}
+            <select
+              disabled={loading}
+              value={page}
+              onChange={(e) => {
+                tutor.stop();
+                setPage(Number(e.target.value));
+                setBlocks([]);
+              }}
+            >
+              {Array.from({ length: assignment.pageCount }, (_, i) => (
+                <option key={i}>{i + 1}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <Button
           color="tertiary"
           isLoading={loading}

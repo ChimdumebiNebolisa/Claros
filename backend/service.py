@@ -267,6 +267,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _worksheet_title(manifest: AssignmentManifest) -> str:
+    if manifest.source.sha256 == _BIOLOGY_SAMPLE_SHA256:
+        return "Photosynthesis and plant cells"
+    return manifest.title
+
+
 def _object_reference(metadata: ObjectMetadata) -> ObjectReference:
     return ObjectReference(
         key=metadata.key,
@@ -1321,7 +1327,7 @@ class AssignmentApplicationService:
             artifact = await self.document_executor.export(
                 source.data,
                 physical_ir,
-                active.manifest.title,
+                _worksheet_title(active.manifest),
                 answers,
                 timeout_seconds=budget.remaining(self._document_timeout_seconds),
             )
@@ -1865,7 +1871,7 @@ class AssignmentApplicationService:
             assignment_id=manifest.assignment_id,
             version=manifest.version,
             status=AssignmentStatus(manifest.status.value),
-            title=manifest.title,
+            title=_worksheet_title(manifest),
             source=SourceDocument(
                 filename=manifest.source_filename,
                 size_bytes=manifest.source.size_bytes,

@@ -89,7 +89,7 @@ async def test_spoken_contact_commits_once_and_replays_receipt(worksheet, monkey
     save = AsyncMock(wraps=engine._save)
     monkeypatch.setattr(engine, "_save", save)
     first = await engine.turn(aid, qid, request, cookie)
-    assert first.released_text == "I received a voice transcript. You can go ahead."
+    assert first.released_text == "Yes, I heard you. Take your time."
     assert first.receipt and first.status == "released"
     second = await engine.turn(aid, qid, request, cookie)
     assert second.status == "duplicate" and second.receipt == first.receipt
