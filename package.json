@@ -92,6 +92,7 @@
     "vitest": "4.1.12"
   },
   "overrides": {
+    "tar": "8.1.5",
     "devalue": "5.9.3",
     "@joshwooding/vite-plugin-react-docgen-typescript": {
       "glob": "14.0.6"
