@@ -104,6 +104,9 @@ Count quiet on the captured microphone timeline. Hold early sound and captions
 together for the first 1.08 seconds of quiet while GPT-Live generates. On
 resumed speech discard the provisional reply and drain stale audio through
 silence. Later replies stream immediately. Finalize the transcript separately.
+After a completed sentence and 2.4 seconds of silent output audio, leave the
+floor to the learner until new speech. Keep inference warm for 15 seconds
+of inactivity to reduce wake-up delays on follow-ups.
 Overlap audio worklet loading with socket setup after permission. Load speech
 detection during negotiation and require both authorization and local readiness
 before enabling capture. Clear pending sound on pause, interruption or loss of

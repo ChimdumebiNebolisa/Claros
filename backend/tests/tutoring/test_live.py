@@ -251,7 +251,7 @@ def test_local_models_accept_real_frame_dimensions():
 def test_webrtc_uses_speech_wake_and_no_audio_format():
     c = live.configuration()
     assert c["wake_policy"] == {"type": "speech"}
-    assert c["idle_timeout_s"] == 8
+    assert c["idle_timeout_s"] == 15
     assert "format" not in c["audio"]
     assert c["store"] is False
     assert "six words" not in c["instructions"]
@@ -392,3 +392,31 @@ async def test_interrupt_clears_provisional_audio(conversation):
     c.input_time += 1.0
     await c.activity(False)
     c.browser.send_bytes.assert_not_awaited()
+
+
+async def test_finished_reply_cannot_restart_in_thinking_time(conversation):
+    c = conversation
+    await c.word("How do I start?")
+    await c.finish()
+    c.caption = "What did you observe?"
+    await c.audio(LOUD)
+    c.last_caption = 0
+    # No wall-clock timeout on a network stall or a normal sentence pause.
+    for _ in range(8):
+        await c.audio(bytes(len(LOUD)))
+    await c.audio(LOUD)
+    assert not c.blocked
+    for _ in range(26):
+        await c.audio(bytes(len(LOUD)))
+    c.browser.send_bytes.reset_mock()
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_not_awaited()
+    assert c.blocked
+    c.reviewed = True
+    c.input_time = 12
+    await c.activity(True)
+    await c.word("What about the diagram?")
+    c.input_time += 1.2
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+    assert c.sequence == 2 and not c.caption

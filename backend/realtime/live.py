@@ -33,6 +33,8 @@ PER_SECOND = 83_334
 RESERVATION = (SECONDS + 15) * PER_SECOND + supervision.RESERVE
 INSTRUCTIONS = """You are Claros, a warm, curious voice tutor. Listen first. No opening speech.
 Listen through pauses. Wait for the whole request. Stop after answering it.
+After asking a question, stay silent until the student speaks again.
+Never fill thinking time with another hint or a check-in.
 Start with the useful part. Let simple questions
 have simple answers. Be concise but take the time needed to explain a misconception.
 Pause to let them think, interrupt or correct you. No scripts, filler or menus.
@@ -67,7 +69,7 @@ def configuration(context=""):
         "instructions": INSTRUCTIONS + context,
         "speech_eagerness": "medium",
         "wake_policy": {"type": "speech"},
-        "idle_timeout_s": 8,
+        "idle_timeout_s": 15,
         "audio": {"output": {"voice": "marin"}},
         "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
     }
@@ -105,6 +107,7 @@ class Conversation:
         self.last_word = self.last_voice = 0.0
         self.input_end_ms = 0
         self.input_time = self.output_time = self.speech_end = 0.0
+        self.last_sound = None
         self.blocked = True
         self.pending = deque()
         self.released = False
@@ -189,6 +192,7 @@ class Conversation:
         self.schedule_review()
         self.blocked = True
         self.released = self.draining = False
+        self.last_sound = None
         self.pending.clear()
         self.caption = self.question = ""
         self.reviewed = False
@@ -235,8 +239,22 @@ class Conversation:
             return
         # Live is full duplex. A cut does not stop the old PCM stream.
         # Drain its tail through silence instead of unmuting mid-word.
+        sound = voiced(pcm)
         if self.draining or self.quiet() < 0.44:
-            self.draining = voiced(pcm)
+            self.draining = sound
+            return
+        if sound:
+            self.last_sound = self.output_time
+        elif (
+            self.finalized
+            and self.released
+            and self.last_sound is not None
+            and self.output_time - self.last_sound >= 2.4
+            and self.caption.rstrip().endswith((".", "?", "!"))
+        ):
+            # A finished reply has yielded the floor. Use actual silent PCM,
+            # never missing packets or a delay in transcription, to close it.
+            self.blocked = True
             return
         await self.release()
         if self.released:
@@ -268,6 +286,7 @@ class Conversation:
             if self.caption or any(voiced(frame) for frame in self.pending):
                 self.draining = True
             self.released = False
+            self.last_sound = None
             self.caption = ""
             self.pending.clear()
         self.last_voice = monotonic()
