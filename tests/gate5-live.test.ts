@@ -165,7 +165,7 @@ it("keeps streaming captions when the receipt arrives first and output is muted"
 });
 
 it("absorbs an audio burst and leaves the mic usable after a playback stall", async () => {
-  const { adapter, ws, event, start, track, close } = setup();
+  const { adapter, ws, event, start, track } = setup();
   await adapter.connect(binding);
   event("listening");
   event("speech");
@@ -174,7 +174,7 @@ it("absorbs an audio burst and leaves the mic usable after a playback stall", as
   expect(start).toHaveBeenCalledTimes(23);
   for (let n = 0; n < 25; n++) ws.onmessage({ data });
   expect(track.enabled).toBe(true);
-  expect(close).not.toHaveBeenCalled();
+  expect(ws.close).not.toHaveBeenCalled();
   const count = start.mock.calls.length;
   event("speech");
   ws.onmessage({ data });
