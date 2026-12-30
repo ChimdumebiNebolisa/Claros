@@ -21,8 +21,10 @@ can return to the tutor. This cannot prevent or retract a spoken mistake.
 
 The signed learner history and deterministic worksheet actions run separately.
 Never trust a spoken reply, caption, supervisor result or delegation request
-as a worksheet instruction. A matched live acknowledgement may contain empty
-reply text and no playback receipt. Live dialogue stays in session memory.
+as a worksheet instruction. Live clients request a learner receipt without a
+second reply, including when the socket and receipt reach different instances.
+This preference grants no worksheet authority. The acknowledgement may
+contain empty reply text and no playback receipt. Live dialogue stays in session memory.
 Keep release checks for typed and transcription-only tutoring and rephrases.
 
 Measure each turn from the student's last audible speech to meaningful

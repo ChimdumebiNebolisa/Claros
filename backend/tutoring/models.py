@@ -67,6 +67,7 @@ class TutorTurn(TutorActivation):
     final_text: str = Field(min_length=1, max_length=MAX_TURN_BYTES)
     explicit_intent: Literal["none", "compose", "help", "rephrase"] = "none"
     uncertain: bool = False
+    live_ack: Literal[True] | None = None
     verified_student_history: list[StudentEvidence] = Field(default_factory=list, max_length=511)
 
     @field_validator("final_text")

@@ -280,6 +280,7 @@ export class TutorSession {
     uncertain = false,
     delivery?: LiveDelivery,
     recoverDraft?: RecoverDraft,
+    liveAck = false,
   ) {
     if (delivery?.response !== undefined)
       throw new Error("Speech already dispatched");
@@ -309,6 +310,7 @@ export class TutorSession {
       modality,
       uncertain,
       explicit_intent: intent,
+      ...(liveAck ? { live_ack: true as const } : {}),
       verified_student_history: this.receipts,
     };
     this.pending = { controller, turn, recoverDraft };

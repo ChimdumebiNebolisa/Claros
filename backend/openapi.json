@@ -2472,6 +2472,18 @@
             "title": "Final Text",
             "type": "string"
           },
+          "live_ack": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Ack"
+          },
           "modality": {
             "enum": [
               "typed",

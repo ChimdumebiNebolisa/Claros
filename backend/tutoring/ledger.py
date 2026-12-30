@@ -38,7 +38,7 @@ def _mac(key: bytes, purpose: str, *fields: object) -> str:
 
 
 def request_mac(key: bytes, scope: tuple[str, str], question_id: str, turn: TutorTurn) -> str:
-    return _mac(key, "turn", scope, question_id, turn.model_dump(mode="json"))
+    return _mac(key, "turn", scope, question_id, turn.model_dump(mode="json", exclude_none=True))
 
 
 def _receipt(key: bytes, scope: tuple[str, str], event: Event, text: str) -> str:

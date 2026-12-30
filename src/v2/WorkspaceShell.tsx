@@ -1729,13 +1729,14 @@ export default function WorkspaceShell({
         : tutor.liveDelivery(
             () => valid() && playback === tutor.playbackGeneration(),
           );
+    const liveAck = transcript !== undefined && tutor.nativeReply();
     let optimisticId: string | undefined;
     const appendTurn = () => {
       actor.send({
         type: "GUIDED_STUDENT_TURN",
         text,
         input: voice ? "voice" : "typed",
-        alreadySpeaking: transcript !== undefined && tutor.nativeReply(),
+        alreadySpeaking: liveAck,
       });
       optimisticId = actor.getSnapshot().context.guidedTurns.at(-1)?.id;
     };
@@ -1830,6 +1831,7 @@ export default function WorkspaceShell({
         voice && transcript === undefined && tutor.uncertain,
         delivery,
         acceptDraft,
+        liveAck,
       );
       if (!valid()) return;
       if (

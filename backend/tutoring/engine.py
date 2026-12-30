@@ -509,12 +509,13 @@ class TutorEngine:
         decision = deterministic(ctx) if body.modality == "voice_final" else None
         live = self.speech.sessions.get(m.owner_hash)
         direct = bool(
-            live
-            and body.modality == "voice_final"
+            body.modality == "voice_final"
             and body.explicit_intent in {"none", "help"}
             and not body.uncertain
             and ctx.policy == "active"
-            and live.claim(m, event, body.final_text)
+            # A receipt request may arrive after the socket closes or on another
+            # instance. It can suppress generation, never authorize a worksheet action.
+            and ((live and live.claim(m, event, body.final_text)) or body.live_ack)
         )
         if direct:
             if timings is not None:

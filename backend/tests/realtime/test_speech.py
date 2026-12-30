@@ -400,7 +400,8 @@ async def test_reject_wrong_output_id_and_hold_unmetered_usage(app):
     assert app.state.socket.sent[-1]["type"] == "response.cancel"
 
 
-async def test_live_ack_only_records_learner_and_never_renders_twice(app):
+@pytest.mark.parametrize("socket_present", [True, False])
+async def test_live_ack_only_records_learner_and_never_renders_twice(app, socket_present):
     from backend.realtime.live import Binding, Conversation
 
     engine = app.state.assignment_service.tutor
@@ -422,7 +423,11 @@ async def test_live_ack_only_records_learner_and_never_renders_twice(app):
         request = turn(state, "Could you make that example shorter?").model_copy(
             update={"modality": "voice_final"}
         )
-        session.unclaimed.append(request.final_text)
+        if socket_present:
+            session.unclaimed.append(request.final_text)
+        else:
+            del engine.speech.sessions[owner]
+            request = request.model_copy(update={"live_ack": True})
         stages = []
         reply = await engine.turn(aid, qid, request, cookie, timings=stages)
         assert reply.status == "released" and reply.receipt and not reply.speech_receipt

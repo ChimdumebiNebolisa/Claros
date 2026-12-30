@@ -1255,6 +1255,8 @@ export interface components {
       explicit_intent: "none" | "compose" | "help" | "rephrase";
       /** Final Text */
       final_text: string;
+      /** Live Ack */
+      live_ack?: true | null;
       /**
        * Modality
        * @enum {string}
