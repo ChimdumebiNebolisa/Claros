@@ -110,8 +110,10 @@ language. Claros infers the conversational intent and clarifies ambiguity.
 - **View original worksheet** without leaving or resetting the conversation
 
 Place the exact question first, using the landing page's Instrument Serif display
-face. Follow it with a blue voice strip, the current exchange, and the typed
-conversation entry. Show the student's answer in an editable line until it has
+face. Follow it with the centered blue microphone, the current exchange, and the
+typed conversation entry. Keep the mic position stable as the conversation
+changes. A gentle bounce means listening and pulsing rings mean speaking.
+Keep written status visible with or without motion. Show the student's answer in an editable line until it has
 content, then expand it and reveal its review controls. Show the latest reply and keep earlier turns available in a bounded, keyboard-scrollable transcript. Reserve no space for an empty history.
 
 ---

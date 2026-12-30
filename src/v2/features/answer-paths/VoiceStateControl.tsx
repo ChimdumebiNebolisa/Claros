@@ -4,7 +4,10 @@ import {
   Square,
   Mic,
   MicOff,
+  Pause,
+  Play,
   RefreshCw,
+  X,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -103,20 +106,15 @@ export function VoiceStateControl({
       (state === "transcribing" && !active);
     const retry =
       label === "disconnected" || label === "microphone_unavailable";
-    const button = pending
-      ? "Cancel microphone"
-      : active
-        ? "Stop listening"
-        : retry
-          ? "Retry voice"
-          : "Start speaking";
-    const press = pending
-      ? onCancelCapture
-      : active
-        ? onStop
-        : retry
-          ? onRetry
-          : onStart;
+    const [button, press] = pending
+      ? (["Cancel microphone", onCancelCapture] as const)
+      : suspended && onPause
+        ? (["Resume microphone", onPause] as const)
+        : active
+          ? (["Stop listening", onStop] as const)
+          : retry
+            ? (["Retry voice", onRetry] as const)
+            : (["Start speaking", onStart] as const);
     const status = suspended
       ? "paused"
       : state === "ready" && active
@@ -127,8 +125,15 @@ export function VoiceStateControl({
       !muted &&
       (status === "ready" || status === "listening");
     const thinking = status === "thinking" || loadingVoice;
+    const motion = thinking
+      ? "thinking"
+      : status === "speaking" && !muted
+        ? "speaking"
+        : status === "listening" && captureState === "active"
+          ? "listening"
+          : "still";
     return (
-      <div aria-label="Voice controls">
+      <div aria-label="Voice controls" data-voice={motion}>
         <div
           className="answer-status"
           data-active={status === "listening"}
@@ -149,8 +154,27 @@ export function VoiceStateControl({
             <span> · {voiceLabels[state]}</span>
           )}
         </div>
-        {caption}
         <div className="answer-controls">
+          <Button
+            color="tertiary"
+            className="answer-side"
+            aria-label="Type"
+            aria-expanded={typing}
+            onPress={onType}
+          >
+            <Keyboard aria-hidden="true" size={23} />
+            <span>Type</span>
+          </Button>
+          <svg
+            className="answer-waves"
+            viewBox="0 0 360 76"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d="M0 38 Q22 38 37 34 T72 41 C109 68 123 2 154 14 S191 76 225 42 S259 8 286 33 S319 38 360 38" />
+            <path d="M0 38 C40 38 51 56 79 35 S108 4 142 40 S178 86 219 38 S252 47 282 49 S314 38 360 38" />
+            <path d="M0 38 Q30 38 53 40 C90 48 98 5 132 29 S193 67 217 32 S254 65 289 41 S328 38 360 38" />
+          </svg>
           <Button
             color="tertiary"
             className={
@@ -160,59 +184,29 @@ export function VoiceStateControl({
             isDisabled={!press || (!active && !pending && !voiceAvailable)}
             onPress={press}
           >
-            {active || pending ? (
-              <Square size={24} fill="currentColor" aria-hidden="true" />
+            {pending ? (
+              <X aria-hidden="true" />
             ) : retry ? (
-              <RefreshCw size={26} aria-hidden="true" />
+              <RefreshCw aria-hidden="true" />
+            ) : button === "Resume microphone" ? (
+              <Play aria-hidden="true" />
+            ) : !voiceAvailable && !active ? (
+              <MicOff aria-hidden="true" />
             ) : (
-              <Mic size={30} aria-hidden="true" />
+              <Mic aria-hidden="true" />
             )}
-            <span>
-              {active && !pending
-                ? "Stop"
-                : pending
-                  ? "Cancel"
-                  : retry
-                    ? "Retry"
-                    : "Speak"}
+            <span className="answer-mic-label">
+              {button === "Stop listening" && (
+                <Square size={11} fill="currentColor" aria-hidden="true" />
+              )}
+              {pending
+                ? "Cancel"
+                : button === "Resume microphone"
+                  ? "Resume"
+                  : button === "Start speaking" && !voiceAvailable
+                    ? "Mic off"
+                    : button}
             </span>
-            {thinking && (
-              <span className="answer-thinking-dots" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-            )}
-          </Button>
-          {active && onPause && (
-            <Button
-              className="answer-pause"
-              color="tertiary"
-              aria-label={suspended ? "Resume microphone" : "Pause microphone"}
-              onPress={onPause}
-            >
-              {suspended ? "Resume" : "Pause"}
-            </Button>
-          )}
-          {active && !pending && onCancelCapture && (
-            <Button
-              color="tertiary"
-              className="answer-discard"
-              aria-label="Cancel microphone"
-              onPress={onCancelCapture}
-            >
-              Discard
-            </Button>
-          )}
-          <Button
-            color="tertiary"
-            className="answer-side"
-            aria-label="Type"
-            aria-expanded={typing}
-            onPress={onType}
-          >
-            <Keyboard aria-hidden="true" size={21} />
-            Type
           </Button>
           <Button
             color="tertiary"
@@ -231,7 +225,19 @@ export function VoiceStateControl({
             </span>
           </Button>
         </div>
+        {caption}
         <div className="answer-live-actions">
+          {active && !pending && onPause && (
+            <Button
+              className="answer-pause"
+              color="tertiary"
+              iconLeading={suspended ? Square : Pause}
+              aria-label={suspended ? "Stop listening" : "Pause microphone"}
+              onPress={suspended ? onStop : onPause}
+            >
+              {suspended ? "Stop" : "Pause"}
+            </Button>
+          )}
           {(state === "speaking" ||
             state === "thinking" ||
             onCancelPlayback) && (
@@ -246,6 +252,17 @@ export function VoiceStateControl({
           {(isFailure || retry) && (
             <Button color="tertiary" onPress={onContinueByTyping}>
               Continue by typing
+            </Button>
+          )}
+          {active && !pending && onCancelCapture && (
+            <Button
+              color="tertiary"
+              className="answer-discard"
+              aria-label="Cancel microphone"
+              onPress={onCancelCapture}
+              iconLeading={X}
+            >
+              Discard
             </Button>
           )}
         </div>

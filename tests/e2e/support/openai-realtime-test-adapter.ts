@@ -8,6 +8,13 @@ export const loadOpenAIRealtimeAdapter = async () => ({
       connect() {
         // Deliberately leave the callback reachable in the replay page so
         // tests can inject a late ASR completion after transport teardown.
+        window.addEventListener("test:audible", (event) => {
+          if (!closed)
+            emit({
+              type: "audible",
+              active: (event as CustomEvent<boolean>).detail,
+            });
+        });
         window.addEventListener("test:late-final", (event) => {
           emit({
             type: "final",
