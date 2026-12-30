@@ -54,6 +54,37 @@ async def test_preroll_released_on_speech_without_waiting_for_final(conversation
     )
 
 
+@pytest.mark.parametrize("words", ["Hmm", "Hm.", "I see.", "I see!"])
+async def test_thinking_aloud_keeps_receipt_without_tutor_hint(conversation, words):
+    c = conversation
+    await c.word(words[0])
+    await c.audio(LOUD)
+    await c.word(words[1:])
+    c.caption = "Another hint"
+    await c.audio(LOUD)
+    await c.finish()
+    await c.audio(LOUD)
+    assert list(c.unclaimed) == [words]
+    assert c.browser.send_json.await_args.args[0]["native"]
+    assert not c.reviews and not c.pending
+    assert all(call.args[0]["type"] != "caption" for call in c.browser.send_json.await_args_list)
+    c.browser.send_bytes.assert_not_awaited()
+    await c.activity(True)
+    await c.word("What does that mean?")
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+
+
+@pytest.mark.parametrize("start,rest", [("Hmm", "?"), ("I see", " it. Why does it change?")])
+async def test_thought_continues_into_question(conversation, start, rest):
+    c = conversation
+    await c.word(start)
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_not_awaited()
+    await c.word(rest)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+
+
 async def test_delayed_punctuation_preserves_audible_reply(conversation):
     c = conversation
     await c.word(" I want to write it by myself")
