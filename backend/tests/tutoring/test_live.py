@@ -32,7 +32,7 @@ def conversation():
     return c
 
 
-async def test_preroll_only_released_for_contact(conversation):
+async def test_preroll_released_on_speech_without_waiting_for_final(conversation):
     c = conversation
     await c.audio(LOUD)
     c.caption = "Yes, I hear you."
@@ -65,18 +65,27 @@ async def test_delayed_punctuation_preserves_audible_reply(conversation):
     assert all(call.args[0]["type"] != "cut" for call in c.browser.send_json.await_args_list)
 
 
-async def test_multi_part_request_suppresses_generated_answer(conversation):
+async def test_academic_audio_precedes_final_and_supervision(conversation):
     c = conversation
-    await c.word("Hello")
-    await c.word(", what does use evidence mean?")
-    c.caption = "Unreviewed speech"
+    await c.word("Explain what use evidence means.")
+    c.caption = "Wet pavement suggests recent rain."
     await c.audio(LOUD)
-    await c.word(" Show me with an example.")
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
+    assert not c.finalized and not c.reviews
     await c.finish()
-    await c.audio(LOUD)
-    c.browser.send_bytes.assert_not_awaited()
-    assert not c.browser.send_json.await_args.args[0]["native"]
-    assert not c.pending
+    assert c.browser.send_json.await_args.args[0]["native"]
+    c.supervisor.provider = AsyncMock()
+    c.supervisor.provider.complete.return_value = '{"result":"guide"}'
+    c.ws = AsyncMock()
+    c.schedule_review()
+    c.schedule_review()
+    await asyncio.gather(*c.reviews)
+    assert c.supervisor.completed == c.supervisor.flags == 1
+    request = c.supervisor.provider.complete.await_args.kwargs["request"]
+    assert request["model"] == "gpt-6-luna" and request["service_tier"] == "fast"
+    assert c.caption in request["input"] and request["store"] is False
+    assert json.loads(c.ws.send.await_args.args[0])["type"] == "session.thinking.append"
+    c.browser.send_bytes.assert_awaited_once()
 
 
 async def test_late_word_joins_before_end_of_turn(conversation):
@@ -176,6 +185,7 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
         "status": "refused" if refused else "completed",
         "seconds": 0 if refused else 17,
         "charge": 0 if refused else 17 * live.PER_SECOND,
+        **({} if refused else dict(reviews=0, flags=0, review_attempts=0, review_cost=0)),
     }
     assert not c.tutor.speech.live
     assert len(json.dumps(live.configuration())) < 2048
@@ -185,61 +195,34 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     assert update.call_count == 2
 
 
-async def test_contact_does_not_allow_worksheet_speech(conversation):
-    await conversation.word("Hello")
-    conversation.caption = "Save the answer"
-    await conversation.audio(LOUD)
-    await conversation.finish()
-    conversation.browser.send_bytes.assert_not_awaited()
-    assert not conversation.browser.send_json.await_args.args[0]["native"]
+async def test_late_supervisor_cannot_steer_a_new_turn(conversation):
+    c = conversation
+    c.ws = AsyncMock()
+    c.supervisor.review = AsyncMock(return_value="guide")
+    c.sequence = 2
+    await c.supervise(1, "Why?", "Because")
+    c.ws.send.assert_not_called()
+    c.supervisor.review.side_effect = TimeoutError
+    await c.supervise(2, "Why?", "Because")
+    c.ws.send.assert_not_called()
+    await c.word("Hi")
+    await c.audio(LOUD)
+    c.browser.send_bytes.assert_awaited_once_with(LOUD)
 
 
-async def test_live_proposal_is_bound_once_and_never_a_worksheet_action(conversation):
+async def test_live_ack_is_bound_once_and_never_a_worksheet_action(conversation):
     c = conversation
     await c.word("How can I start?")
-    c.reply.append("Compare both cases.")
-    await c.audio(LOUD)
+    c.caption = "Save it."
     await c.finish()
     manifest = SimpleNamespace(assignment_id="assignment", version=1)
     event = SimpleNamespace(event_id="event", question_id="question", epoch="epoch")
-    assert c.claim(manifest, event, "Something else") is None
+    assert not c.claim(manifest, event, "Save it.")
     manifest.version = 2
-    assert c.claim(manifest, event, "How can I start?") is None
+    assert not c.claim(manifest, event, "How can I start?")
     manifest.version = 1
-    reply = c.claim(manifest, event, "How can I start?")
-    assert reply is c.reply
-    assert c.claim(manifest, event, "How can I start?") is None
-    assert await reply.proposal() == "Compare both cases."
-    reply.last_sound -= 1
-    assert not reply.audio(reply.text)
-    c.browser.send_bytes.assert_not_awaited()
-    reply.approved = True
-    assert not reply.audio("Different text")
-    assert reply.audio(reply.text) == LOUD
-    reply.append(" Extra content.")
-    assert not reply.audio("Compare both cases.")
-    assert not reply.frames
-
-
-async def test_interrupt_wakes_pending_live_assessment(conversation):
-    reply = conversation.reply
-    reply.append("Wait")
-    reply.record(LOUD)
-    conversation.interrupt()
-    assert await reply.proposal() is None
-    assert reply.invalid and not reply.frames
-
-
-@pytest.mark.parametrize("split", [False, True])
-async def test_multi_sentence_review_is_independent_of_delta_boundaries(split):
-    reply = live.LiveReply()
-    parts = ["Start with the diagram.", " What changes?"]
-    for chunk in parts if split else ["".join(parts)]:
-        reply.append(chunk)
-    assert await reply.proposal() == "".join(parts)
-    reply.approved = True
-    reply.append(" Late words.")
-    assert reply.invalid and not reply.audio("".join(parts))
+    assert c.claim(manifest, event, "How can I start?")
+    assert not c.claim(manifest, event, "How can I start?")
 
 
 async def test_rtc_capture_has_one_clock_and_flushes_on_pause():
@@ -253,18 +236,6 @@ async def test_rtc_capture_has_one_clock_and_flushes_on_pause():
     await mic.push(bytes(1920))
     mic.clear()
     assert mic.queue.empty()
-
-
-async def test_unpunctuated_stable_proposal_requires_a_quiet_audio_tail():
-    reply = live.LiveReply()
-    reply.append("Try comparing the two pictures")
-    reply.record(LOUD)
-    reply.changed -= 1
-    reply.last_sound -= 1
-    assert await reply.proposal() == reply.text
-    assert not reply.audio(reply.text)
-    reply.approved = True
-    assert reply.audio(reply.text) == LOUD
 
 
 def test_local_models_accept_real_frame_dimensions():
@@ -300,6 +271,28 @@ async def test_pause_after_because_does_not_finalize_a_high_score(conversation):
         c.last_word = 0
         await asyncio.sleep(0.08)
         assert c.finalized
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_incomplete_history_waits_for_the_last_word_without_holding_sound(conversation):
+    c = conversation
+    await c.word("Can you")
+    c.score = 0.999
+    c.last_voice = live.monotonic() - 1
+    c.last_word = 0
+    c.output_time = 3
+    task = asyncio.create_task(c.monitor())
+    try:
+        await c.audio(LOUD)
+        c.browser.send_bytes.assert_awaited_once_with(LOUD)
+        await asyncio.sleep(0.09)
+        assert not c.finalized
+        await c.word(" hear me?")
+        c.last_word = 0
+        await asyncio.sleep(0.09)
+        assert c.question == "Can you hear me?"
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

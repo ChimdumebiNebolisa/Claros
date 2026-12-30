@@ -1847,9 +1847,7 @@ export default function WorkspaceShell({
         return;
       }
       const liveCaption =
-        transcript !== undefined &&
-        playback === tutor.playbackGeneration() &&
-        !context.muted
+        transcript !== undefined && tutor.nativeReply()
           ? tutor.liveCaption(result)
           : undefined;
       actor.send({
@@ -1882,7 +1880,7 @@ export default function WorkspaceShell({
         return;
       }
       if (
-        !liveCaption &&
+        liveCaption === undefined &&
         playback === tutor.playbackGeneration() &&
         (voice ||
           result.action === "readback" ||

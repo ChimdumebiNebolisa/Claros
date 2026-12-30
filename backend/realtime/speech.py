@@ -160,25 +160,6 @@ class SpeechRenderer:
         timer = asyncio.get_running_loop().call_later(IDLE_SECONDS, self.expire, owner)
         self.idle[owner] = (ws, timer)
 
-    async def prepare_live_reply(self, owner):
-        """Overlap static setup with checking. No script or generation request."""
-        if (
-            owner not in self.live
-            or owner in self.idle
-            or owner in self.active
-            or logging.getLogger("websockets.client").isEnabledFor(logging.DEBUG)
-        ):
-            return
-        try:
-            async with asyncio.timeout(5):
-                ws = await self.open_socket()
-        except Exception:
-            return
-        if owner in self.live and owner not in self.active and owner not in self.idle:
-            self.keep(owner, ws)
-        else:
-            await ws.close()
-
     async def finish(self, ws, rid, key, entry):
         # Run outside the HTTP disconnect cancellation scope.
         if ws is not None:
@@ -205,20 +186,6 @@ class SpeechRenderer:
             yield b"false\n"
             return
         # render_speech has already verified the current manifest, turn and exact receipt.
-        # These frames were paid for by the Live session. Never synthesize them again.
-        session = self.sessions.get(owner)
-        if session and session.reply.event_id == event_id:
-            pcm = session.reply.audio(text)
-            if pcm:
-                self.claimed.add(key)
-                session.reply.discard()
-                for pos in range(0, len(pcm), 48000):
-                    yield (
-                        json.dumps(base64.b64encode(pcm[pos : pos + 48000]).decode()).encode()
-                        + b"\n"
-                    )
-                yield b"true\n"
-                return
         self.active.add(owner)
         ws = rid = None
         reserved = False

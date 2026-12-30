@@ -1412,30 +1412,8 @@ async def test_generated_text_cannot_commit_or_promise_to_save_a_learner_answer(
     assert not result.candidate and result.released_text.startswith("Are those")
 
 
-@pytest.mark.parametrize("allow", [True, False])
-async def test_live_hint_replaces_only_the_drafting_step(allow):
-    from backend.realtime.live import LiveReply
-
-    ctx = context("How do I start?", modality="voice_final")
-    audio = LiveReply()
-    audio.append("Compare the dates in the two accounts.")
-    fake = Script(verdict(preserves_student_work=allow))
-    result = await decide(ctx, fake, live_reply=audio)
-    assert [name for name, req in fake.calls] == ["assessor"]
-    assert fake.data(0)["actual_operation"]["released_text"] == audio.text
-    assert len(fake.data(0)["evidence"]["questions"]) == 2
-    assert audio.approved is allow
-    if allow:
-        assert verified(ctx, result)
-        assert result.action == "respond" and result.candidate is None
-    else:
-        assert result.status == "recovery"
-        assert result.released_text != audio.text
-
-
 @pytest.mark.parametrize("intervening", [False, True])
 async def test_voice_shortening_uses_released_scene_after_why(intervening):
-    from backend.realtime.live import LiveReply
 
     first = "The wet pavement glistens beneath the streetlamp, suggesting rain fell."
     history = [Learner(event_id="prior", question_id="q1", text="Give me an example.")]
@@ -1473,18 +1451,16 @@ async def test_voice_shortening_uses_released_scene_after_why(intervening):
         history=tuple(history),
         exposures=tuple(exposures),
     )
-    audio = LiveReply()
-    audio.append("Dark clouds suggest rain.")
     target = "Wet pavement suggests recent rain."
     fake = Script(
         {"target_refs": ["q1"], "sentence": first + " Look closely."},
         {"target_refs": ["q1"], "sentence": target},
         verdict(),
     )
-    result = await decide(ctx, fake, live_reply=audio)
+    result = await decide(ctx, fake)
     assert [s for s, _ in fake.calls] == ["planner", "planner", "assessor"]
     assert all(fake.data(i)["released_example"] == first for i in range(3))
-    assert audio.invalid and result.released_text == target and verified(ctx, result)
+    assert result.released_text == target and verified(ctx, result)
 
 
 async def test_voice_shortening_never_carries_an_example_across_epochs():
@@ -1507,10 +1483,8 @@ async def test_voice_shortening_never_carries_an_example_across_epochs():
 
 
 async def test_live_example_follows_the_same_direction_across_two_follow_ups():
-    from backend.realtime.live import LiveReply
 
-    hint = LiveReply()
-    hint.append("Dark clouds suggest rain.")
+    hint = evidence_example("Dark clouds gather", "rain is likely")
     ctx = context(
         "Could you make the example shorter?",
         modality="voice_final",
@@ -1536,8 +1510,8 @@ async def test_live_example_follows_the_same_direction_across_two_follow_ups():
             ),
         ),
     )
-    fake = Script(verdict())
-    response = await decide(ctx, fake, live_reply=hint)
+    fake = Script(hint, verdict())
+    response = await decide(ctx, fake)
     assert verified(ctx, response)
     assert {"illustrate_evidence", "shorter_illustration"} <= set(fake.data(0)["checks"])
-    assert response.released_text == hint.text
+    assert response.released_text == "Dark clouds gather, suggesting rain is likely."

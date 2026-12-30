@@ -69,7 +69,23 @@ Spoken replies aim for one or two short sentences. Directions alone do not suppl
 
 The additional checks cover narrowly recognizable unsupported credit, arithmetic compensation, equivalent rates or percentages in written units, guessing, offered future confirmation and response fragments. They do not verify arbitrary mathematics or prove complete integrity. The synthetic pilot records stage and rejection categories without rejected messages or hidden reasoning. Treat a failed assessment, expired turn or missing reply as a failure in the relevant opportunity. No live user transcripts are required for this diagnostic.
 
-The default active conversation uses [GPT-Live](https://developers.openai.com/api/docs/guides/live) over a server-owned WebRTC connection with an authenticated control sideband. The browser uses an owner-bound WebSocket to FastAPI. At 1×, the server forwards microphone frames and allows brief native contact replies. GPT-Live receives the current prompt and directions and speaks a short proposal into a temporary server buffer. The signed tutor route plays matching audio after independent review and commit. The normal checked planner handles missing or rejected proposals. The reviewer checks the same fields and all worksheet evidence on both paths. A [duration charge](https://developers.openai.com/api/docs/pricing#live-session-duration) applies during silence and pause. Speech wake and an eight-second idle timeout enable provider standby. Only paused seconds reported by the provider qualify for the lower rate. Each connection reserves 315 seconds against the shared speech limit and closes at five minutes. A missing final usage event retains the full reservation. Scribe and device-only sessions use gpt-live-transcribe with manual commit. Exact readback needs a local browser voice. The [client-secret documentation](https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create/) allows client configuration changes. A client setting cannot prove capability restriction. FastAPI now validates the effective transcription session and exchanges a bounded SDP offer with the provider itself. Only the SDP answer and session metadata return to the browser. Verify the live session type, model and manual commit before enabling the microphone. No vendor-retention guarantee follows from disabling Responses storage. Use explicit keyboard or button approval.
+For active live voice, GPT-Live 1.2 owns the spoken conversation. Stream
+audio and captions over the owner-bound /api/v2/realtime/live connection.
+Do not wait for transcription, storage, a planner, review or resynthesis.
+Tell the tutor to guide without supplying assessed work. Luna Fast reviews
+completed exchanges asynchronously. Only fixed guidance for future turns
+can return to the tutor. This cannot prevent or retract a spoken mistake.
+
+The signed learner history and deterministic worksheet actions run separately.
+Never trust a spoken reply, caption, supervisor result or delegation request
+as a worksheet instruction. A matched live acknowledgement may contain empty
+reply text and no playback receipt. Live dialogue stays in session memory.
+Keep release checks for typed and transcription-only tutoring and rephrases.
+
+The browser keeps its authenticated WebSocket to FastAPI. FastAPI negotiates
+WebRTC with OpenAI. Use transcription-only capture for scribe and device voice.
+The speech ceiling includes live provider time and bounded supervision as well
+as separate dynamic playback. Provider storage is disabled for these calls.
 
 The synthetic trial budget uses [published model rates](https://developers.openai.com/api/docs/models/gpt-6-luna/) of US$0.10 and $0.50 per million input and output tokens. These are the standard rates. For spoken planning and assessment the pilot reserves twice these rates for Fast mode and records the actual service tier. A standard fallback settles at standard rates. Unknown service tiers retain the requested price. Reservations include a 10% margin and hold the full allowance for unmetered failures. Estimates are separate from the invoice. The command below prints the schedule without dispatch.
 

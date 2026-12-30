@@ -6,6 +6,29 @@
 
 ---
 
+## Live voice amendment
+
+This amendment supersedes earlier pre-release assessment rules for active
+live speech only. It does not change closed assessment, scribe-only, typing,
+student approval, deterministic PDF placement or export requirements.
+
+For active live voice, GPT-Live 1.2 owns the spoken conversation. Stream
+audio and captions over the owner-bound /api/v2/realtime/live connection.
+Do not wait for transcription, storage, a planner, review or resynthesis.
+Tell the tutor to guide without supplying assessed work. Luna Fast reviews
+completed exchanges asynchronously. Only fixed guidance for future turns
+can return to the tutor. This cannot prevent or retract a spoken mistake.
+
+The signed learner history and deterministic worksheet actions run separately.
+Never trust a spoken reply, caption, supervisor result or delegation request
+as a worksheet instruction. A matched live acknowledgement may contain empty
+reply text and no playback receipt. Live dialogue stays in session memory.
+Keep release checks for typed and transcription-only tutoring and rephrases.
+
+Measure each turn from the student's last audible speech to meaningful
+tutor audio. Report follow-ups separately, including interruptions, missing
+replies and any disclosure of assessed content. Target less than two seconds.
+
 ## Tutoring amendment · 28 December 2026
 
 The owner-supplied Claros v1.0 reconstruction pack, red-team revision 1, governs
@@ -485,7 +508,7 @@ Secondary actions remain visible but visually subordinate.
 
 - Live captions for both student and Claros speech.
 - Spoken output may be muted while text remains available.
-- With spoken replies enabled, Claros may send the released reply to OpenAI
+- Outside direct live voice, Claros may send the released reply to OpenAI
   for expressive AI speech. Preserve emphasis, quantities and negation. Do
   not add tutoring, filler or reactions. Stream after text assessment without
   checking synthesized speech a second time. Minor spoken variations are

@@ -732,7 +732,7 @@ export function useTutor(
     }
   }
   function toggleMute() {
-    stop();
+    stopPlayback(true);
     const mic = microphone.current;
     if (mic && "mute" in mic) mic.mute(!current().muted);
     actor.send({ type: "TOGGLE_MUTE" });

@@ -55,7 +55,7 @@ approved text and restrict new help when coverage is unknown. Reject incompatibl
 writers. Roll back by disabling generation with the compatible reader in place.
 
 Deterministic actions handle contact, status, explicit learner wording and
-controls. For generated output, assemble verified Unicode spans once. A separate
+controls. For generated text outside live conversation, assemble verified Unicode spans once. A separate
 structured invocation assesses those exact bytes and the proposed operation
 against all known tasks, evidence, restrictions and exposure. Allow one repair
 and recheck within ten seconds. Commit only if still current. No unchecked
@@ -75,21 +75,22 @@ An unrelated illustration may demonstrate a method without answering any
 worksheet target. The independent assessment still checks the full release.
 Use the compact active-question reference `@` only in model output and
 resolve it before checking targets. Use low reasoning effort for each
-independent assessment, including the first spoken reply and any repair.
+independent assessment, including transcription-only replies and any repair.
 Retain all required verdict fields and the same release criteria.
 
-For active tutoring at normal speed, stream microphone audio through the
-owner-bound /api/v2/realtime/live socket to GPT-Live 1.2. Keep the provider
-key on the server. Only brief social exchanges, microphone checks and
-yielding the floor may play directly. GPT-Live proposes spoken tutoring
-using the current task and conversation. Hold its audio on the server and
-assess its exact wording through the same application checks as typing.
-Bind a proposal once to the matching final student words, owner, question,
-epoch and version. Release the matching recording only after independent
-approval, current-turn commit and speech receipt verification. Discard
-interrupted, changed or stale audio. Use the checked text path for repairs
-and worksheet operations. Never let audio, captions or delegation requests
-authorize a worksheet operation. Use transcription-only
+For active live voice, GPT-Live 1.2 owns the spoken conversation. Stream
+audio and captions over the owner-bound /api/v2/realtime/live connection.
+Do not wait for transcription, storage, a planner, review or resynthesis.
+Tell the tutor to guide without supplying assessed work. Luna Fast reviews
+completed exchanges asynchronously. Only fixed guidance for future turns
+can return to the tutor. This cannot prevent or retract a spoken mistake.
+
+The signed learner history and deterministic worksheet actions run separately.
+Never trust a spoken reply, caption, supervisor result or delegation request
+as a worksheet instruction. A matched live acknowledgement may contain empty
+reply text and no playback receipt. Live dialogue stays in session memory.
+Keep release checks for typed and transcription-only tutoring and rephrases.
+Use transcription-only
 WebRTC with verified provider scope for scribe mode and device playback.
 Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved
@@ -99,7 +100,7 @@ Send mono PCM16 at 24 kHz in 40 ms frames. Keep the microphone open while
 listening and during playback. Local activity cuts playback immediately.
 The relay waits for quiet and the provider audio timeline to catch up before
 finalizing a turn. Clear pending sound on pause, interruption or loss of
-authority. Render actual contact captions separately from the signed record.
+authority. Render live captions separately from the signed record.
 No browser command can select the provider model or inject a tool result.
 Reserve five minutes plus shutdown against the speech ceiling before opening
 the connection. Settle by duration and retain the claim on missing usage.
@@ -474,19 +475,11 @@ An empty first edit has nothing to save. If a save completes after erasure, clea
 
 Disclose worksheet storage and possible OpenAI processing before file selection or drop. Keep the question number and instructions visible in the preview, stop before the next question on the page and reserve the completed status for a downloadable PDF.
 
-### Reviewed voice over WebRTC
+### Direct voice over WebRTC
 
-The browser keeps the same authenticated Claros connection and local interruption
-controls. FastAPI negotiates WebRTC with GPT-Live, receives timestamped events
-on its authenticated sideband and holds academic audio until receipt verification.
-A microphone-only browser offer negotiated inactive audio in the provider probe.
-No peer credentials, unreviewed academic media or provider commands cross into the UI.
-Keep the microphone track running on silence for speech wake. Account for the
-provider's final active and paused seconds. Retain the full reservation on uncertainty.
-
-Use local Silero VAD and Smart Turn on bounded, per-session audio. A confident
-prediction can shorten the wait after complete words. Keep extra time for hesitation
-and discard stale estimates. Sentence punctuation alone cannot seal a proposal.
-Review the exact assembled reply with Luna Fast for voice and Luna Standard for
-typing. A later change invalidates the recording. Keep the existing version checks,
-student approval, context restrictions and PDF workflow intact.
+FastAPI negotiates WebRTC and uses the authenticated sideband for streamed
+audio and captions. No peer credentials or provider controls reach the UI.
+Silero VAD and Smart Turn help segment transcripts independently of playback.
+Stop on pause, interruption or observed loss of authority. Cache only immutable
+document data for the session. Settle active and paused seconds plus metered
+Luna supervision. Keep the reservation when final usage is missing.

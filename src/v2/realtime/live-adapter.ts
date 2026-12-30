@@ -11,6 +11,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
   let socket: WebSocket | undefined;
   let closed = false;
   let muted = false;
+  let skipAudio = false;
   let paused = false;
   let cut = false;
   let native = false;
@@ -66,7 +67,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       socket.send(JSON.stringify(value));
   }
   function play(data: ArrayBuffer) {
-    if (!audio || muted || paused || cut || closed) return;
+    if (!audio || muted || skipAudio || paused || cut || closed) return;
     const samples = new Int16Array(data);
     const sound = samples.some((n) => Math.abs(n) > 150);
     if (!sound && !speaking) return;
@@ -170,11 +171,17 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
             "Live voice has reached its limit. You can keep typing.",
           );
         } else if (event.type === "disconnected") fail();
-        else if (event.type === "cut") interrupt();
-        else if (!paused) {
+        else if (event.type === "cut") {
+          interrupt();
+          if (event.continuing) {
+            caption = "";
+            cut = false;
+          }
+        } else if (!paused) {
           if (event.type === "speech") {
             silence();
             native = false;
+            skipAudio = muted;
             cut = false;
             caption = text = "";
             turn = undefined;
@@ -219,13 +226,16 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     },
     mute(value: boolean) {
       muted = value;
-      if (value) interrupt();
+      if (value) {
+        skipAudio = true;
+        silence();
+      }
     },
     get native() {
       return native;
     },
     deliver(reply: TutorTurnResult) {
-      if (!native || cut || muted || paused || closed || !caption) return;
+      if (!native || cut || paused || closed) return;
       turn = reply.turn_id;
       return caption;
     },

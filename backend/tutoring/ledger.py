@@ -187,8 +187,9 @@ def commit(
     *,
     now: datetime,
     version: int,
+    live_ack: bool = False,
 ) -> Authority:
-    """Return the sole publishable transition, or reject before any display or action."""
+    """Commit learner history and checked operations. Live audio has no authority."""
     if (
         authority.pending != event
         or event.deadline <= now
@@ -209,7 +210,15 @@ def commit(
         raise Conflict
     if decision.segments and render(decision.segments, ctx.learners) != decision.released_text:
         raise Conflict
-    if not decision.segments and not is_recovery(decision) and deterministic(ctx) != decision:
+    if live_ack:
+        if (
+            event.modality != "voice_final"
+            or ctx.policy != "active"
+            or event.uncertain
+            or decision != Decision(released_text="")
+        ):
+            raise Conflict
+    elif not decision.segments and not is_recovery(decision) and deterministic(ctx) != decision:
         raise Conflict
     exposures = authority.exposures
     if decision.academic:

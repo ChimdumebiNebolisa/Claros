@@ -13,7 +13,7 @@ MODEL = "gpt-6-luna"
 # Per HTTP request, propagated to the child decision task. Never log evidence.
 usage: ContextVar[list[str] | None] = ContextVar("tutor_usage", default=None)
 MAX_TOKENS = 32_768
-MAX_OUTPUT = {"planner": 1536, "assessor": 1280}
+MAX_OUTPUT = {"planner": 1536, "assessor": 1280, "supervisor": 256}
 _IN_FLIGHT = BoundedSemaphore(4)
 
 
@@ -64,7 +64,7 @@ def request_for(
     voice_turn: bool = False,
 ) -> dict:
     wire = _strict_schema(schema.model_json_schema())
-    if voice_turn:
+    if voice_turn and stage != "supervisor":
         # Both readers see the complete worksheet. Constrain decoding so a
         # miscopied opaque ID cannot waste the one repair or veto a good reply.
         refs = wire["properties"]["target_refs"]

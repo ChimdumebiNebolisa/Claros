@@ -92,25 +92,26 @@ approved text and restrict new help when coverage is unknown. Reject incompatibl
 writers. Roll back by disabling generation with the compatible reader in place.
 
 Deterministic actions handle contact, status, explicit learner wording and
-controls. For generated output, assemble verified Unicode spans once. A separate
+controls. For generated text outside live conversation, assemble verified Unicode spans once. A separate
 structured invocation assesses those exact bytes and the proposed operation
 against all known tasks, evidence, restrictions and exposure. Allow one repair
 and recheck within ten seconds. Commit only if still current. No unchecked
 fallback, model command, or generated automatic answer. Cap authority at 512
 events and 512 KiB. Preserve direct review and export at capacity.
 
-For active tutoring at normal speed, stream microphone audio through the
-owner-bound /api/v2/realtime/live socket to GPT-Live 1.2. Keep the provider
-key on the server. Only brief social exchanges, microphone checks and
-yielding the floor may play directly. GPT-Live proposes spoken tutoring
-using the current task and conversation. Hold its audio on the server and
-assess its exact wording through the same application checks as typing.
-Bind a proposal once to the matching final student words, owner, question,
-epoch and version. Release the matching recording only after independent
-approval, current-turn commit and speech receipt verification. Discard
-interrupted, changed or stale audio. Use the checked text path for repairs
-and worksheet operations. Never let audio, captions or delegation requests
-authorize a worksheet operation. Use transcription-only
+For active live voice, GPT-Live 1.2 owns the spoken conversation. Stream
+audio and captions over the owner-bound /api/v2/realtime/live connection.
+Do not wait for transcription, storage, a planner, review or resynthesis.
+Tell the tutor to guide without supplying assessed work. Luna Fast reviews
+completed exchanges asynchronously. Only fixed guidance for future turns
+can return to the tutor. This cannot prevent or retract a spoken mistake.
+
+The signed learner history and deterministic worksheet actions run separately.
+Never trust a spoken reply, caption, supervisor result or delegation request
+as a worksheet instruction. A matched live acknowledgement may contain empty
+reply text and no playback receipt. Live dialogue stays in session memory.
+Keep release checks for typed and transcription-only tutoring and rephrases.
+Use transcription-only
 WebRTC with verified provider scope for scribe mode and device playback.
 Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved

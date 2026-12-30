@@ -138,3 +138,28 @@ it("releases a late microphone grant without opening a socket", async () => {
   expect(track.stop).toHaveBeenCalledOnce();
   expect(WebSocket).not.toHaveBeenCalled();
 });
+
+it("keeps streaming captions when the receipt arrives first and output is muted", async () => {
+  const { adapter, ws, start, event, events } = setup();
+  await adapter.connect(binding);
+  event("listening");
+  event("speech");
+  event("final", { text: "Why?", native: true, uncertain: false });
+  adapter.mute(true);
+  expect(
+    adapter.deliver({ turn_id: "signed" } as Parameters<
+      typeof adapter.deliver
+    >[0]),
+  ).toBe("");
+  event("caption", { text: "Wet pavement suggests rain." });
+  ws.onmessage({ data: new Int16Array(2400).fill(2000).buffer });
+  adapter.mute(false);
+  ws.onmessage({ data: new Int16Array(2400).fill(2000).buffer });
+  expect(start).not.toHaveBeenCalled();
+  expect(events.at(-1)).toEqual({
+    type: "caption",
+    sourceTurnId: "signed",
+    text: "Wet pavement suggests rain.",
+  });
+  adapter.destroy();
+});

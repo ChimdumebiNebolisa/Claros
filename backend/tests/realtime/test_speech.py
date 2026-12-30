@@ -92,21 +92,6 @@ def body(reply):
     return TutorSpeech.model_validate(reply.model_dump(include=set(TutorSpeech.model_fields)))
 
 
-async def test_live_preparation_never_sends_text_or_generates_speech(app):
-    renderer = app.state.assignment_service.tutor.speech
-    await renderer.prepare_live_reply("inactive")
-    speech.connect.assert_not_called()
-    renderer.live.add("active")
-    await renderer.prepare_live_reply("active")
-    await renderer.prepare_live_reply("active")
-    speech.connect.assert_called_once()
-    assert [event["type"] for event in app.state.socket.sent] == ["session.update"]
-    assert not renderer.claimed
-    assert "active" in renderer.idle
-    await renderer.close()
-    assert app.state.socket.closed
-
-
 async def test_dispatch_only_current_committed_text(app):
     engine = app.state.assignment_service.tutor
     with TestClient(app) as client:
@@ -415,31 +400,33 @@ async def test_reject_wrong_output_id_and_hold_unmetered_usage(app):
     assert app.state.socket.sent[-1]["type"] == "response.cancel"
 
 
-async def test_checked_live_frames_have_real_line_breaks_and_are_single_use(app):
-    import base64
-    from types import SimpleNamespace
+async def test_live_ack_only_records_learner_and_never_renders_twice(app):
+    from backend.realtime.live import Binding, Conversation
 
-    from backend.realtime.live import LiveReply
-
-    renderer = app.state.assignment_service.tutor.speech
-    reply = LiveReply()
-    reply.event_id = "event"
-    reply.append("Compare both cases.")
-    pcm = b"\x00\x10" * 28000
-    reply.record(pcm)
-    reply.last_sound -= 1
-    reply.approved = True
-    renderer.sessions["owner"] = SimpleNamespace(reply=reply)
-
-    async def consume():
-        stream = renderer.stream("owner", "event", reply.text, AsyncMock(return_value=True))
-        return [
-            json.loads(line) for line in b"".join([chunk async for chunk in stream]).splitlines()
-        ]
-
-    chunks = await consume()
-    assert chunks[-1] is True
-    assert b"".join(base64.b64decode(data) for data in chunks[:-1]) == pcm
-    assert await consume() == [False]
-    speech.connect.assert_not_called()
-    await renderer.close()
+    engine = app.state.assignment_service.tutor
+    with TestClient(app) as client:
+        a = _create_sample(client)
+        cookie = client.cookies.get(engine.service.settings.owner_cookie_name)
+        state = await activate(engine, cookie, a)
+        aid, qid = a["assignment_id"], state.question_id
+        binding = Binding(
+            assignment_id=aid,
+            question_id=qid,
+            context_epoch=state.context_epoch,
+            assignment_version=state.assignment_version,
+            mode="conversation",
+        )
+        session = Conversation(AsyncMock(), engine, binding, cookie)
+        owner = (await engine._load(aid, cookie)).manifest.owner_hash
+        engine.speech.sessions[owner] = session
+        request = turn(state, "Could you make that example shorter?").model_copy(
+            update={"modality": "voice_final"}
+        )
+        session.unclaimed.append(request.final_text)
+        stages = []
+        reply = await engine.turn(aid, qid, request, cookie, timings=stages)
+        assert reply.status == "released" and reply.receipt and not reply.speech_receipt
+        assert reply.released_text == "" and reply.candidate is None
+        assert "direct_live" in dict(stages) and "planner" not in dict(stages)
+        assert not (await engine._load(aid, cookie)).manifest.tutor.exposures
+        speech.connect.assert_not_called()

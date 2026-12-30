@@ -469,8 +469,9 @@ export function ConversationWorkspace({
               <p>
                 OpenAI may process speech, messages, drafts and worksheet
                 details. Your conversation stays in this tab. Claros saves
-                drafts, approved answers and academic guidance with the
-                worksheet.
+                drafts, approved answers and guidance from checked text replies
+                with the worksheet. Live replies play immediately. AI reviews
+                them afterward and can miss mistakes.
               </p>
               <p>
                 At normal speed, GPT-Live can listen while Claros talks. Speak

@@ -730,8 +730,6 @@ async def decide(
     *,
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
-    live_reply=None,
-    prepare_speech: Callable[[], None] | None = None,
     diagnostic_codes: list[str] | None = None,
     timings: list[tuple[str, int]] | None = None,
 ) -> Decision:
@@ -755,46 +753,11 @@ async def decide(
         evidence = _evidence(ctx)
         repair = {}
         previous = None
-        spoken = None
-        if live_reply is not None:
-            start = monotonic()
-            # A reference to the published wording must use that wording. A
-            # streaming proposal may still refer to an unreleased first draft.
-            if "released_example" in evidence or (
-                "illustrate_evidence" in evidence["checks"]
-                and "demonstration_requested" in evidence["checks"]
-                and not live_reply.ready.is_set()
-            ):
-                live_reply.discard()
-            else:
-                spoken = await live_reply.proposal()
-            if timings is not None:
-                timings.append(
-                    ("live" if spoken else "live_wait", round(1000 * (monotonic() - start)))
-                )
-        for attempt in range(2):
+        for _ in range(2):
             stage = "planner"
-            if spoken and not attempt:
-                plan = Plan(
-                    intents=("help",),
-                    action="respond",
-                    claims=(),
-                    strategy="worked_example"
-                    if "demonstration_requested" in evidence["checks"]
-                    else "socratic",
-                    credit="unknown",
-                    target_refs=(ctx.question_id,),
-                    academic=True,
-                    segments=(_Text(kind="tutor_origin", text=spoken),),
-                    candidate=None,
-                )
-            else:
-                if live_reply is not None and prepare_speech is not None:
-                    prepare_speech()
-                    prepare_speech = None
-                plan = await _call(
-                    provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
-                )
+            plan = await _call(
+                provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
+            )
             record("plan." + plan.action)
             if plan.action == "abstain":
                 break
@@ -861,10 +824,6 @@ async def decide(
                 record("veto.omitted_target")
             _targets(ctx, verdict.target_refs)
             if verdict.permits(plan) and binding == _binding(ctx, decision):
-                if live_reply is not None and spoken and not attempt:
-                    live_reply.approved = True
-                    if timings is not None:
-                        timings.append(("live_approved", 0))
                 return decision.model_copy(update={"checked_binding": binding})
             if verdict.decision != "revise" or not verdict.reasons:
                 break

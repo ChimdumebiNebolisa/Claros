@@ -372,27 +372,7 @@ class TutorEngine:
             return await planner.decide(ctx, None)
         self.owners.add(m.owner_hash)
 
-        def prepare_speech():
-            self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
-
-        proposal = None
-        if event.modality == "voice_final" and m.owner_hash in self.speech.live:
-            live = self.speech.sessions.get(m.owner_hash)
-            if (
-                live
-                and ctx.policy == "active"
-                and ctx.history_complete
-                and not event.uncertain
-                and ctx.explicit_intent in {"none", "help"}
-            ):
-                proposal = live.claim(m, event, ctx.learners[-1].text)
-                if not proposal and timings is not None:
-                    timings.append(("live_unmatched", 0))
-            elif timings is not None:
-                timings.append(("live_restricted" if live else "live_missing", 0))
-            if not proposal:
-                prepare_speech()
-        elif event.modality == "voice_final" and timings is not None:
+        if event.modality == "voice_final" and timings is not None:
             timings.append(("live_missing", 0))
         job = asyncio.create_task(
             planner.decide(
@@ -400,8 +380,6 @@ class TutorEngine:
                 self.provider,
                 deadline=deadline,
                 timings=timings,
-                live_reply=proposal,
-                prepare_speech=prepare_speech,
             )
         )
         self.running[event.event_id] = job
@@ -529,6 +507,22 @@ class TutorEngine:
         # commit. Publish both in one generation-checked write. A racing change
         # still fails the same CAS, and a retry still gets the committed receipt.
         decision = deterministic(ctx) if body.modality == "voice_final" else None
+        live = self.speech.sessions.get(m.owner_hash)
+        direct = bool(
+            live
+            and body.modality == "voice_final"
+            and body.explicit_intent in {"none", "help"}
+            and not body.uncertain
+            and ctx.policy == "active"
+            and live.claim(m, event, body.final_text)
+        )
+        if direct:
+            if timings is not None:
+                timings.append(("direct_live", 0))
+            # The microphone already has its own audio and caption stream.
+            # Sign only the learner event. No invented reply, replay or model action.
+            if decision is None or (decision.action == "respond" and decision.status != "blocked"):
+                decision = Decision(released_text="")
         if (
             decision
             and decision.action in {"respond", "focus_answer", "focus_message"}
@@ -581,7 +575,15 @@ class TutorEngine:
                 next(task.source for task in tasks if task.question_id == question_id) or ""
             )
             updated, candidate, rephrase = _apply(active, q, decision, s._now(), source_text)
-            terminal = ledger.commit(t, event, ctx, decision, now=s._now(), version=updated.version)
+            terminal = ledger.commit(
+                t,
+                event,
+                ctx,
+                decision,
+                now=s._now(),
+                version=updated.version,
+                live_ack=direct and decision == Decision(released_text=""),
+            )
         except (DomainError, ValueError):
             updated = active
             candidate = rephrase = None
@@ -604,6 +606,7 @@ class TutorEngine:
             speech_receipt=(
                 self.speech.receipt(event.event_id, decision.released_text)
                 if self.speech.enabled
+                and not direct
                 and terminal.policy == "active"
                 and decision.action == "respond"
                 and decision.status in {"released", "clarify", "recovery"}
