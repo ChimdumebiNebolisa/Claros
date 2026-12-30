@@ -94,7 +94,7 @@ async def test_late_word_joins_before_end_of_turn(conversation):
     await c.word("I want to write it by")
     c.last_word = c.last_voice = 0
     c.speech_end = 3
-    c.output_time = 4.9
+    c.input_time = c.output_time = 4.9
     monitor = asyncio.create_task(c.monitor())
     try:
         await asyncio.sleep(0.1)
