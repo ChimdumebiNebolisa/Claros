@@ -475,6 +475,10 @@ def test_writing_is_distinct_from_pausing():
     [
         ("I want to write it by myself.", "focus_answer"),
         ("I want to write it by myself, please.", "focus_answer"),
+        ("I would like to write this by my I myself,", "focus_answer"),
+        ("I'll type my answer by my, myself.", "focus_answer"),
+        ("I want to write it by my self.", "focus_answer"),
+        ("I want to write it by my", "respond"),
         ("I want to write one sentence.", "focus_answer"),
         ("I want to write about plants.", "focus_answer"),
         ("I want to write an answer.", "focus_answer"),

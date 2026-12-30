@@ -75,23 +75,33 @@ def test_offline_mapping_refuses_uncertain_context_or_missing_questions(prompt: 
         _offline_mapping(ir, questions)
 
 
+@pytest.mark.parametrize("include_instruction", [False, True])
 @pytest.mark.parametrize(
     ("number", "x", "keep"),
     [("1", 46_000, False), ("1", 330_000, True), ("7", 46_000, True)],
 )
 def test_mapped_question_keeps_values_but_excludes_its_margin_number(
-    number: str, x: int, keep: bool
+    number: str, x: int, keep: bool, include_instruction: bool
 ) -> None:
     # The sample PDF's small margin badge sorts after the larger question text.
     ir, blocks = make_document(
         (
             BlockSpec(
-                "q", "text", (72_000, 217_691, 256_912, 230_691), "Why do plants need sunlight?"
+                "q",
+                "text",
+                (72_000, 217_691, 256_912, 230_691),
+                "Why do plants need sunlight?",
+                "newline",
             ),
-            BlockSpec("n", "text", (x, 220_070, x + 5_560, 230_070), number),
+            BlockSpec("n", "text", (x, 220_070, x + 5_560, 230_070), number, "space"),
+            BlockSpec(
+                "i", "text", (72_000, 238_000, 290_000, 248_000), "Use evidence from lesson 1."
+            ),
         )
     )
     ids = (blocks["q"].id, blocks["n"].id)
+    if include_instruction:
+        ids += (blocks["i"].id,)
     question = SemanticQuestionOutput(
         question_key="q_001",
         prompt_block_ids=ids,
@@ -103,9 +113,11 @@ def test_mapped_question_keeps_values_but_excludes_its_margin_number(
     (result,) = _questions_from_semantic_mapping(
         ir, validate_mapping(output, ir), limits=PreflightLimits()
     )
-    expected = ids if keep else (blocks["q"].id,)
+    expected = ids if keep else (blocks["q"].id, *ids[2:])
     assert result.prompt_block_ids == expected
     assert result.exact_prompt == ir.reconstruct_text(expected)
+    if include_instruction and not keep:
+        assert result.exact_prompt == "Why do plants need sunlight?\nUse evidence from lesson 1."
 
 
 def test_pdf_worker_receives_no_application_secrets(tmp_path: Path, monkeypatch) -> None:

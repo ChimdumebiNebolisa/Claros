@@ -267,7 +267,9 @@ def _writing_control(text: str) -> Decision | None:
         r"(?:i (?:already )?know (?:it|the answer)[,!. ]+)?"
         r"(?:(?:i(?:'ll| can| want to| would like to|'d like to| will)|let me) "
         r"(?:write|type|say|do|answer|try) (?:"
-        r"(?:(?:it|this|mine|(?:my|the) answer) )?(?:(?:by )?myself|on my own|now)|"
+        r"(?:(?:it|this|mine|(?:my|the) answer) )?"
+        # Realtime can split "myself" and repeat the first syllable on a restart.
+        r"(?:(?:by (?:my[,. -]+(?:i )?)?)?my ?self|on my own|now)|"
         r"my own (?:answer|sentence)(?: (?:by )?myself)?)|"
         r"i(?: want to| would like to|'d like to) (?:write|type)"
         r"(?: (?:an answer|my answer|(?:a|one) sentence|about [^\W\d_][^.!?]*|it down))?|"
@@ -286,6 +288,13 @@ def _writing_control(text: str) -> Decision | None:
         re.I,
     ):
         return _clarify("What would you like me to write down?")
+    if re.fullmatch(
+        _POLITE + r"i (?:want|would like) to (?:write|type) "
+        r"(?:it|this|my answer) by(?: my)?[,.?!]*",
+        text,
+        re.I,
+    ):
+        return _clarify("Did you want to write it yourself? Take your time.")
     if re.fullmatch(
         _POLITE + r"my answer is (?:actually )?(?:wrong|incorrect|not ready(?: yet)?|"
         r"not (?:done|finished)(?: yet)?)[,.!]*",
