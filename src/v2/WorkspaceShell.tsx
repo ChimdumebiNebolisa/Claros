@@ -1735,6 +1735,7 @@ export default function WorkspaceShell({
         type: "GUIDED_STUDENT_TURN",
         text,
         input: voice ? "voice" : "typed",
+        alreadySpeaking: transcript !== undefined && tutor.nativeReply(),
       });
       optimisticId = actor.getSnapshot().context.guidedTurns.at(-1)?.id;
     };

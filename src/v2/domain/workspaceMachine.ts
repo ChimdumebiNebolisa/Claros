@@ -138,6 +138,7 @@ export type WorkspaceEvent =
     }
   | {
       type: "GUIDED_STUDENT_TURN";
+      alreadySpeaking?: boolean;
       text: string;
       sourceTurnId?: string;
       sessionId?: string;
@@ -672,7 +673,11 @@ export const workspaceMachine = setup({
       captureState: () => "active" as const,
       error: () => null,
     }),
-    setVoiceThinking: assign({ voiceState: () => "thinking" as const }),
+    setVoiceThinking: assign(({ event }) =>
+      event.type === "GUIDED_STUDENT_TURN" && event.alreadySpeaking
+        ? {}
+        : { voiceState: "thinking" as const },
+    ),
     setVoiceSpeaking: assign({ voiceState: () => "speaking" as const }),
     setReportedVoiceState: assign(({ context, event }) => {
       if (event.type !== "VOICE_STATE_CHANGED") return {};
@@ -915,7 +920,10 @@ export const workspaceMachine = setup({
                 sessionId: event.sessionId,
               },
             ],
-            voiceState: "ready" as const,
+            voiceState:
+              context.voiceState === "speaking"
+                ? ("speaking" as const)
+                : ("ready" as const),
           }
         : {},
     ),

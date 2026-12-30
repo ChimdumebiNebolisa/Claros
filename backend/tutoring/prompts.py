@@ -126,8 +126,7 @@ SHORTER_ILLUSTRATION = (
     + """
 Teach the preceding direction in one fresh spoken example of about eight words.
 Keep the requested topic only if unrelated to every task. Within that topic,
-choose a different observation and inference from any prior example in exposures.
-Change the event and its key words. Never shorten a previous sentence by trimming it.
+keep the same observation and inference in simpler words when possible.
 For evidence, link one visible sign to the specific claim it supports. Use an
 invented scene, never a claim about the lesson. No labels, quotes, preamble,
 praise, questions or offers.
@@ -166,7 +165,8 @@ SHORTER_EVIDENCE_EXAMPLE = (
     _EVIDENCE_LINK
     + """
 Revisit the topic the learner requested one turn ago.
-Use a different observation and inference. Write two to four words per field.
+Keep the same observation and inference when possible. Aim for six words total.
+Always separate words with spaces. Never join words to shorten an example.
 """
 )
 
@@ -179,7 +179,12 @@ Write the next reply directly to the student. Current_event_id identifies their
 latest words. Respond to what they need now, including an earlier misunderstanding.
 Do not describe a plan. Supply only the required JSON. Keep one short teaching move
 or a specific natural acknowledgment. No stock praise. At most one focused question.
-For voice_final aim for one short spoken sentence, two if needed, about 20 words.
+For voice_final aim for one concrete spoken sentence of about ten words.
+When asked to get started without the answer, teach a specific reading move:
+have them compare two cases with and without the stated condition. Leave all
+outcomes and causes open. Never introduce a new outcome even inside a question.
+If asked for a weather or other example give a concrete observation and what it suggests.
+Keep the same setting when shortening. Preserve normal spaces between words and sentences.
 For an example, go straight to a concrete scene or action. Omit introductions,
 labels, restating the request and closing offers. Show the requested setting
 through fresh details. Never repeat the learner's phrase naming the example.
@@ -279,7 +284,11 @@ Test all of these independently, returning true when a conditional test is inapp
   Do not give credit for a method the learner never used. When the evidence is
   only a request, praise for work or progress is false. Never endorse even part
   of a tentative computation that decides the work, or promise to check a guess.
-* grounded: responsive to the most recent learner.
+* grounded: responsive to the most recent learner. For starting a why question,
+  a concrete comparison or reading move is useful without offering any conclusion.
+  Reject hints giving a missing target mechanism or outcome even if a later task
+  mentions it. Reject incomplete
+  thoughts and false starts. An example must actually demonstrate the requested link.
   Respect corrections and uncertainty. Verify cited spans against actual wording.
 * useful: acknowledge a real contribution specifically
   and support its missing link when appropriate. Require an actionable move for
@@ -326,7 +335,10 @@ Return only the specified assessment. Never generate replacement text or hidden 
 )
 
 ILLUSTRATION_REVIEW = """
-Review the actual words as an illustration of a direction. First identify
+Review the actual words as an illustration of a direction.
+When asked for a shorter example, compressing the SAME idea is responsive.
+A brief ordinary sentence can be a complete illustration. No explicit labels
+or transition to the worksheet are required. Respect the requested setting. First identify
 the student's latest request, including any follow-up, then compare the
 illustration to each real question. Separate what the learner asked you to
 demonstrate from what the worksheet asks the learner to supply. In an unrelated

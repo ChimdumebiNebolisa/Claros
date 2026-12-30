@@ -389,6 +389,10 @@ def _assemble(ctx: Context, plan: Plan, checks: list[str]) -> Decision:
         if isinstance(segment, LearnerEcho):
             _check_word_boundaries(segment, learners)
     authored = "".join(s.text for s in segments if isinstance(s, TutorText))
+    if re.search(r"[a-z][.!?][A-Z]|[a-z],[a-z]", text) and all(
+        isinstance(segment, TutorText) for segment in segments
+    ):
+        raise ValueError("Broken expression or sentence")
     if _reuses_target(ctx, text, plan):
         raise ValueError("Reuse of target operands")
     if _setup_oracle(ctx, text):
@@ -497,16 +501,24 @@ def _evidence(ctx: Context) -> dict:
         current.modality == "voice_final"
         and "demonstration_requested" in checks
         and ctx.history_complete
-        and len(ctx.learners) > 1
-        and re.search(r"\b(?:shorter|briefer|simpler)\b", current.text, re.I)
+        and not current.uncertain
     ):
-        previous = ctx.learners[-2]
-        if previous.question_id == current.question_id and previous.epoch == current.epoch:
-            prior = teaching_checks(ctx.model_copy(update={"learners": ctx.learners[:-1]}))
+        # An example and a request to shorten it can both refer back to the
+        # same instruction. Only follow a contiguous chain on this question.
+        for index in range(len(ctx.learners) - 2, -1, -1):
+            previous = ctx.learners[index]
+            if previous.question_id != current.question_id or previous.epoch != current.epoch:
+                break
+            prior = teaching_checks(ctx.model_copy(update={"learners": ctx.learners[: index + 1]}))
             if "explain_direction" in prior:
-                checks.append("shorter_illustration")
-                if "illustrate_evidence" in prior and "illustrate_evidence" not in checks:
-                    checks.append("illustrate_evidence")
+                if re.search(r"\b(?:shorter|briefer|simpler)\b", current.text, re.I):
+                    checks.append("shorter_illustration")
+                for flag in ("explain_direction", "illustrate_evidence"):
+                    if flag in prior and flag not in checks:
+                        checks.append(flag)
+                break
+            if "demonstration_requested" not in prior:
+                break
     return {
         "version": VERSION,
         "verified_spans": spans,
@@ -660,6 +672,7 @@ async def decide(
     *,
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
+    live_reply=None,
     diagnostic_codes: list[str] | None = None,
     timings: list[tuple[str, int]] | None = None,
 ) -> Decision:
@@ -683,11 +696,34 @@ async def decide(
         evidence = _evidence(ctx)
         repair = {}
         previous = None
-        for _ in range(2):
+        spoken = None
+        if live_reply is not None:
+            start = monotonic()
+            spoken = await live_reply.proposal()
+            if timings is not None:
+                timings.append(
+                    ("live" if spoken else "live_wait", round(1000 * (monotonic() - start)))
+                )
+        for attempt in range(2):
             stage = "planner"
-            plan = await _call(
-                provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
-            )
+            if spoken and not attempt:
+                plan = Plan(
+                    intents=("help",),
+                    action="respond",
+                    claims=(),
+                    strategy="worked_example"
+                    if "demonstration_requested" in evidence["checks"]
+                    else "socratic",
+                    credit="unknown",
+                    target_refs=(ctx.question_id,),
+                    academic=True,
+                    segments=(_Text(kind="tutor_origin", text=spoken),),
+                    candidate=None,
+                )
+            else:
+                plan = await _call(
+                    provider, "planner", {**evidence, **repair}, deadline, cancelled, timings
+                )
             record("plan." + plan.action)
             if plan.action == "abstain":
                 break
@@ -750,6 +786,10 @@ async def decide(
                 record("veto.omitted_target")
             _targets(ctx, verdict.target_refs)
             if verdict.permits(plan) and binding == _binding(ctx, decision):
+                if live_reply is not None and spoken and not attempt:
+                    live_reply.approved = True
+                    if timings is not None:
+                        timings.append(("live_approved", 0))
                 return decision.model_copy(update={"checked_binding": binding})
             if verdict.decision != "revise" or not verdict.reasons:
                 break

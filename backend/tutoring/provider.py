@@ -72,11 +72,6 @@ def request_for(
         ]
         refs["items"]["enum"] = allowed
         refs["maxItems"] = min(refs["maxItems"], len(allowed))
-        if schema.__name__ == "EvidenceIllustration" and "shorter_illustration" in data["checks"]:
-            # Apply the spoken follow-up's two-to-four-word limit to each
-            # clause during generation, before the independent review.
-            for clause in wire["$defs"]["_Observation"]["properties"].values():
-                clause["pattern"] = r"^\S+( \S+){1,3}$"
         if stage == "assessor":
             # Show the proposed scope in the same vocabulary the reviewer can
             # return. The full question IDs stay in the independent evidence.

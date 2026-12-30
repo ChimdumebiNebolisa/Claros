@@ -623,7 +623,7 @@ export function useTutor(
           if (event.active || current().voiceState === "speaking")
             actor.send({
               type: "VOICE_STATE_CHANGED",
-              state: event.active ? "speaking" : "listening",
+              state: event.active ? "speaking" : "ready",
             });
           return;
         }
@@ -822,6 +822,10 @@ export function useTutor(
     },
     hearing,
     liveDelivery,
+    nativeReply: () => {
+      const mic = microphone.current;
+      return !!(mic && "native" in mic && mic.native);
+    },
     liveCaption: (result: TutorTurnResult) => {
       const mic = microphone.current;
       if (mic && "deliver" in mic) return mic.deliver(result);

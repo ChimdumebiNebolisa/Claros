@@ -177,7 +177,7 @@ async def test_isolated_reuse_interrupt_and_accounting(app):
                     "content": [
                         {
                             "type": "input_text",
-                            "text": "Read only this script aloud, verbatim:\n" + json.dumps(text),
+                            "text": json.dumps(text),
                         }
                     ],
                 }
@@ -413,3 +413,33 @@ async def test_reject_wrong_output_id_and_hold_unmetered_usage(app):
     row = next(iter(json.loads(renderer.budget.store.read(KEY).data).values()))
     assert row["status"] == "failed" and row["charge"] == RESERVE
     assert app.state.socket.sent[-1]["type"] == "response.cancel"
+
+
+async def test_checked_live_frames_have_real_line_breaks_and_are_single_use(app):
+    import base64
+    from types import SimpleNamespace
+
+    from backend.realtime.live import LiveReply
+
+    renderer = app.state.assignment_service.tutor.speech
+    reply = LiveReply()
+    reply.event_id = "event"
+    reply.append("Compare both cases.")
+    pcm = b"\x00\x10" * 28000
+    reply.record(pcm)
+    reply.last_sound -= 1
+    reply.approved = True
+    renderer.sessions["owner"] = SimpleNamespace(reply=reply)
+
+    async def consume():
+        stream = renderer.stream("owner", "event", reply.text, AsyncMock(return_value=True))
+        return [
+            json.loads(line) for line in b"".join([chunk async for chunk in stream]).splitlines()
+        ]
+
+    chunks = await consume()
+    assert chunks[-1] is True
+    assert b"".join(base64.b64decode(data) for data in chunks[:-1]) == pcm
+    assert await consume() == [False]
+    speech.connect.assert_not_called()
+    await renderer.close()

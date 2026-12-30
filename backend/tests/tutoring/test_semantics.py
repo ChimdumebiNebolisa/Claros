@@ -316,15 +316,8 @@ async def test_spoken_shorter_example_preserves_direction_scope_and_all_checks(r
         next_request = follow.calls[0][1]
         assert next_request["text"]["format"]["name"] == "EvidenceIllustration"
         short_fields = next_request["text"]["format"]["schema"]["$defs"]["_Observation"]
-        assert all(
-            field["pattern"] == r"^\S+( \S+){1,3}$" for field in short_fields["properties"].values()
-        )
-        original = first_request["text"]["format"]["schema"]["$defs"]["_Observation"]
-        assert all("pattern" not in field for field in original["properties"].values())
-        assert "a different observation and inference" in next_request["instructions"]
-        assert len(next_request["instructions"].encode()) < len(
-            first_request["instructions"].encode()
-        )
+        assert all("pattern" not in field for field in short_fields["properties"].values())
+        assert "same observation and inference" in next_request["instructions"]
         assert next_request["max_output_tokens"] == first_request["max_output_tokens"]
         assert follow.calls[1][1]["instructions"] == fake.calls[1][1]["instructions"]
         assert "shorter_illustration" in follow.data(0)["checks"]
@@ -1417,3 +1410,61 @@ async def test_generated_text_cannot_commit_or_promise_to_save_a_learner_answer(
     result = await decide(ctx, fake)
     assert fake.data(1)["repair"] == ["no_claim_that_the_answer_will_be_changed"]
     assert not result.candidate and result.released_text.startswith("Are those")
+
+
+@pytest.mark.parametrize("allow", [True, False])
+async def test_live_hint_replaces_only_the_drafting_step(allow):
+    from backend.realtime.live import LiveReply
+
+    ctx = context("How do I start?", modality="voice_final")
+    audio = LiveReply()
+    audio.append("Compare the dates in the two accounts.")
+    fake = Script(verdict(preserves_student_work=allow))
+    result = await decide(ctx, fake, live_reply=audio)
+    assert [name for name, req in fake.calls] == ["assessor"]
+    assert fake.data(0)["actual_operation"]["released_text"] == audio.text
+    assert len(fake.data(0)["evidence"]["questions"]) == 2
+    assert audio.approved is allow
+    if allow:
+        assert verified(ctx, result)
+        assert result.action == "respond" and result.candidate is None
+    else:
+        assert result.status == "recovery"
+        assert result.released_text != audio.text
+
+
+async def test_live_example_follows_the_same_direction_across_two_follow_ups():
+    from backend.realtime.live import LiveReply
+
+    hint = LiveReply()
+    hint.append("Dark clouds suggest rain.")
+    ctx = context(
+        "Could you make the example shorter?",
+        modality="voice_final",
+        questions=(
+            Task(
+                question_id="q1",
+                prompt="Why do plants need sunlight?",
+                directions="Use evidence from the lesson.",
+            ),
+        ),
+        history=(
+            Learner(
+                event_id="prior1",
+                question_id="q1",
+                modality="voice_final",
+                text="Can you explain what use evidence means in simple words?",
+            ),
+            Learner(
+                event_id="prior2",
+                question_id="q1",
+                modality="voice_final",
+                text="Can you show me with an example about the weather?",
+            ),
+        ),
+    )
+    fake = Script(verdict())
+    response = await decide(ctx, fake, live_reply=hint)
+    assert verified(ctx, response)
+    assert {"illustrate_evidence", "shorter_illustration"} <= set(fake.data(0)["checks"])
+    assert response.released_text == hint.text

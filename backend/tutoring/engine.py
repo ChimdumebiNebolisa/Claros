@@ -371,10 +371,23 @@ class TutorEngine:
         ):
             return await planner.decide(ctx, None)
         self.owners.add(m.owner_hash)
+        proposal = None
         if event.modality == "voice_final" and m.owner_hash in self.speech.live:
-            self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
+            live = self.speech.sessions.get(m.owner_hash)
+            if (
+                live
+                and ctx.policy == "active"
+                and ctx.history_complete
+                and not event.uncertain
+                and ctx.explicit_intent in {"none", "help"}
+            ):
+                proposal = live.claim(m, event, ctx.learners[-1].text)
+            if not proposal:
+                self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
         job = asyncio.create_task(
-            planner.decide(ctx, self.provider, deadline=deadline, timings=timings)
+            planner.decide(
+                ctx, self.provider, deadline=deadline, timings=timings, live_reply=proposal
+            )
         )
         self.running[event.event_id] = job
         try:

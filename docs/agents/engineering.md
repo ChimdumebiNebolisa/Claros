@@ -102,10 +102,15 @@ events and 512 KiB. Preserve direct review and export at capacity.
 For active tutoring at normal speed, stream microphone audio through the
 owner-bound /api/v2/realtime/live socket to GPT-Live 1.2. Keep the provider
 key on the server. Only brief social exchanges, microphone checks and
-yielding the floor may use native audio. Route completed student words
-through the same checked application turns as typing. Never let audio,
-captions or delegation requests authorize a worksheet operation. Academic
-audio requires an independently released, current reply. Use transcription-only
+yielding the floor may play directly. GPT-Live proposes spoken tutoring
+using the current task and conversation. Hold its audio on the server and
+assess its exact wording through the same application checks as typing.
+Bind a proposal once to the matching final student words, owner, question,
+epoch and version. Release the matching recording only after independent
+approval, current-turn commit and speech receipt verification. Discard
+interrupted, changed or stale audio. Use the checked text path for repairs
+and worksheet operations. Never let audio, captions or delegation requests
+authorize a worksheet operation. Use transcription-only
 WebRTC with verified provider scope for scribe mode and device playback.
 Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved

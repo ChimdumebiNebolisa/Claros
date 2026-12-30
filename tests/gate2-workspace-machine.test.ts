@@ -203,6 +203,24 @@ describe("Claros V2 workspace machine", () => {
     }
   });
 
+  it("keeps an audible Live response speaking through transcript and commit", () => {
+    const actor = startAssignment();
+    actor.send({ type: "VOICE_START" });
+    actor.send({ type: "VOICE_STATE_CHANGED", state: "speaking" });
+    actor.send({
+      type: "GUIDED_STUDENT_TURN",
+      input: "voice",
+      text: "Hello",
+      alreadySpeaking: true,
+    });
+    expect(actor.getSnapshot().context.voiceState).toBe("speaking");
+    actor.send({ type: "GUIDED_REPLY", text: "Hi!" });
+    expect(actor.getSnapshot().context.voiceState).toBe("speaking");
+    actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
+    expect(actor.getSnapshot().context.voiceState).toBe("ready");
+    expect(actor.getSnapshot().context.captureState).toBe("active");
+  });
+
   it("exposes speaking, interruption, and a deterministic return to ready", () => {
     const actor = startAssignment();
     actor.send({ type: "CHOOSE_GUIDED" });

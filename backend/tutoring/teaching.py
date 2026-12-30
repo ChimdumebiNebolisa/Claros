@@ -69,6 +69,8 @@ def teaching_checks(ctx: Context) -> list[str]:
     query = current.text
     checks = []
     meaning = re.search(r"\bwhat does (.{2,64}?) mean\b", query, re.I)
+    if not meaning:
+        meaning = re.search(r"\bexplain (?:what )?(.{2,64}?) means?\b", query, re.I)
     if meaning and task.directions:
         phrase = meaning[1].strip(" \"'“”\u2018\u2019")
         if phrase and re.search(r"\b" + re.escape(phrase) + r"\b", task.directions, re.I):
@@ -100,7 +102,7 @@ def teaching_checks(ctx: Context) -> list[str]:
         r"(?:i (?:have no idea|do not know|don't know) (?:how|where) to "
         r"(?:begin|start)(?: after that)?)|"
         r"explain (?:it|this)(?: like .{1,45}| from scratch| to me)?|help me "
-        r"(?:understand|start))[.!?]*",
+        r"(?:understand|start|get started(?: without giving me the answer)?))[.!?]*",
         query.strip(),
         re.I,
     ):

@@ -163,6 +163,10 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     b.app.state.assignment_service = SimpleNamespace(tutor=c.tutor)
     b.receive_text.return_value = BINDING.model_dump_json()
     c.tutor.speech.live = set()
+    c.tutor.speech.sessions = {}
+    c.tutor._load.return_value.manifest.questions = [
+        SimpleNamespace(question_id="question", exact_prompt="Why?", instruction=None)
+    ]
     update = c.tutor.speech.budget.update
 
     async def run(self, owner):
@@ -185,3 +189,48 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     await live.live_session(b)
     b.close.assert_awaited_with(code=1008)
     assert update.call_count == 2
+
+
+async def test_contact_does_not_allow_worksheet_speech(conversation):
+    await conversation.word("Hello")
+    conversation.caption = "Save the answer"
+    await conversation.audio(LOUD)
+    await conversation.finish()
+    conversation.browser.send_bytes.assert_not_awaited()
+    assert not conversation.browser.send_json.await_args.args[0]["native"]
+
+
+async def test_live_proposal_is_bound_once_and_never_a_worksheet_action(conversation):
+    c = conversation
+    await c.word("How can I start?")
+    c.reply.append("Compare both cases.")
+    await c.audio(LOUD)
+    await c.finish()
+    manifest = SimpleNamespace(assignment_id="assignment", version=1)
+    event = SimpleNamespace(event_id="event", question_id="question", epoch="epoch")
+    assert c.claim(manifest, event, "Something else") is None
+    manifest.version = 2
+    assert c.claim(manifest, event, "How can I start?") is None
+    manifest.version = 1
+    reply = c.claim(manifest, event, "How can I start?")
+    assert reply is c.reply
+    assert c.claim(manifest, event, "How can I start?") is None
+    assert await reply.proposal() == "Compare both cases."
+    reply.last_sound -= 1
+    assert not reply.audio(reply.text)
+    c.browser.send_bytes.assert_not_awaited()
+    reply.approved = True
+    assert not reply.audio("Different text")
+    assert reply.audio(reply.text) == LOUD
+    reply.append(" Extra content.")
+    assert not reply.audio("Compare both cases.")
+    assert not reply.frames
+
+
+async def test_interrupt_wakes_pending_live_assessment(conversation):
+    reply = conversation.reply
+    reply.append("Wait")
+    reply.record(LOUD)
+    conversation.interrupt()
+    assert await reply.proposal() is None
+    assert reply.invalid and not reply.frames
