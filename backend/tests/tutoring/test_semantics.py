@@ -1433,6 +1433,79 @@ async def test_live_hint_replaces_only_the_drafting_step(allow):
         assert result.released_text != audio.text
 
 
+@pytest.mark.parametrize("intervening", [False, True])
+async def test_voice_shortening_uses_released_scene_after_why(intervening):
+    from backend.realtime.live import LiveReply
+
+    first = "The wet pavement glistens beneath the streetlamp, suggesting rain fell."
+    history = [Learner(event_id="prior", question_id="q1", text="Give me an example.")]
+    exposures = [
+        Exposure(
+            event_id="prior",
+            question_id="q1",
+            strategy="worked_example",
+            segments=(TutorText(text=first),),
+        )
+    ]
+    if intervening:
+        why = context(
+            "Why does that detail count as evidence?",
+            modality="voice_final",
+            history=tuple(history),
+            exposures=tuple(exposures),
+        )
+        because = "Rain leaves pavement wet."
+        check = Script(plan(because, strategy="socratic"), verdict())
+        assert verified(why, await decide(why, check))
+        assert check.data(1)["example_request"] == "explain"
+        history.append(why.learners[-1].model_copy(update={"event_id": "why"}))
+        exposures.append(
+            Exposure(
+                event_id="why",
+                question_id="q1",
+                strategy="socratic",
+                segments=(TutorText(text=because),),
+            )
+        )
+    ctx = context(
+        "Could you make the example shorter?",
+        modality="voice_final",
+        history=tuple(history),
+        exposures=tuple(exposures),
+    )
+    audio = LiveReply()
+    audio.append("Dark clouds suggest rain.")
+    target = "Wet pavement suggests recent rain."
+    fake = Script(
+        {"target_refs": ["q1"], "sentence": first + " Look closely."},
+        {"target_refs": ["q1"], "sentence": target},
+        verdict(),
+    )
+    result = await decide(ctx, fake, live_reply=audio)
+    assert [s for s, _ in fake.calls] == ["planner", "planner", "assessor"]
+    assert all(fake.data(i)["released_example"] == first for i in range(3))
+    assert audio.invalid and result.released_text == target and verified(ctx, result)
+
+
+async def test_voice_shortening_never_carries_an_example_across_epochs():
+    from backend.tutoring.planner import _evidence
+
+    ctx = context(
+        "Make the example shorter.",
+        modality="voice_final",
+        history=(Learner(event_id="old", question_id="q1", text="An example?", epoch="old"),),
+        exposures=(
+            Exposure(
+                event_id="old",
+                question_id="q1",
+                strategy="worked_example",
+                segments=(TutorText(text="Wet pavement suggests rain."),),
+            ),
+        ),
+    )
+    assert "released_example" not in _evidence(ctx)
+
+
 async def test_live_example_follows_the_same_direction_across_two_follow_ups():
     from backend.realtime.live import LiveReply
 

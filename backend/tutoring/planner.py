@@ -483,6 +483,48 @@ def _assemble(ctx: Context, plan: Plan, checks: list[str]) -> Decision:
     )
 
 
+def _example_followup(ctx, checks, exposures):
+    """Bind references to a released illustration, never a discarded live draft."""
+    current = ctx.learners[-1]
+    if (
+        current.modality != "voice_final"
+        or not ctx.history_complete
+        or current.uncertain
+        or ctx.explicit_intent not in {"none", "help"}
+        or "method_change_requested" in checks
+        or re.search(r"\b(?:different|another|new|instead)\b", current.text, re.I)
+    ):
+        return {}
+    shorten = re.search(r"\b(?:shorter|shorten|briefer)\b", current.text, re.I)
+    explain = re.search(r"\b(?:why|how)\b.*\b(?:that|this|it)\b", current.text, re.I)
+    if shorten and not re.search(r"\b(?:example|illustration|that|it|this)\b", current.text, re.I):
+        return {}
+    if explain and not re.search(
+        r"\b(?:evidence|clue|detail|example|show|suggest|support)\b", current.text, re.I
+    ):
+        return {}
+    if not (shorten or explain):
+        return {}
+    for previous in reversed(ctx.learners[:-1]):
+        if previous.question_id != current.question_id or previous.epoch != current.epoch:
+            break
+        if previous.uncertain:
+            break
+        item = next((e for e in reversed(exposures) if e["event_id"] == previous.event_id), None)
+        if not item or item["question_id"] != ctx.question_id:
+            break
+        if item["strategy"] == "worked_example":
+            if not all(s["kind"] == "tutor_origin" for s in item["segments"]):
+                break
+            return {
+                "released_example": item["assembled"],
+                "example_request": "shorten" if shorten else "explain",
+            }
+        if not re.search(r"\b(?:why|how)\b.*\b(?:that|this|it)\b", previous.text, re.I):
+            break
+    return {}
+
+
 def _evidence(ctx: Context) -> dict:
     # Only actual production evidence enters the planner. A missing echo must
     # never be silently dropped from the cumulative record.
@@ -496,10 +538,22 @@ def _evidence(ctx: Context) -> dict:
         if item.question_id == ctx.question_id and not item.uncertain
     ]
     checks = teaching_checks(ctx)
+    followup = _example_followup(ctx, checks, data["exposures"])
+    if followup.get("example_request") == "shorten":
+        for flag in ("demonstration_requested", "shorter_illustration"):
+            if flag not in checks:
+                checks.append(flag)
+        if "illustrate_evidence" not in checks and any(
+            re.search(r"\bevidence\b", turn.text, re.I)
+            for turn in ctx.learners
+            if turn.question_id == ctx.question_id and turn.epoch == ctx.learners[-1].epoch
+        ):
+            checks.append("illustrate_evidence")
     current = ctx.learners[-1]
     if (
         current.modality == "voice_final"
         and "demonstration_requested" in checks
+        and "shorter_illustration" not in checks
         and ctx.history_complete
         and not current.uncertain
     ):
@@ -521,6 +575,7 @@ def _evidence(ctx: Context) -> dict:
                 break
     return {
         "version": VERSION,
+        **followup,
         "verified_spans": spans,
         "word_offsets": _echo_offsets(ctx),
         "checks": checks,
@@ -558,6 +613,8 @@ async def _call(provider, stage, data, deadline, cancelled, timings):
                 instructions = SHORTER_ILLUSTRATION if shorter else ILLUSTRATION
         else:
             instructions += ILLUSTRATION_REVIEW
+    if data.get("example_request") == "shorten" and stage == "planner":
+        schema, instructions = Illustration, SHORTER_ILLUSTRATION
     request = request_for(
         stage,
         schema,
@@ -628,6 +685,7 @@ async def _call(provider, stage, data, deadline, cancelled, timings):
 # Send only known internal categories. Validation errors can contain the
 # entire proposal, including untrusted or private strings.
 _REPAIR = {
+    "Not shorter": "compress_the_released_example_keep_the_same_observation_and_claim",
     "Inconsistent groups": "distinguish_the_total_from_the_size_of_each_group",
     "Reframed answer offer": "do_not_invite_a_second_attempt_to_obtain_the_answer",
     "Unsupported answer action": "no_claim_that_the_answer_will_be_changed",
@@ -700,7 +758,16 @@ async def decide(
         spoken = None
         if live_reply is not None:
             start = monotonic()
-            spoken = await live_reply.proposal()
+            # A reference to the published wording must use that wording. A
+            # streaming proposal may still refer to an unreleased first draft.
+            if "released_example" in evidence or (
+                "illustrate_evidence" in evidence["checks"]
+                and "demonstration_requested" in evidence["checks"]
+                and not live_reply.ready.is_set()
+            ):
+                live_reply.discard()
+            else:
+                spoken = await live_reply.proposal()
             if timings is not None:
                 timings.append(
                     ("live" if spoken else "live_wait", round(1000 * (monotonic() - start)))
@@ -734,6 +801,10 @@ async def decide(
             stage = "assembly"
             try:
                 decision = _assemble(ctx, plan, evidence["checks"])
+                if evidence.get("example_request") == "shorten" and len(
+                    decision.released_text.split()
+                ) >= len(evidence["released_example"].split()):
+                    raise ValueError("Not shorter")
             except ValueError as exc:
                 repair = {
                     "repair": [_REPAIR.get(str(exc), "verify_evidence_origin_action_or_limits")]

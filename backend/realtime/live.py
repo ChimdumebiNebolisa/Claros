@@ -503,7 +503,9 @@ class Conversation:
             elif supported:
                 quiet = 1.1
             if re.search(
-                r"(?:\b(?:because|and|um|uh|actually|but)|…|\.\.\.)[,. ]*$", self.text, re.I
+                r"(?:\b(?:because|and|um|uh|actually|but|by|with|to|the|my)|…|\.\.\.)[,. ]*$",
+                self.text,
+                re.I,
             ):
                 quiet = 2.4
             if (
