@@ -163,3 +163,21 @@ it("keeps streaming captions when the receipt arrives first and output is muted"
   });
   adapter.destroy();
 });
+
+it("absorbs an audio burst and leaves the mic usable after a playback stall", async () => {
+  const { adapter, ws, event, start, track, close } = setup();
+  await adapter.connect(binding);
+  event("listening");
+  event("speech");
+  const data = new Int16Array(2400).fill(2000).buffer;
+  for (let n = 0; n < 23; n++) ws.onmessage({ data });
+  expect(start).toHaveBeenCalledTimes(23);
+  for (let n = 0; n < 25; n++) ws.onmessage({ data });
+  expect(track.enabled).toBe(true);
+  expect(close).not.toHaveBeenCalled();
+  const count = start.mock.calls.length;
+  event("speech");
+  ws.onmessage({ data });
+  expect(start).toHaveBeenCalledTimes(count + 1);
+  adapter.destroy();
+});

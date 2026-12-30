@@ -70,8 +70,15 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     if (!audio || muted || skipAudio || paused || cut || closed) return;
     const samples = new Int16Array(data);
     const sound = samples.some((n) => Math.abs(n) > 150);
-    if (!sound && !speaking) return;
-    if (cursor - audio.currentTime > 1.5) return fail();
+    const queued = cursor - audio.currentTime;
+    // Sideband audio can arrive in bursts. Skip surplus silence. A stalled
+    // speaker may lose this reply but must never disconnect the microphone.
+    if (!sound && (!speaking || queued > 0.4)) return;
+    if (queued > 4) {
+      skipAudio = true;
+      silence();
+      return;
+    }
     const buffer = audio.createBuffer(1, samples.length, rate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;

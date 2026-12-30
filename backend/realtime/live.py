@@ -61,7 +61,7 @@ def configuration(context=""):
         "model": MODEL,
         "store": False,
         "instructions": INSTRUCTIONS + context,
-        "speech_eagerness": "high",
+        "speech_eagerness": "medium",
         "wake_policy": {"type": "speech"},
         "idle_timeout_s": 8,
         "audio": {"output": {"voice": "marin"}},
@@ -304,7 +304,7 @@ class Conversation:
                         self.caption = ""
                         self.pending.clear()
                         await self.emit("cut", continuing=True)
-                    if not self.text and not self.finalized:
+                    if not self.finalized and (not self.text or self.caption):
                         # An interrupted reply may have a trailing word in flight
                         # while the next utterance is still being transcribed.
                         self.caption = ""
