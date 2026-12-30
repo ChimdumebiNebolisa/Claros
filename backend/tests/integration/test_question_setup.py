@@ -25,7 +25,8 @@ from backend.main import create_app
 from backend.semantic import FakeSemanticProvider, ProviderResult, SemanticMapper
 from backend.semantic.errors import SemanticFailure
 from backend.semantic.models import SemanticMappingOutput, SemanticQuestionOutput
-from backend.service import _offline_mapping
+from backend.semantic.validation import validate_mapping
+from backend.service import _offline_mapping, _questions_from_semantic_mapping
 from backend.tests.document.factories import BlockSpec, make_document
 from backend.tests.integration.test_assignment_flow import (
     MUTATION_HEADERS,
@@ -72,6 +73,39 @@ def test_offline_mapping_refuses_uncertain_context_or_missing_questions(prompt: 
     questions = ground_questions(ir, limits=PreflightLimits())
     with pytest.raises(SemanticFailure, match="semantic_ambiguous"):
         _offline_mapping(ir, questions)
+
+
+@pytest.mark.parametrize(
+    ("number", "x", "keep"),
+    [("1", 46_000, False), ("1", 330_000, True), ("7", 46_000, True)],
+)
+def test_mapped_question_keeps_values_but_excludes_its_margin_number(
+    number: str, x: int, keep: bool
+) -> None:
+    # The sample PDF's small margin badge sorts after the larger question text.
+    ir, blocks = make_document(
+        (
+            BlockSpec(
+                "q", "text", (72_000, 217_691, 256_912, 230_691), "Why do plants need sunlight?"
+            ),
+            BlockSpec("n", "text", (x, 220_070, x + 5_560, 230_070), number),
+        )
+    )
+    ids = (blocks["q"].id, blocks["n"].id)
+    question = SemanticQuestionOutput(
+        question_key="q_001",
+        prompt_block_ids=ids,
+        question_type="short_answer",
+        grounding="grounded",
+        visual_context_dependency=False,
+    )
+    output = SemanticMappingOutput(document_id=ir.document_id, complete=True, questions=(question,))
+    (result,) = _questions_from_semantic_mapping(
+        ir, validate_mapping(output, ir), limits=PreflightLimits()
+    )
+    expected = ids if keep else (blocks["q"].id,)
+    assert result.prompt_block_ids == expected
+    assert result.exact_prompt == ir.reconstruct_text(expected)
 
 
 def test_pdf_worker_receives_no_application_secrets(tmp_path: Path, monkeypatch) -> None:

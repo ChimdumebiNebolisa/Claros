@@ -537,6 +537,24 @@ def ground_questions(
     return tuple(questions)
 
 
+def question_content_ids(
+    document: PhysicalDocumentIR, prompt_ids: tuple[str, ...], identifier: str
+) -> tuple[str, ...]:
+    """Keep the source's separate margin number out of the question and its export."""
+    if len(prompt_ids) != 2:
+        return prompt_ids
+    first, second = (document.block_by_id(key) for key in prompt_ids)
+    label, prompt = (first, second) if first.text == identifier else (second, first)
+    if (
+        label.text == identifier
+        and label.page_index == prompt.page_index
+        and (prompt.text or "").rstrip().endswith("?")
+        and _nearest_question_label(prompt, (label,)) is not None
+    ):
+        return (prompt.id,)
+    return prompt_ids
+
+
 def _nearest_question_label(block: Any, text_blocks: tuple[Any, ...]) -> Any | None:
     vertical_center = (block.bbox.y0 + block.bbox.y1) // 2
     matches = []

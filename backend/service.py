@@ -98,6 +98,7 @@ from backend.document_execution import (
     DocumentExecutionTimeout,
     DocumentProcessExecutor,
     ground_questions,
+    question_content_ids,
 )
 from backend.domain import (
     AssignmentManifest,
@@ -2490,11 +2491,12 @@ def _questions_from_semantic_mapping(
     validate_question_count(len(mapping.questions), limits)
     questions: list[QuestionState] = []
     for index, mapped in enumerate(mapping.questions, start=1):
+        prompt_ids = question_content_ids(physical_ir, mapped.prompt_block_ids, str(index))
         capability = _placement_capability(
             physical_ir,
             question_id=mapped.question_key,
             display_identifier=str(index),
-            prompt_block_ids=mapped.prompt_block_ids,
+            prompt_block_ids=prompt_ids,
             context_block_ids=mapped.context_block_ids,
         )
         questions.append(
@@ -2502,8 +2504,8 @@ def _questions_from_semantic_mapping(
                 question_id=mapped.question_key,
                 index=index,
                 display_identifier=str(index),
-                exact_prompt=mapped.exact_prompt,
-                prompt_block_ids=mapped.prompt_block_ids,
+                exact_prompt=physical_ir.reconstruct_text(prompt_ids),
+                prompt_block_ids=prompt_ids,
                 context_block_ids=mapped.context_block_ids,
                 instruction=mapped.exact_context,
                 page_number=mapped.page_number,
