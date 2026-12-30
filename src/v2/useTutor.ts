@@ -81,15 +81,28 @@ export function useTutor(
   const restricted =
     status?.policy === "closed" || status?.policy === "excluded";
   const current = useCallback(() => actor.getSnapshot().context, [actor]);
-  const stop = useCallback(() => {
-    audio.current++;
-    stopSpeech.current?.();
-    stopSpeech.current = undefined;
-    setPreparing(false);
-    setHearing(false);
-    if (current().voiceState === "speaking") actor.send({ type: "INTERRUPT" });
-  }, [actor, current]);
+  const stopPlayback = useCallback(
+    (preserveLive = false) => {
+      const mic = microphone.current;
+      if (!preserveLive && mic && "interrupt" in mic) mic.interrupt();
+      audio.current++;
+      stopSpeech.current?.();
+      stopSpeech.current = undefined;
+      setPreparing(false);
+      if (preserveLive && mic && "native" in mic && mic.native) return;
+      setHearing(false);
+      if (current().voiceState === "speaking")
+        actor.send({ type: "INTERRUPT" });
+    },
+    [actor, current],
+  );
+  const stop = useCallback(() => stopPlayback(), [stopPlayback]);
   const closeMic = useCallback(() => {
+    if (microphone.current && "native" in microphone.current) {
+      setHearing(false);
+      if (current().voiceState === "speaking")
+        actor.send({ type: "INTERRUPT" });
+    }
     live.current++;
     captureEpoch.current++;
     setPartial("");
@@ -135,8 +148,11 @@ export function useTutor(
         latest.assignment?.version === previous &&
         latest.contextEpoch === context.contextEpoch &&
         next === previous + 1
-      )
+      ) {
         bound.assignment_version = next;
+        const mic = microphone.current;
+        if (mic && "advance" in mic) mic.advance(next);
+      }
     },
     [context.contextEpoch, current, id, q, session],
   );
@@ -171,15 +187,15 @@ export function useTutor(
     [actor, closeMic, stop],
   );
   const cancel = useCallback(
-    (reviewToken?: string) => {
+    (reviewToken?: string, preserveLive = false) => {
       cancellation.current++;
-      stop();
+      stopPlayback(preserveLive);
       const version = current().assignment?.version;
       if (version) void session?.cancel(version, reviewToken).catch(failure);
       if (current().voiceState === "thinking")
         actor.send({ type: "INTERRUPT" });
     },
-    [session, stop, actor, current, failure],
+    [session, stopPlayback, actor, current, failure],
   );
 
   const output = useRef<AudioContext | undefined>(undefined);
@@ -348,7 +364,15 @@ export function useTutor(
     }
   }
   function liveDelivery(valid: () => boolean): LiveDelivery | undefined {
-    if (voice || rate !== 1 || dialog || current().muted) return;
+    const mic = microphone.current;
+    if (
+      (mic && "native" in mic && mic.native) ||
+      voice ||
+      rate !== 1 ||
+      dialog ||
+      current().muted
+    )
+      return;
     const controller = new AbortController();
     return {
       controller,
@@ -535,13 +559,17 @@ export function useTutor(
       }
     }
   }
-  async function begin() {
+  async function begin(transcriptionOnly = false) {
     if (!session || !assignment || !q || stale || restricted || !chatting)
       return;
     cancel();
     closeMic();
     setPartial("");
-    setNotice("");
+    setNotice(
+      transcriptionOnly
+        ? "Live voice is unavailable. You can still dictate and hear checked replies."
+        : "",
+    );
     const generation = live.current;
     actor.send({ type: "VOICE_STATE_CHANGED", state: "connecting" });
     try {
@@ -552,7 +580,15 @@ export function useTutor(
         actor.send({ type: "VOICE_STATE_CHANGED", state: "unavailable" });
         return;
       }
-      if (!voice && rate === 1 && !current().muted) preloadReviewedVoice();
+      const useLive =
+        !transcriptionOnly &&
+        state.generation_available &&
+        state.policy === "active" &&
+        !voice &&
+        rate === 1 &&
+        !current().muted;
+      if (!useLive && !voice && rate === 1 && !current().muted)
+        preloadReviewedVoice();
       const transport = await loadOpenAIRealtimeAdapter();
       if (generation !== live.current) return;
       const binding: Capture = {
@@ -565,6 +601,7 @@ export function useTutor(
       capture.current = binding;
       // Speech can span several partials and local edits before one final.
       let onset: { answer: number; message: number } | undefined;
+      let started = false;
       const adapter = transport.createOpenAIRealtimeAdapter((event) => {
         const latest = current();
         if (
@@ -581,6 +618,23 @@ export function useTutor(
           !(event.type === "final" && !event.automatic)
         )
           return;
+        if (event.type === "audible") {
+          setHearing(event.active);
+          if (event.active || current().voiceState === "speaking")
+            actor.send({
+              type: "VOICE_STATE_CHANGED",
+              state: event.active ? "speaking" : "listening",
+            });
+          return;
+        }
+        if (event.type === "caption") {
+          actor.send({
+            type: "LIVE_CAPTION",
+            text: event.text,
+            sourceTurnId: event.sourceTurnId,
+          });
+          return;
+        }
         if (event.type === "speech" || event.type === "partial")
           onset ??= {
             answer: latest.drafts[q]?.localRevision ?? 0,
@@ -592,9 +646,20 @@ export function useTutor(
             session.busy ||
             current().voiceState === "thinking"
           )
-            cancel();
+            cancel(undefined, true);
           actor.send({ type: "VOICE_STATE_CHANGED", state: "listening" });
         } else if (event.type === "state") {
+          if (event.state === "listening") started = true;
+          // A disabled speech budget or unavailable live transport still
+          // permits the separately authorized transcription-only path.
+          if (useLive && !started && event.state === "disconnected") {
+            void begin(true);
+            return;
+          }
+          if (event.state === "paused") {
+            setPartial("");
+            onset = undefined;
+          }
           if (event.limitMessage) setNotice(event.limitMessage);
           if (event.state === "stale") {
             failure(new StaleContext());
@@ -644,7 +709,7 @@ export function useTutor(
               : "You can edit what I heard before you send it.",
           );
         }
-      });
+      }, useLive);
       microphone.current = adapter;
       await adapter.connect(binding);
     } catch (e) {
@@ -662,12 +727,14 @@ export function useTutor(
   }
   function toggleMute() {
     stop();
+    const mic = microphone.current;
+    if (mic && "mute" in mic) mic.mute(!current().muted);
     actor.send({ type: "TOGGLE_MUTE" });
     setSpeechError("");
   }
   const micControls = {
-    onStart: begin,
-    onRetry: begin,
+    onStart: () => begin(),
+    onRetry: () => begin(),
     onPause: () => {
       const pause = context.captureState !== "suspended";
       if (pause) captureEpoch.current++;
@@ -703,6 +770,7 @@ export function useTutor(
     rate,
     setRate: (value: number) => {
       stop();
+      if (microphone.current && "deliver" in microphone.current) closeMic();
       setRate(value);
     },
     readReplies,
@@ -714,6 +782,7 @@ export function useTutor(
     voices,
     setVoice: (value: string) => {
       stop();
+      if (microphone.current && "deliver" in microphone.current) closeMic();
       setVoice(value);
     },
     preparing,
@@ -747,6 +816,10 @@ export function useTutor(
     },
     hearing,
     liveDelivery,
+    liveCaption: (result: TutorTurnResult) => {
+      const mic = microphone.current;
+      if (mic && "deliver" in mic) return mic.deliver(result);
+    },
     speak,
     stop,
     cancel,

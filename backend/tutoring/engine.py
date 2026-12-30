@@ -371,6 +371,8 @@ class TutorEngine:
         ):
             return await planner.decide(ctx, None)
         self.owners.add(m.owner_hash)
+        if event.modality == "voice_final" and m.owner_hash in self.speech.live:
+            self.speech.background(self.speech.prepare_live_reply(m.owner_hash))
         job = asyncio.create_task(
             planner.decide(ctx, self.provider, deadline=deadline, timings=timings)
         )

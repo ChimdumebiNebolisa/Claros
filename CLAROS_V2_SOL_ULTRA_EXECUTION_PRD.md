@@ -1590,10 +1590,15 @@ and recheck within ten seconds. Commit only if still current. No unchecked
 fallback, model command, or generated automatic answer. Cap authority at 512
 events and 512 KiB. Preserve direct review and export at capacity.
 
-Browser Realtime is transcription-only and requires verified provider scope.
-Never grant a general generation credential. Revalidate before display and
-playback. Only the server may stream an isolated spoken rendition of an
-already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
+For active tutoring at normal speed, stream microphone audio through the
+owner-bound /api/v2/realtime/live socket to GPT-Live 1.2. Keep the provider
+key on the server. Only brief social exchanges, microphone checks and
+yielding the floor may use native audio. Route completed student words
+through the same checked application turns as typing. Never let audio,
+captions or delegation requests authorize a worksheet operation. Academic
+audio requires an independently released, current reply. Use transcription-only
+WebRTC with verified provider scope for scribe mode and device playback.
+Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved
 wording separately from pending edits and require deliberate export choice.
 

@@ -92,6 +92,21 @@ def body(reply):
     return TutorSpeech.model_validate(reply.model_dump(include=set(TutorSpeech.model_fields)))
 
 
+async def test_live_preparation_never_sends_text_or_generates_speech(app):
+    renderer = app.state.assignment_service.tutor.speech
+    await renderer.prepare_live_reply("inactive")
+    speech.connect.assert_not_called()
+    renderer.live.add("active")
+    await renderer.prepare_live_reply("active")
+    await renderer.prepare_live_reply("active")
+    speech.connect.assert_called_once()
+    assert [event["type"] for event in app.state.socket.sent] == ["session.update"]
+    assert not renderer.claimed
+    assert "active" in renderer.idle
+    await renderer.close()
+    assert app.state.socket.closed
+
+
 async def test_dispatch_only_current_committed_text(app):
     engine = app.state.assignment_service.tutor
     with TestClient(app) as client:

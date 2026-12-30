@@ -252,6 +252,19 @@ _CONTACT = re.compile(
 )
 
 
+def live_contact(text: str) -> bool:
+    """Only conversational contact and yielding can speak before worksheet review."""
+    return bool(
+        _GREETING.fullmatch(text)
+        or _CONTACT.fullmatch(text)
+        or (
+            (control := _writing_control(text))
+            and control.action in {"focus_answer", "focus_message"}
+        )
+        or re.fullmatch(r"(?:thanks|thank you|thanks a lot|thank you so much)[,.?!]*", text, re.I)
+    )
+
+
 def _writing_control(text: str) -> Decision | None:
     """Recognize a request about writing before interpreting a dictation prefix."""
     text = text.replace("\u2019", "'")

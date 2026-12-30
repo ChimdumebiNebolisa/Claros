@@ -42,7 +42,7 @@ class SpeechBudget:
         self.limit = cents * 1_000_000
         self._hint: tuple[int, bytes] | None = None
 
-    def update(self, key: str, result: dict | None = None) -> bool:
+    def update(self, key: str, result: dict | None = None, *, reserve: int = RESERVE) -> bool:
         # The same atomic write reserves the maximum and claims this event.
         # Retain an unresolved claim in full across disconnects and restarts.
         # A prior write can seed the next CAS, never authorize or deny it.
@@ -64,7 +64,7 @@ class SpeechBudget:
                 allowed = (
                     key not in entries
                     and len(entries) < 4096
-                    and sum(e["charge"] for e in entries.values()) + RESERVE <= self.limit
+                    and sum(e["charge"] for e in entries.values()) + reserve <= self.limit
                 )
             else:
                 allowed = key in entries and entries[key]["status"] == "reserved"
@@ -74,7 +74,7 @@ class SpeechBudget:
                 hint = None
                 continue
             if result is None:
-                entries[key] = {"charge": RESERVE, "status": "reserved"}
+                entries[key] = {"charge": reserve, "status": "reserved"}
             else:
                 entries[key].update(result)
             data = json.dumps(entries, separators=(",", ":")).encode()

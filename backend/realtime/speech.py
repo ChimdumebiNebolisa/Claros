@@ -108,6 +108,7 @@ class SpeechRenderer:
         )
         self.idle = {}
         self.active = set()
+        self.live: set[str] = set()
         self.claimed = set()
         self.cleanup = set()
 
@@ -118,6 +119,7 @@ class SpeechRenderer:
         ).hex()
 
     async def close(self):
+        self.live.clear()
         for ws, handle in self.idle.values():
             handle.cancel()
             self.background(ws.close())
@@ -132,6 +134,47 @@ class SpeechRenderer:
     def expire(self, owner):
         ws, _ = self.idle.pop(owner)
         self.background(ws.close())
+
+    async def open_socket(self):
+        ws = await connect(
+            f"wss://api.openai.com/v1/realtime?model={MODEL}",
+            additional_headers={"Authorization": "Bearer " + self.key.get_secret_value()},
+            open_timeout=4,
+            close_timeout=1,
+            max_size=512_000,
+            max_queue=4,
+        )
+        try:
+            await configure(ws)
+            return ws
+        except BaseException:
+            self.background(ws.close())
+            raise
+
+    def keep(self, owner, ws):
+        if len(self.idle) >= 4:
+            self.expire(next(iter(self.idle)))
+        timer = asyncio.get_running_loop().call_later(IDLE_SECONDS, self.expire, owner)
+        self.idle[owner] = (ws, timer)
+
+    async def prepare_live_reply(self, owner):
+        """Overlap static setup with checking. No script or generation request."""
+        if (
+            owner not in self.live
+            or owner in self.idle
+            or owner in self.active
+            or logging.getLogger("websockets.client").isEnabledFor(logging.DEBUG)
+        ):
+            return
+        try:
+            async with asyncio.timeout(5):
+                ws = await self.open_socket()
+        except Exception:
+            return
+        if owner in self.live and owner not in self.active and owner not in self.idle:
+            self.keep(owner, ws)
+        else:
+            await ws.close()
 
     async def finish(self, ws, rid, key, entry):
         # Run outside the HTTP disconnect cancellation scope.
@@ -187,15 +230,7 @@ class SpeechRenderer:
                     return True
             entry["reused"] = False
             try:
-                ws = await connect(
-                    f"wss://api.openai.com/v1/realtime?model={MODEL}",
-                    additional_headers={"Authorization": "Bearer " + self.key.get_secret_value()},
-                    open_timeout=4,
-                    close_timeout=1,
-                    max_size=512_000,
-                    max_queue=4,
-                )
-                await configure(ws)
+                ws = await self.open_socket()
                 return True
             except Exception:
                 # Let the in-flight durable claim finish even when setup fails.
@@ -272,12 +307,7 @@ class SpeechRenderer:
                         if response["status"] != "completed" or not size:
                             raise ValueError("Incomplete speech")
                         entry["status"] = "completed"
-                        if len(self.idle) >= 4:
-                            self.expire(next(iter(self.idle)))
-                        timer = asyncio.get_running_loop().call_later(
-                            IDLE_SECONDS, self.expire, owner
-                        )
-                        self.idle[owner] = (ws, timer)
+                        self.keep(owner, ws)
                         ws = None
                         break
         except (asyncio.CancelledError, GeneratorExit):

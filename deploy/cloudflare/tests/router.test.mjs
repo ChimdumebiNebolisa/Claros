@@ -24,6 +24,18 @@ function testEnv(enabled = "true") {
   return { env, seen };
 }
 
+test("only a same-origin live upgrade can reach the audio bridge", async () => {
+  const { env, seen } = testEnv();
+  const path = "/api/v2/realtime/live";
+  const headers = { Origin: origin, Upgrade: "websocket" };
+  assert.equal((await route(request(path), env)).status, 400);
+  assert.equal((await route(request(path, { headers: { Upgrade: "websocket" } }), env)).status, 403);
+  assert.equal((await route(request("/api/v2/assignments/asgn_1", { headers }), env)).status, 400);
+  assert.equal(await (await route(request(path, { headers }), env)).text(), "api");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].headers.get("Upgrade"), "websocket");
+});
+
 test("assets, edge health and internal routes never start a container", async () => {
   const { env, seen } = testEnv();
   for (const path of ["/", "/app", "/assets/test.js"]) {

@@ -5,6 +5,7 @@ const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,95}";
 const ASSIGNMENT = "/api/v2/assignments/" + ID;
 const QUESTION = ASSIGNMENT + "/questions/" + ID;
 const API_ROUTES = [
+  [/^\/api\/v2\/realtime\/live$/u, ["GET"]],
   [/^\/api\/v2\/(?:assignments|realtime\/client-secret)$/u, ["POST"]],
   [new RegExp(`^${ASSIGNMENT}$`, "u"), ["GET"]],
   [new RegExp(`^${ASSIGNMENT}/source$`, "u"), ["GET", "HEAD"]],
@@ -86,7 +87,11 @@ export async function route(request, env) {
   if (!methods.includes(request.method)) {
     return apiError(405, "method_not_allowed", "This request method is unavailable.");
   }
-  if (MUTATIONS.has(request.method) &&
+  const live = url.pathname === "/api/v2/realtime/live";
+  if (live !== (request.headers.get("Upgrade")?.toLowerCase() === "websocket")) {
+    return apiError(400, "invalid_transport", "This connection type is unavailable.");
+  }
+  if ((live || MUTATIONS.has(request.method)) &&
       (request.headers.get("Origin") !== canonical.origin ||
         request.headers.get("Sec-Fetch-Site")?.toLowerCase() === "cross-site")) {
     return apiError(403, "origin_forbidden", "This request did not come from the Claros application.");

@@ -12,6 +12,7 @@ from backend.api.errors import install_error_handlers
 from backend.api.models import HealthResponse
 from backend.api.router import router as api_v2_router
 from backend.config import Settings
+from backend.realtime.live import live_session
 from backend.service import build_assignment_service
 from backend.telemetry import OperationalTelemetryMiddleware
 from backend.web import (
@@ -52,6 +53,7 @@ def create_app(
     app.state.assignment_service = assignment_service or build_assignment_service(resolved_settings)
     install_error_handlers(app)
     app.include_router(api_v2_router)
+    app.add_api_websocket_route("/api/v2/realtime/live", live_session)
 
     @app.get("/health", response_model=HealthResponse, operation_id="health")
     async def health() -> HealthResponse:

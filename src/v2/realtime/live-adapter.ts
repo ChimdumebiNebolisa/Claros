@@ -1,0 +1,249 @@
+import { type TutorTurnResult } from "../api/client";
+import type { Capture, InputEvent } from "./openai-realtime-adapter";
+import workletUrl from "./live-capture.js?url&no-inline";
+
+const rate = 24000;
+
+export function createLiveAdapter(emit: (event: InputEvent) => void) {
+  let audio: AudioContext | undefined;
+  let stream: MediaStream | undefined;
+  let input: AudioWorkletNode | undefined;
+  let socket: WebSocket | undefined;
+  let closed = false;
+  let muted = false;
+  let paused = false;
+  let cut = false;
+  let native = false;
+  let text = "";
+  let caption = "";
+  let turn: string | undefined;
+  let cursor = 0;
+  let loud = 0;
+  let speaking = false;
+  let timeout: number | undefined;
+  let quiet: number | undefined;
+  const playing = new Set<AudioBufferSourceNode>();
+
+  function audible(active: boolean) {
+    if (active === speaking) return;
+    speaking = active;
+    if (!closed) emit({ type: "audible", active });
+  }
+  function silence() {
+    window.clearTimeout(quiet);
+    for (const source of playing) source.stop();
+    playing.clear();
+    cursor = 0;
+    audible(false);
+  }
+  function interrupt() {
+    silence();
+    cut = true;
+    turn = undefined;
+  }
+  function destroy() {
+    closed = true;
+    window.clearTimeout(timeout);
+    silence();
+    if (input) input.port.onmessage = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    socket?.close();
+    if (audio) void audio.close().catch(() => {});
+  }
+  function fail(
+    state: "microphone_unavailable" | "disconnected" = "disconnected",
+    limitMessage?: string,
+  ) {
+    if (closed) return;
+    destroy();
+    emit({ type: "state", state, limitMessage });
+  }
+  function send(value: object) {
+    if (socket?.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify(value));
+  }
+  function play(data: ArrayBuffer) {
+    if (!audio || muted || paused || cut || closed) return;
+    const samples = new Int16Array(data);
+    const sound = samples.some((n) => Math.abs(n) > 150);
+    if (!sound && !speaking) return;
+    if (cursor - audio.currentTime > 1.5) return fail();
+    const buffer = audio.createBuffer(1, samples.length, rate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audio.destination);
+    playing.add(source);
+    source.onended = () => playing.delete(source);
+    cursor = Math.max(audio.currentTime + 0.015, cursor);
+    source.start(cursor);
+    cursor += buffer.duration;
+    if (sound) {
+      audible(true);
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(
+        () => audible(false),
+        (cursor - audio.currentTime) * 1000 + 340,
+      );
+    }
+  }
+  async function connect(binding: Capture) {
+    emit({ type: "state", state: "permission" });
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+      if (closed) {
+        mic.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = mic;
+      const track = stream.getAudioTracks()[0];
+      track.enabled = false;
+      track.onended = () => fail("microphone_unavailable");
+      emit({ type: "state", state: "connecting" });
+      timeout = window.setTimeout(() => fail(), 18000);
+      audio = new AudioContext({
+        sampleRate: rate,
+        latencyHint: "interactive",
+      });
+      await Promise.all([
+        audio.resume(),
+        audio.audioWorklet.addModule(workletUrl),
+      ]);
+      if (closed) return;
+      input = new AudioWorkletNode(audio, "claros-live", {
+        numberOfOutputs: 0,
+      });
+      input.onprocessorerror = () => fail();
+      audio.createMediaStreamSource(stream).connect(input);
+      const url = new URL("/api/v2/realtime/live", window.location.href);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(url);
+      socket = ws;
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => send(binding);
+      ws.onclose = () => fail();
+      ws.onerror = () => fail();
+      input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+        if (closed || !track.enabled || ws.readyState !== WebSocket.OPEN)
+          return;
+        if (ws.bufferedAmount > 96000) return fail();
+        ws.send(data);
+        // Cut the speaker locally while the new words are still in flight.
+        const samples = new Int16Array(data);
+        let energy = 0;
+        for (let i = 0; i < samples.length; i += 8) energy += samples[i] ** 2;
+        loud = energy > (500 ** 2 * samples.length) / 8 ? loud + 1 : 0;
+        if (loud === 3 && !text) {
+          interrupt();
+          emit({ type: "speech" });
+        }
+      };
+      ws.onmessage = ({ data }) => {
+        if (closed) return;
+        if (data instanceof ArrayBuffer) return play(data);
+        const event = JSON.parse(data);
+        if (event.type === "listening") {
+          window.clearTimeout(timeout);
+          if (paused) return;
+          if (track.readyState !== "live")
+            return fail("microphone_unavailable");
+          track.enabled = true;
+          emit({ type: "state", state: "listening" });
+        } else if (event.type === "unavailable") {
+          fail(
+            "disconnected",
+            "Live voice has reached its limit. You can keep typing.",
+          );
+        } else if (event.type === "disconnected") fail();
+        else if (event.type === "cut") interrupt();
+        else if (!paused) {
+          if (event.type === "speech") {
+            silence();
+            native = false;
+            cut = false;
+            caption = text = "";
+            turn = undefined;
+            emit({ type: "speech" });
+          } else if (event.type === "partial") {
+            text += event.text;
+            emit({ type: "partial", text: event.text });
+          } else if (event.type === "caption") {
+            caption = event.text.trim();
+            if (turn && caption && !cut)
+              emit({ type: "caption", sourceTurnId: turn, text: caption });
+          } else if (event.type === "final") {
+            text = "";
+            native = event.native;
+            emit({
+              type: "final",
+              text: event.text,
+              uncertain: event.uncertain,
+              automatic: true,
+            });
+          }
+        }
+      };
+    } catch (e) {
+      fail(
+        e instanceof DOMException &&
+          ["NotAllowedError", "NotFoundError", "NotReadableError"].includes(
+            e.name,
+          )
+          ? "microphone_unavailable"
+          : "disconnected",
+      );
+    }
+  }
+
+  return {
+    connect,
+    destroy,
+    interrupt,
+    advance(version: number) {
+      send({ type: "advance", version });
+    },
+    mute(value: boolean) {
+      muted = value;
+      if (value) interrupt();
+    },
+    get native() {
+      return native;
+    },
+    deliver(reply: TutorTurnResult) {
+      if (!native || cut || muted || paused || closed || !caption) return;
+      turn = reply.turn_id;
+      return caption;
+    },
+    get idle() {
+      return !text.trim();
+    },
+    pause(value: boolean) {
+      paused = value;
+      if (paused) {
+        text = "";
+        interrupt();
+        stream?.getTracks().forEach((t) => {
+          t.enabled = false;
+        });
+        emit({ type: "state", state: "paused" });
+      }
+      send({ type: paused ? "pause" : "resume" });
+    },
+    finish() {
+      if (!closed && text.trim())
+        emit({
+          type: "final",
+          text: text.trim(),
+          uncertain: true,
+          automatic: false,
+        });
+    },
+  };
+}

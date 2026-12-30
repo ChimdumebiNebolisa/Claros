@@ -78,14 +78,28 @@ resolve it before checking targets. Use low reasoning effort for each
 independent assessment, including the first spoken reply and any repair.
 Retain all required verdict fields and the same release criteria.
 
-Browser Realtime is transcription-only and requires verified provider scope.
-Never grant a general generation credential. Revalidate before display and
-playback. Only the server may stream an isolated spoken rendition of an
-already released tutor reply. Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
+For active tutoring at normal speed, stream microphone audio through the
+owner-bound /api/v2/realtime/live socket to GPT-Live 1.2. Keep the provider
+key on the server. Only brief social exchanges, microphone checks and
+yielding the floor may use native audio. Route completed student words
+through the same checked application turns as typing. Never let audio,
+captions or delegation requests authorize a worksheet operation. Academic
+audio requires an independently released, current reply. Use transcription-only
+WebRTC with verified provider scope for scribe mode and device playback.
+Keep exact readback on the device. Stop on interruption or observed staleness. Use button or keyboard
 approval unless deliberate armed capture can be attested. Retain approved
 wording separately from pending edits and require deliberate export choice.
 
-When the microphone meter detects speech, count observed quiet samples to
+Send mono PCM16 at 24 kHz in 40 ms frames. Keep the microphone open while
+listening and during playback. Local activity cuts playback immediately.
+The relay waits for quiet and the provider audio timeline to catch up before
+finalizing a turn. Clear pending sound on pause, interruption or loss of
+authority. Render actual contact captions separately from the signed record.
+No browser command can select the provider model or inject a tool result.
+Reserve five minutes plus shutdown against the speech ceiling before opening
+the connection. Settle by duration and retain the claim on missing usage.
+
+For transcription-only WebRTC, count observed quiet samples to
 end the utterance. Delayed transcript fragments cannot extend that pause.
 Allow 1,150 ms for short openings and 700 ms after two seconds of voiced
 samples. Leave the interruption detector independent of this pause.

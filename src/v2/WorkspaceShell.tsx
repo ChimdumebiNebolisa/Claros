@@ -1697,7 +1697,7 @@ export default function WorkspaceShell({
       tutor.paused
     )
       return;
-    tutor.cancel();
+    tutor.cancel(undefined, transcript !== undefined);
     const attempt = tutor.generation();
     const playback = tutor.playbackGeneration();
     const capture = tutor.captureGeneration();
@@ -1845,9 +1845,15 @@ export default function WorkspaceShell({
         actor.send({ type: "GUIDED_REPLY", text: result.released_text! });
         return;
       }
+      const liveCaption =
+        transcript !== undefined &&
+        playback === tutor.playbackGeneration() &&
+        !context.muted
+          ? tutor.liveCaption(result)
+          : undefined;
       actor.send({
         type: "GUIDED_REPLY",
-        text: result.released_text!,
+        text: liveCaption ?? result.released_text!,
         sourceTurnId: result.turn_id,
       });
       if (
@@ -1875,6 +1881,7 @@ export default function WorkspaceShell({
         return;
       }
       if (
+        !liveCaption &&
         playback === tutor.playbackGeneration() &&
         (voice ||
           result.action === "readback" ||

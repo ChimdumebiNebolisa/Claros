@@ -473,8 +473,9 @@ export function ConversationWorkspace({
                 worksheet.
               </p>
               <p>
-                Pause for a reply. Mute silences replies only. Use Stop to turn
-                off the microphone.
+                At normal speed, GPT-Live can listen while Claros talks. Speak
+                to interrupt. Mute silences replies only. Stop turns off the
+                microphone. Live sessions last up to five minutes.
               </p>
             </details>
           </div>

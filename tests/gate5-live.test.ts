@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { createLiveAdapter } from "../src/v2/realtime/live-adapter";
+import type { InputEvent } from "../src/v2/realtime/openai-realtime-adapter";
+
+const binding = {
+  assignment_id: "owned",
+  question_id: "first",
+  context_epoch: "epoch",
+  assignment_version: 1,
+  mode: "conversation" as const,
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+function setup() {
+  const events: InputEvent[] = [];
+  const adapter = createLiveAdapter((event) => events.push(event));
+  const track = { stop: vi.fn(), enabled: true, readyState: "live" };
+  const mic = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const getUserMedia = vi.fn(async () => mic);
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  const send = vi.fn(),
+    close = vi.fn();
+  const ws = {
+    send,
+    close,
+    readyState: 1,
+    onmessage: vi.fn(),
+    onopen: vi.fn(),
+    onclose: vi.fn(),
+  };
+  vi.stubGlobal(
+    "WebSocket",
+    Object.assign(
+      vi.fn(function () {
+        return ws;
+      }),
+      { OPEN: 1 },
+    ),
+  );
+  const port = { onmessage: vi.fn() };
+  vi.stubGlobal(
+    "AudioWorkletNode",
+    vi.fn(function () {
+      return { port };
+    }),
+  );
+  const start = vi.fn(),
+    stop = vi.fn();
+  vi.stubGlobal(
+    "AudioContext",
+    vi.fn(function () {
+      return {
+        currentTime: 1,
+        resume: vi.fn(),
+        close: async () => {},
+        audioWorklet: { addModule: vi.fn() },
+        createMediaStreamSource: () => ({ connect: vi.fn() }),
+        createBuffer: () => ({
+          duration: 0.1,
+          getChannelData: () => new Float32Array(2400),
+        }),
+        createBufferSource: () => ({ connect: vi.fn(), start, stop }),
+      };
+    }),
+  );
+  const event = (type: string, fields = {}) =>
+    ws.onmessage({ data: JSON.stringify({ type, ...fields }) });
+  return { events, adapter, track, ws, event, port, start, stop };
+}
+
+it("waits for server permission and mutes input until reauthorized", async () => {
+  const { events, adapter, track, ws, event, port } = setup();
+  await adapter.connect(binding);
+  ws.onopen();
+  const data = new ArrayBuffer(1920);
+  port.onmessage({ data });
+  expect(ws.send.mock.calls).toEqual([[JSON.stringify(binding)]]);
+  expect(track.enabled).toBe(false);
+  event("listening");
+  port.onmessage({ data });
+  expect(ws.send).toHaveBeenLastCalledWith(data);
+  adapter.pause(true);
+  adapter.pause(false);
+  expect(track.enabled).toBe(false);
+  event("listening");
+  expect(track.enabled).toBe(true);
+  event("partial", { text: "unfinished" });
+  adapter.finish();
+  expect(events.at(-1)).toEqual({
+    type: "final",
+    text: "unfinished",
+    uncertain: true,
+    automatic: false,
+  });
+  adapter.destroy();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(ws.close).toHaveBeenCalledOnce();
+});
+
+it("cuts queued sound on speech and never accepts a provider action", async () => {
+  const { adapter, ws, port, start, stop, event, events } = setup();
+  await adapter.connect(binding);
+  event("listening");
+  event("speech");
+  const pcm = new Int16Array(2400).fill(2000).buffer;
+  ws.onmessage({ data: pcm });
+  expect(start).toHaveBeenCalledOnce();
+  for (let i = 0; i < 3; i++)
+    port.onmessage({ data: new Int16Array(960).fill(2000).buffer });
+  expect(stop).toHaveBeenCalledOnce();
+  ws.onmessage({ data: pcm });
+  expect(start).toHaveBeenCalledOnce();
+  const count = events.length;
+  event("session.delegation.created", { action: "confirm" });
+  expect(events).toHaveLength(count);
+  adapter.destroy();
+});
+
+it("releases a late microphone grant without opening a socket", async () => {
+  const { adapter, track } = setup();
+  const starting = adapter.connect(binding);
+  adapter.destroy();
+  await starting;
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(WebSocket).not.toHaveBeenCalled();
+});

@@ -144,6 +144,7 @@ export type WorkspaceEvent =
       input?: "typed" | "voice";
       uncertain?: boolean;
     }
+  | { type: "LIVE_CAPTION"; sourceTurnId: string; text: string }
   | {
       type: "GUIDED_REPLY";
       text: string;
@@ -883,6 +884,21 @@ export const workspaceMachine = setup({
           }
         : {},
     ),
+    captionClarosTurn: assign(({ context, event }) => {
+      const last = context.guidedTurns.at(-1);
+      if (
+        event.type !== "LIVE_CAPTION" ||
+        last?.speaker !== "claros" ||
+        last.sourceTurnId !== event.sourceTurnId
+      )
+        return {};
+      return {
+        guidedTurns: [
+          ...context.guidedTurns.slice(0, -1),
+          { ...last, text: event.text },
+        ],
+      };
+    }),
     appendClarosTurn: assign(({ context, event }) =>
       event.type === "GUIDED_REPLY"
         ? {
@@ -1371,6 +1387,7 @@ export const workspaceMachine = setup({
             ),
           })),
         },
+        LIVE_CAPTION: { actions: "captionClarosTurn" },
         GUIDED_REPLY: { actions: "appendClarosTurn" },
         CANDIDATE_CHANGED: { actions: "updateCandidate" },
         GO_TO_QUESTION: { target: "conversation", actions: "goToQuestion" },
