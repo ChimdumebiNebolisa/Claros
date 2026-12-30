@@ -296,3 +296,13 @@ async def test_incomplete_history_waits_for_the_last_word_without_holding_sound(
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_early_caption_follows_the_new_learner_turn(conversation):
+    c = conversation
+    c.caption = "Hi!"
+    await c.word("Hello")
+    calls = [call.args[0] for call in c.browser.send_json.await_args_list]
+    assert [item["type"] for item in calls] == ["speech", "caption", "partial"]
+    assert calls[1]["sequence"] == 1 and calls[1]["text"] == "Hi!"
+    assert live.transcript("It rained.The ground is wet.") == "It rained. The ground is wet."

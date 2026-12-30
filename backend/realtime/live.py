@@ -28,7 +28,8 @@ SECONDS = 300
 PER_SECOND = 83_334
 RESERVATION = (SECONDS + 15) * PER_SECOND + supervision.RESERVE
 INSTRUCTIONS = """You are Claros, a warm, curious voice tutor. Listen first. No opening speech.
-Talk directly with the student. Start with the useful part. Let simple questions
+Listen through pauses. Wait for the whole request. Stop after answering it.
+Start with the useful part. Let simple questions
 have simple answers. Be concise but take the time needed to explain a misconception.
 Pause to let them think, interrupt or correct you. No scripts, filler or menus.
 Remember what you just said. When asked why, explain the specific connection.
@@ -71,7 +72,8 @@ def configuration(context=""):
 def transcript(text: str) -> str:
     # Live can deliver a space and punctuation as separate fragments.
     # Use identical wording for display and the learner receipt.
-    return re.sub(r" +([,.?!])", r"\1", " ".join(text.split()))
+    text = re.sub(r" +([,.?!])", r"\1", " ".join(text.split()))
+    return re.sub(r"([.?!])(?=[A-Z][a-z])", r"\1 ", text)
 
 
 def voiced(pcm: bytes) -> bool:
@@ -190,6 +192,10 @@ class Conversation:
         if not self.text:
             self.sequence += 1
             await self.emit("speech")
+            # The provider can caption a short greeting before transcribing
+            # the learner. Publish it only after the new turn owns the UI.
+            if self.caption.strip():
+                await self.emit("caption", text=transcript(self.caption))
         self.text += delta
         if len(self.text.encode()) > 8192:
             raise ValueError("Voice turn too long")
@@ -263,7 +269,7 @@ class Conversation:
                     continue
                 self.caption = (self.caption + event["delta"])[-4096:]
                 self.last_caption = monotonic()
-                if self.caption.strip():
+                if (self.text or self.finalized) and self.caption.strip():
                     await self.emit("caption", text=transcript(self.caption))
             elif kind == "session.output_audio.delta" and not self.paused:
                 pcm = base64.b64decode(event["delta"], validate=True)
@@ -298,6 +304,11 @@ class Conversation:
                         self.caption = ""
                         self.pending.clear()
                         await self.emit("cut", continuing=True)
+                    if not self.text and not self.finalized:
+                        # An interrupted reply may have a trailing word in flight
+                        # while the next utterance is still being transcribed.
+                        self.caption = ""
+                        self.pending.clear()
                     self.last_voice = now
                     self.speech_end = self.input_time
                 continue
