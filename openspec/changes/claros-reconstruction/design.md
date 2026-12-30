@@ -109,9 +109,10 @@ floor to the learner until new speech. Keep inference warm for 15 seconds
 of inactivity to reduce wake-up delays on follow-ups.
 After explicit start with a prior permission grant, open the socket and device
 in parallel. On a new grant, wait for permission. Enable local capture only
-after owner, worksheet, rate and budget checks and actual worklet readiness.
-Buffer at most two seconds of opening speech in tab memory. Send nothing
-from the microphone until the provider connects and the server rechecks
+after owner, worksheet and rate checks. Show listening on the first actual
+microphone frame. Buffer at most two seconds of opening speech in tab
+memory while reserving the budget. Send nothing from the microphone
+until the reservation succeeds, the provider connects and the server rechecks
 ownership and worksheet state. Clear buffered audio on pause, stop or failure.
 Measure click to capture, provider readiness and end of speech to playback
 separately. Clear pending sound on pause, interruption or loss of

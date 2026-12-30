@@ -13,6 +13,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
   const opening: ArrayBuffer[] = [];
   let online = false;
   let authorized = false;
+  let receiving = false;
   let awaitingResume = false;
   let closed = false;
   let muted = false;
@@ -111,7 +112,6 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     if (track?.readyState !== "live") return fail("microphone_unavailable");
     if (track.enabled) return;
     track.enabled = true;
-    emit({ type: "state", state: "listening" });
   }
 
   function negotiate(binding: Capture) {
@@ -134,7 +134,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         listen();
       } else if (event.type === "listening") {
         online = true;
-        window.clearTimeout(timeout);
+        if (receiving) window.clearTimeout(timeout);
         // A pause during setup must wait for its own resume authorization.
         if (event.model && awaitingResume) return;
         awaitingResume = false;
@@ -236,6 +236,13 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       input.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
         if (closed || !track.enabled || socket?.readyState !== WebSocket.OPEN)
           return;
+        // An enabled track may still be warming up. Only promise listening
+        // once the capture worklet has actually delivered a frame.
+        if (!receiving) {
+          receiving = true;
+          if (online) window.clearTimeout(timeout);
+          emit({ type: "state", state: "listening" });
+        }
         if (!online) {
           // Skip digital silence before the first sample, never drop words.
           if (!opening.length && !new Int16Array(data).some((x) => x !== 0))
@@ -300,6 +307,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         opening.length = 0;
         authorized = false;
         awaitingResume = true;
+        receiving = false;
         text = "";
         interrupt();
         stream?.getTracks().forEach((t) => {

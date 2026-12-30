@@ -194,7 +194,11 @@ async def test_owner_and_budget_checked_and_charge_settled(conversation, monkeyp
     update.reset_mock()
     update.return_value = False
     await live.live_session(b)
-    b.send_json.assert_awaited_once_with({"type": "unavailable"})
+    assert [call.args[0]["type"] for call in b.send_json.await_args_list] == [
+        "capture_ready",
+        "unavailable",
+    ]
+    assert update.call_count == 1
     assert len(json.dumps(live.configuration())) < 2048
     b.headers["origin"] = "https://other.example"
     await live.live_session(b)

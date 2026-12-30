@@ -4,7 +4,6 @@ import {
   tutorState,
 } from "../api/client";
 import type { components } from "../api/generated";
-import { createLiveAdapter } from "./live-adapter";
 
 export type Capture = Omit<
   components["schemas"]["RealtimeCredentialRequest"],
@@ -34,11 +33,7 @@ export type InputEvent =
 
 // The browser commits each utterance. Neither provider model output nor tool
 // events have a path from this transport to the application.
-export function createOpenAIRealtimeAdapter(
-  emit: (event: InputEvent) => void,
-  live = false,
-) {
-  if (live) return createLiveAdapter(emit);
+export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let peer: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
   let track: MediaStreamTrack | undefined;

@@ -19,6 +19,7 @@ import {
 } from "./api/tutor-session";
 import { useWorkspaceActor, useWorkspaceSnapshot } from "./domain/useWorkspace";
 import { loadOpenAIRealtimeAdapter } from "./realtime/loadOpenAIRealtime";
+import type { createLiveAdapter } from "./realtime/live-adapter";
 import type {
   Capture,
   InputEvent,
@@ -70,7 +71,7 @@ export function useTutor(
   const audio = useRef(0);
   const cancellation = useRef(0);
   const microphone = useRef<ReturnType<
-    typeof createOpenAIRealtimeAdapter
+    typeof createOpenAIRealtimeAdapter | typeof createLiveAdapter
   > | null>(null);
   const capture = useRef<Capture | undefined>(undefined);
   const stopSpeech = useRef<(() => void) | undefined>(undefined);
@@ -597,7 +598,7 @@ export function useTutor(
       const useLive = canStream(state);
       if (!useLive && !voice && rate === 1 && !current().muted)
         preloadReviewedVoice();
-      const transport = await loadOpenAIRealtimeAdapter();
+      const transport = await loadOpenAIRealtimeAdapter(useLive);
       if (generation !== live.current) return;
       const binding: Capture = {
         assignment_id: assignment.id,
@@ -723,7 +724,7 @@ export function useTutor(
               : "You can edit what I heard before you send it.",
           );
         }
-      }, useLive);
+      });
       microphone.current = adapter;
       await adapter.connect(binding);
     } catch (e) {

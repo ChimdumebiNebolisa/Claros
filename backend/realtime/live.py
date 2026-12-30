@@ -582,18 +582,14 @@ async def live_session(socket: WebSocket):
         speech.live.add(owner)
         speech.sessions[owner] = session
         try:
+            # The owner and question are authorized. Only the tab can hold
+            # the opening audio until the budget and media checks also pass.
+            await session.emit("capture_ready")
             key = secrets.token_hex(32)
             if not await asyncio.to_thread(speech.budget.update, key, reserve=RESERVATION):
                 await socket.send_json({"type": "unavailable"})
                 return
             try:
-                # Permit bounded, local-only capture while the provider connects.
-                # The browser waits for the second authorization before uploading.
-                try:
-                    await session.emit("capture_ready")
-                except Exception:
-                    session.refused = True
-                    raise
                 async with asyncio.timeout(SECONDS + 12):
                     await session.run(owner)
             finally:

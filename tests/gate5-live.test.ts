@@ -183,7 +183,7 @@ it("absorbs an audio burst and leaves the mic usable after a playback stall", as
 });
 
 it("negotiates while loading the worklet and waits for both before listening", async () => {
-  const { adapter, event, track, ws, events } = setup();
+  const { adapter, event, track, ws, events, port } = setup();
   let ready!: () => void;
   const module = new Promise<void>((done) => {
     ready = done;
@@ -201,6 +201,8 @@ it("negotiates while loading the worklet and waits for both before listening", a
   ready();
   await starting;
   expect(track.enabled).toBe(true);
+  expect(events.at(-1)).toEqual({ type: "state", state: "connecting" });
+  port.onmessage({ data: new ArrayBuffer(1920) });
   expect(events.at(-1)).toEqual({ type: "state", state: "listening" });
   adapter.destroy();
 });
@@ -272,4 +274,15 @@ it("overlaps opening a previously granted device and a single live session", asy
   expect(WebSocket).toHaveBeenCalledOnce();
   expect(track.enabled).toBe(true);
   adapter.destroy();
+});
+
+it("drops local-only frames on budget refusal without uploading", async () => {
+  const { adapter, event, port, track, ws } = setup();
+  await adapter.connect(binding);
+  event("capture_ready");
+  port.onmessage({ data: new Int16Array(960).fill(1000).buffer });
+  event("unavailable");
+  event("listening");
+  expect(ws.send).not.toHaveBeenCalled();
+  expect(track.stop).toHaveBeenCalledOnce();
 });
