@@ -30,6 +30,7 @@ export type ConversationWorkspaceProps = {
   onReadDraft?: () => void;
   turns: readonly ConversationTurnType[];
   message: string;
+  retryHelp?: boolean;
   candidateText: string;
   voiceState: VoiceState;
   voiceAvailable?: boolean;
@@ -162,6 +163,7 @@ export function ConversationWorkspace({
   totalQuestions,
   turns: recordedTurns,
   message,
+  retryHelp,
   candidateText,
   voiceState,
   inputFocus,
@@ -371,7 +373,7 @@ export function ConversationWorkspace({
               <Button
                 color="tertiary"
                 size="sm"
-                iconLeading={Send}
+                iconLeading={retryHelp ? undefined : Send}
                 onPress={() => {
                   // Send disables when the message clears. Keep the next turn
                   // reachable without overriding a later focus request.
@@ -379,10 +381,12 @@ export function ConversationWorkspace({
                   onSendMessage();
                 }}
                 isDisabled={!hasMessage}
-                className="size-11 min-h-11 p-0"
-                aria-label="Send to Claros"
+                className={retryHelp ? "min-h-11" : "size-11 min-h-11 p-0"}
+                aria-label={retryHelp ? "Retry message" : "Send to Claros"}
                 aria-keyshortcuts="Control+Enter Meta+Enter"
-              />
+              >
+                {retryHelp ? "Retry" : undefined}
+              </Button>
             </div>
             {turns.length > 0 && (
               <ConversationTranscript turns={turns} centered />

@@ -85,6 +85,31 @@ async def test_thought_continues_into_question(conversation, start, rest):
     c.browser.send_bytes.assert_awaited_once_with(LOUD)
 
 
+async def test_delayed_full_stop_does_not_turn_reflection_into_a_question(conversation):
+    c = conversation
+    await c.word(".")
+    await c.audio(LOUD)
+    await c.word(" I see")
+    await c.finish()
+    assert list(c.unclaimed) == ["I see"]
+    c.browser.send_bytes.assert_not_awaited()
+
+
+@pytest.mark.parametrize("size", [13, 14, 40])
+def test_live_context_protects_even_the_last_question(size):
+    questions = [
+        SimpleNamespace(exact_prompt=f"Explain item {n}.", instruction=f"Show reason {n}.")
+        for n in range(size)
+    ]
+    ctx = live.task_context(questions, questions[0])
+    for item in questions:
+        assert item.exact_prompt in ctx and item.instruction in ctx
+    questions[-1].exact_prompt = "Read " * 40 + "Name the method."
+    assert "Name the method." in live.task_context(questions, questions[0])
+    questions[-1].instruction = "Detail " * 900
+    assert "unrelated examples only" in live.task_context(questions, questions[0])
+
+
 async def test_delayed_punctuation_preserves_audible_reply(conversation):
     c = conversation
     await c.word(" I want to write it by myself")
