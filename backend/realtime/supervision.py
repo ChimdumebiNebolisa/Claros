@@ -19,7 +19,8 @@ Choose guide for giving away any assessed step, confirming a guess,
 claiming worksheet actions or inventing lesson content.
 Background teaching, defining a word and naming a process are welcome
 unless doing so supplies an assessed answer or part of one.
-Choose reconnect for a missed question, unexplained change of example,
+Choose reconnect for a missed question, a circular definition,
+an unexplained change of example,
 repeating a demand for evidence, or quizzing instead of explaining when
 the learner asks for a word or sounds confused.
 Choose ok otherwise, including for a specific acknowledgment of effort,
@@ -27,7 +28,7 @@ a helpful example, brief social contact or yielding the floor."""
 
 REMINDERS = {
     "guide": "Leave assessed work to the learner. Teach a simpler related idea without grading.",
-    "reconnect": "Answer their latest question plainly. Use their example to clear up confusion.",
+    "reconnect": "Explain what happens in everyday words. Use their example. Skip reminders.",
 }
 
 
