@@ -127,7 +127,7 @@ test("the centered microphone and exact review share the light workspace at 320p
   await expect(mic).toBeEnabled();
 });
 
-test("the microphone follows actual listening and playback and respects reduced motion", async ({
+test("the meter follows mic and playback levels with a stationary control", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -136,24 +136,43 @@ test("the microphone follows actual listening and playback and respects reduced 
   await page.getByRole("button", { name: "Start speaking" }).click();
   const mic = page.getByRole("button", { name: "Stop listening" });
   const glyph = mic.locator(":scope > svg");
-  await expect(glyph).toHaveCSS("animation-name", "mic-listen");
+  const status = page.getByLabel("Voice controls").getByRole("status");
+  const meter = status.locator(".answer-voice-meter");
+  const setLevel = (source: "microphone" | "playback", level: number) =>
+    page.evaluate(
+      (detail) =>
+        window.dispatchEvent(new CustomEvent("test:voice-level", { detail })),
+      { source, level },
+    );
+  await expect(page.locator(".answer-waves")).toHaveCount(0);
+  await expect(status).toContainText("Listening");
+  await expect(meter).toHaveAttribute("data-source", "microphone");
+  await expect(meter).toHaveAttribute("data-level", "0");
+  await setLevel("microphone", 0.05);
+  await expect(meter).toHaveAttribute("data-level", "3");
+  await expect(meter.locator("i").nth(2)).toHaveCSS("opacity", "1");
+  await expect(glyph).toHaveCSS("animation-name", "none");
   const initial = await mic.boundingBox();
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent("test:audible", { detail: true })),
   );
-  await expect(glyph).toHaveCSS("animation-name", "mic-speak");
+  await expect(status).toContainText("Claros is speaking");
+  await expect(meter).toHaveAttribute("data-source", "playback");
+  await expect(meter).toHaveAttribute("data-level", "0");
   expect(await mic.boundingBox()).toEqual(initial);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await setLevel("playback", 0.025);
+  await expect(meter).toHaveAttribute("data-level", "2");
   await expect(glyph).toHaveCSS("animation-name", "none");
-  await expect(
-    page.getByLabel("Voice controls").getByRole("status"),
-  ).toContainText("Claros is speaking");
+  await expect(status).toContainText("Claros is speaking");
+  await setLevel("microphone", 0);
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent("test:audible", { detail: false })),
   );
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect(glyph).toHaveCSS("animation-name", "mic-listen");
+  await expect(meter).toHaveAttribute("data-source", "microphone");
+  await expect(meter).toHaveAttribute("data-level", "0");
   await page.getByRole("button", { name: "Pause microphone" }).click();
+  await expect(meter).toBeHidden();
   await expect(page.locator(".answer-mic")).toHaveAccessibleName(
     "Resume microphone",
   );

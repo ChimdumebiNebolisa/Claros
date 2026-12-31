@@ -4,7 +4,10 @@ import type { InputEvent } from "../../../src/v2/realtime/openai-realtime-adapte
 export const loadOpenAIRealtimeAdapter = async () => ({
   createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     let closed = false;
+    const levels = { microphone: 0, playback: 0 };
     return {
+      microphoneLevel: () => levels.microphone,
+      playbackLevel: () => levels.playback,
       connect() {
         // Deliberately leave the callback reachable in the replay page so
         // tests can inject a late ASR completion after transport teardown.
@@ -14,6 +17,12 @@ export const loadOpenAIRealtimeAdapter = async () => ({
               type: "audible",
               active: (event as CustomEvent<boolean>).detail,
             });
+        });
+        window.addEventListener("test:voice-level", (event) => {
+          const { source, level } = (
+            event as CustomEvent<{ source: keyof typeof levels; level: number }>
+          ).detail;
+          if (!closed) levels[source] = level;
         });
         window.addEventListener("test:late-final", (event) => {
           emit({
