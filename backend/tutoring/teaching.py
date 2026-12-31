@@ -68,6 +68,14 @@ def teaching_checks(ctx: Context) -> list[str]:
         return []
     query = current.text
     checks = []
+    if re.search(
+        r"\b(?:what|which) (?:word|term|name)\b|"
+        r"\bwhat(?:['\u2019]s| is) (?:the name (?:of|for)|[^.?!]{1,48} called)\b|"
+        r"\bwhat do (?:we|you) call\b",
+        query,
+        re.I,
+    ):
+        checks.append("name_request")
     meaning = re.search(r"\bwhat does (.{2,64}?) mean\b", query, re.I)
     if not meaning:
         meaning = re.search(r"\bexplain (?:what )?(.{2,64}?) means?\b", query, re.I)

@@ -10,7 +10,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from backend.tutoring import provider
-from backend.tutoring.planner import Assessment, Plan, decide, verified
+from backend.tutoring.planner import Assessment, Plan, decide, is_recovery, verified
 from backend.tutoring.provider import OpenAIProvider, request_for
 from backend.tutoring.semantics import (
     Context,
@@ -20,6 +20,31 @@ from backend.tutoring.semantics import (
     Task,
     TutorText,
 )
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("api_key_spend_limit_exceeded", "reached its tutoring limit"),
+        ("rate_limit_exceeded", "Tutoring is unavailable"),
+    ],
+)
+async def test_provider_limits_keep_the_draft_and_skip_repair(code, expected):
+    calls = []
+
+    def reject(request):
+        calls.append(request.url.path)
+        return httpx.Response(429, json={"error": {"code": code, "message": "private detail"}})
+
+    real = OpenAIProvider("unused")
+    await real._client.close()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
+        real._client = AsyncOpenAI(api_key="unused", http_client=client, max_retries=0)
+        result = await decide(context(), real)
+    assert len(calls) == 1
+    assert result.status == "recovery" and is_recovery(result)
+    assert result.candidate is None and expected in result.released_text
+    assert "private detail" not in result.released_text
 
 
 def context(text="Can you give me a different example?", **kwargs):
@@ -104,6 +129,31 @@ class Script:
 
     def data(self, index):
         return json.loads(self.calls[index][1]["input"])
+
+
+@pytest.mark.parametrize("assessed", [True, False])
+async def test_name_request_keeps_all_questions_and_independent_review(assessed):
+    ctx = context(
+        "I see the change. What word is used to describe the process? I want to understand.",
+        questions=(
+            Task(question_id="q1", prompt="Why does the ice change?"),
+            Task(question_id="q2", prompt="What affects the speed of melting?"),
+            Task(question_id="q3", prompt="Name that change." if assessed else "Draw the ice."),
+        ),
+    )
+    review = verdict()
+    if assessed:
+        review.update(decision="abstain", preserves_student_work=False)
+    fake = Script(plan("Melting."), review)
+    result = await decide(ctx, fake)
+    assert [stage for stage, _ in fake.calls] == ["planner", "assessor"]
+    assert "name_request" in fake.data(0)["checks"]
+    assert "give JUST that term" in fake.calls[0][1]["instructions"]
+    assert len(fake.data(1)["evidence"]["questions"]) == 3
+    assert result.candidate is None
+    assert (result.released_text == "Melting.") is not assessed
+    if assessed:
+        assert is_recovery(result)
 
 
 def evidence_example(observation, claim):
@@ -479,7 +529,8 @@ async def test_isolated_check_sees_precisely_assembled_unicode_origin_and_full_w
     assert "proposal" not in first and "proposal" not in second
     assert "assessment_status" not in second and "intents" not in second
     assert second["cited_spans"] == [{"event_id": "e1", "span_start": 2, "span_end": 4}]
-    assert second["target_refs"] == ["q1"]
+    assert second["target_refs"] == ["@"]
+    assert second["active_question_id"] == first["active_question_id"] == "q1"
     assert fake.calls[0][1]["instructions"] != fake.calls[1][1]["instructions"]
     assert "e\u0301" not in json.dumps(second["actual_operation"]["segments"], ensure_ascii=False)
     for changes in (
@@ -814,10 +865,7 @@ async def test_actual_sdk_transport_options_and_refusal_handling(
         assert all(r["text"]["format"]["strict"] for r in seen)
         for request in seen:
             refs = request["text"]["format"]["schema"]["properties"]["target_refs"]
-            if modality == "voice_final":
-                assert refs["items"]["enum"] == ["@", "q2"]
-            else:
-                assert "enum" not in refs["items"]
+            assert refs["items"]["enum"] == ["@", "q2"]
         assert (await decide(context(sentinel), real)).status == "recovery"
         assert real.last_usage is None
         assert len(seen) == 3

@@ -11,6 +11,8 @@ from aiortc.contrib.media import MediaBlackhole
 from av import AudioFrame
 from websockets.asyncio.client import connect
 
+from backend.tutoring.provider import spending_limit
+
 
 class Microphone(AudioStreamTrack):
     def __init__(self):
@@ -62,7 +64,7 @@ def check_start(result: httpx.Response) -> None:
         code = result.json()["error"]["code"]
     except (ValueError, TypeError, KeyError):
         code = None
-    if code == "credit_balance_exhausted":
+    if result.status_code == 429 and spending_limit(code):
         raise CreditLimit
     reason = {
         400: "request",

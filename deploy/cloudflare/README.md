@@ -103,6 +103,9 @@ active and standby time, background supervision and separate speech rendering.
 An explicit rejection before session creation settles as refused with no
 charge. Timeouts, ambiguous upstream failures and missing final usage retain the
 reservation. Only a fixed category reaches the browser, never provider text.
+For a provider limit, check the production API key's monthly spend limit as
+well as project and organization limits and available credit. These controls
+are separate from the cumulative Claros speech allowance.
 The browser may play an exact, digest-verified Marin
 line for fixed controls after checking that the release is current.
 

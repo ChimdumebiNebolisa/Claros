@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from threading import BoundedSemaphore
 from typing import Protocol
 
-from openai import APITimeoutError, AsyncOpenAI, OpenAIError
+from openai import APITimeoutError, AsyncOpenAI, OpenAIError, RateLimitError
 from pydantic import BaseModel
 
 MODEL = "gpt-6-luna"
@@ -64,7 +64,7 @@ def request_for(
     voice_turn: bool = False,
 ) -> dict:
     wire = _strict_schema(schema.model_json_schema())
-    if voice_turn and stage != "supervisor":
+    if stage != "supervisor" and "active_question_id" in data:
         # Both readers see the complete worksheet. Constrain decoding so a
         # miscopied opaque ID cannot waste the one repair or veto a good reply.
         refs = wire["properties"]["target_refs"]
@@ -122,6 +122,25 @@ class IncompleteReply(ValueError):
     """The provider answered but did not supply one usable completed message."""
 
 
+class TutorLimit(ValueError):
+    """An immediate retry cannot restore access to the tutor."""
+
+
+class TutorBusy(ValueError):
+    """The provider is throttling new requests."""
+
+
+def spending_limit(code: object) -> bool:
+    return code in (
+        "api_key_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "organization_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+        "credit_balance_exhausted",
+        "insufficient_quota",
+    )
+
+
 class OpenAIProvider:
     def __init__(self, api_key: str) -> None:
         self._client = AsyncOpenAI(
@@ -144,6 +163,10 @@ class OpenAIProvider:
             result = await self._client.responses.create(**request, timeout=timeout)
         except APITimeoutError:
             raise TimeoutError("Tutor deadline exceeded") from None
+        except RateLimitError as exc:
+            if spending_limit(exc.code):
+                raise TutorLimit from None
+            raise TutorBusy from None
         except OpenAIError:
             raise ValueError("Tutor service unavailable") from None
         finally:

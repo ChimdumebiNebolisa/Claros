@@ -136,7 +136,11 @@ it("stops the microphone on a provider limit without requesting transcription", 
   event("provider_limit");
   ws.onclose();
   expect(track.stop).toHaveBeenCalledOnce();
-  expect(events.at(-1)).toMatchObject({ type: "state", state: "unavailable" });
+  expect(events.at(-1)).toMatchObject({
+    type: "state",
+    state: "unavailable",
+    limitMessage: expect.stringContaining("tutoring limit"),
+  });
   expect(
     events.some((e) => e.type === "state" && e.state === "disconnected"),
   ).toBe(false);

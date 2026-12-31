@@ -217,9 +217,23 @@ async def test_declined_voice_start_releases_reservation_without_provider_text(
 def test_unconfirmed_start_is_not_a_refusal():
     with pytest.raises(ValueError):
         rtc.check_start(httpx.Response(502))
-    with pytest.raises(live.CreditLimit):
-        rtc.check_start(httpx.Response(429, json={"error": {"code": "credit_balance_exhausted"}}))
     rtc.check_start(httpx.Response(201))
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "api_key_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "organization_spend_limit_exceeded",
+        "organization_usage_limit_exceeded",
+        "credit_balance_exhausted",
+        "insufficient_quota",
+    ],
+)
+def test_hard_limits_are_not_temporary_throttles(code):
+    with pytest.raises(live.CreditLimit):
+        rtc.check_start(httpx.Response(429, json={"error": {"code": code}}))
 
 
 async def test_credit_refusal_before_start_never_opens_mic(conversation, monkeypatch):
