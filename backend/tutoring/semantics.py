@@ -788,7 +788,7 @@ def deterministic(ctx: Context) -> Decision | None:
         and previous.question_id == event.question_id
         and not previous.uncertain
         and previous.text.strip().casefold() == text.casefold()
-        and not text.endswith("?")
+        and "?" not in text
         and ctx.policy == "active"
         and not re.match(
             r"(?:please |tell |explain |help |give |can |could |what |why |i don't |i'm )",

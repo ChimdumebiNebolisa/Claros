@@ -84,7 +84,11 @@ Do not wait for transcription, storage, a planner, review or resynthesis.
 Teach background ideas and name requested terms in everyday language unless
 doing so would supply an assessed part of any worksheet answer. Build on
 the learner’s own idea without grading it. When confused, change the
-explanation instead of repeating a question. Leave room for silence.
+explanation instead of repeating a question. Use an unrelated worked example
+when a definition would give away a reason or step on any question. If the
+whole worksheet cannot fit the live context, teach general skills on unrelated
+material only. A failed checked text reply restores the question for a deliberate
+help retry without changing the answer. Leave room for silence.
 A silent receipt adds no visible reply. Mark an interrupted, unfinished
 caption with an ellipsis without completing it. Luna Fast reviews
 completed exchanges asynchronously. Only fixed guidance for future turns

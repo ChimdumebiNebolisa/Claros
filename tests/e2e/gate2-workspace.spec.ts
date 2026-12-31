@@ -710,6 +710,41 @@ test("keeps writing independent from pausing, restores edits and handles offline
   ).toBeInViewport();
 });
 
+test("a checked failure restores the question for a deliberate help retry", async ({
+  page,
+}) => {
+  await openWorkspace(page, "");
+  await page.route(
+    "**/tutor-turns",
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          status: "recovery",
+          released_text: "I couldn't check a reply.",
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await sendMessage(page, "Hello,");
+  const retry = page.getByRole("button", { name: "Retry message" });
+  await expect(retry).toBeVisible();
+  const message = page.getByRole("textbox", { name: "Message Claros" });
+  await expect(message).toHaveValue("Hello,");
+  const request = page.waitForRequest((r) => r.url().endsWith("/tutor-turns"));
+  await retry.click();
+  expect((await request).postDataJSON()).toMatchObject({
+    explicit_intent: "help",
+    final_text: "Hello,",
+  });
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveValue(
+    "",
+  );
+});
+
 test("a rate-limited message can be retried once without swallowing a deliberate repeat", async ({
   page,
 }) => {

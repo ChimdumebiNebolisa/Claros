@@ -43,6 +43,15 @@ def context(text="Can you give me a different example?", **kwargs):
     )
 
 
+async def test_deliberate_retry_of_a_question_with_a_trailing_sentence():
+    text = "I saw the change. What is the process called? I just want to understand."
+    prior = Learner(question_id="q1", event_id="e0", text=text)
+    result = await decide(context(text, history=(prior,)))
+    # No provider here. The retry must reach tutoring, never a dictation prompt.
+    assert result.status == "recovery"
+    assert result.candidate is None
+
+
 def plan(text="Compare the dates on two different receipts.", **updates):
     return {
         "intents": ["help"],

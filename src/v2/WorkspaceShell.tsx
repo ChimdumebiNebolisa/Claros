@@ -196,6 +196,9 @@ export default function WorkspaceShell({
     field: "focus_answer" | "focus_message";
   }>();
   const guidedDraft = questionMessages[messageKey] ?? "";
+  const [failedHelp, setFailedHelp] = useState<{ key: string; text: string }>();
+  const retryHelp =
+    failedHelp?.key === messageKey && failedHelp.text === guidedDraft;
   const [undo, setUndo] = useState<{
     key: string;
     before: string;
@@ -743,6 +746,7 @@ export default function WorkspaceShell({
         question.id,
       );
       setQuestionMessages({});
+      setFailedHelp(undefined);
       setComparison(undefined);
       setUndo(undefined);
       setEndRequested(false);
@@ -1779,6 +1783,7 @@ export default function WorkspaceShell({
       }
       if (transcript === undefined) appendTurn();
       if (!rephrase && transcript === undefined) {
+        setFailedHelp(undefined);
         setGuidedDraft((value) => (value === text ? "" : value));
         tutor.setHeard(undefined);
       }
@@ -1834,6 +1839,12 @@ export default function WorkspaceShell({
         liveAck,
       );
       if (!valid()) return;
+      if (result.status === "recovery" && !rephrase && !voice) {
+        // A checked failure is a completed turn. Only a deliberate new request
+        // may retry it. Never replace the next message or edit the answer.
+        setGuidedDraft((value) => value || text);
+        setFailedHelp({ key: messageKey, text });
+      }
       if (
         result.action === "navigate" &&
         result.target_question_id &&
@@ -2265,7 +2276,10 @@ export default function WorkspaceShell({
               tutor.typingMessage();
               setGuidedDraft(value);
             }}
-            onSendMessage={() => void sendGuidedTurn()}
+            retryHelp={retryHelp}
+            onSendMessage={() =>
+              void sendGuidedTurn(false, undefined, retryHelp)
+            }
             onCandidateChange={(value) => {
               setSaveFailed(undefined);
               setUndo(undefined);
@@ -2435,7 +2449,10 @@ export default function WorkspaceShell({
               tutor.setHeard(undefined);
               setGuidedDraft(value);
             }}
-            onSendMessage={() => void sendGuidedTurn()}
+            retryHelp={retryHelp}
+            onSendMessage={() =>
+              void sendGuidedTurn(false, undefined, retryHelp)
+            }
             onCandidateChange={(value) => {
               tutor.cancel();
               actor.send({ type: "CANDIDATE_CHANGED", value });
@@ -2519,7 +2536,10 @@ export default function WorkspaceShell({
               tutor.setHeard(undefined);
               setGuidedDraft(value);
             }}
-            onSendMessage={() => void sendGuidedTurn()}
+            retryHelp={retryHelp}
+            onSendMessage={() =>
+              void sendGuidedTurn(false, undefined, retryHelp)
+            }
             onCandidateChange={() => undefined}
             onStart={beginVoice}
             onStop={stopVoice}
