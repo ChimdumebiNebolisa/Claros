@@ -158,7 +158,7 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
       } else if (event.type === "provider_limit") {
         fail(
           "unavailable",
-          "Voice is temporarily unavailable. You can still type and save your answers.",
+          "Claros reached its tutoring limit. You can still write and save your answer.",
         );
       } else if (event.type === "unavailable") {
         fail(

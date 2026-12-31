@@ -16,12 +16,21 @@ from backend.tutoring.prompts import (
     EVIDENCE_EXAMPLE,
     ILLUSTRATION,
     ILLUSTRATION_REVIEW,
+    NAME_REQUEST,
     PLANNER,
     SHORTER_EVIDENCE_EXAMPLE,
     SHORTER_ILLUSTRATION,
     VERSION,
 )
-from backend.tutoring.provider import IncompleteReply, Provider, encode, request_for, strict_output
+from backend.tutoring.provider import (
+    IncompleteReply,
+    Provider,
+    TutorBusy,
+    TutorLimit,
+    encode,
+    request_for,
+    strict_output,
+)
 from backend.tutoring.semantics import (
     Context,
     Decision,
@@ -45,6 +54,10 @@ _UNAVAILABLE = Decision(
     status="recovery",
     released_text="Tutoring is unavailable. You can still type your answer, retry or skip.",
 )
+_LIMIT = Decision(
+    status="recovery",
+    released_text="Claros reached its tutoring limit. You can still write and save your answer.",
+)
 _OVER_BUDGET = Decision(
     status="blocked",
     released_text=(
@@ -55,7 +68,7 @@ _OVER_BUDGET = Decision(
 
 
 def is_recovery(decision: Decision) -> bool:
-    return decision in (RECOVERY, _UNAVAILABLE, _OVER_BUDGET)
+    return decision in (RECOVERY, _UNAVAILABLE, _LIMIT, _OVER_BUDGET)
 
 
 def _binding(ctx: Context, decision: Decision) -> str:
@@ -595,6 +608,8 @@ async def _call(provider, stage, data, deadline, cancelled, timings):
     schema, instructions = (Plan, PLANNER) if stage == "planner" else (Assessment, ASSESSOR)
     evidence = data["evidence"]
     voice_turn = evidence["learners"][-1]["modality"] == "voice_final"
+    if stage == "planner" and "name_request" in data["checks"]:
+        instructions = NAME_REQUEST
     if (
         voice_turn
         and evidence["history_complete"]
@@ -837,6 +852,14 @@ async def decide(
                 ],
                 "disclosure_risk": verdict.missing_assessed_component_disclosure,
             }
+    except (TutorLimit, TutorBusy) as exc:
+        if (cancelled and cancelled()) or deadline <= monotonic():
+            return stale
+        if isinstance(exc, TutorBusy):
+            record(stage + ".busy")
+            return _UNAVAILABLE
+        record(stage + ".limit")
+        return _LIMIT
     except IncompleteReply:
         record(stage + ".incomplete")
     except _TurnExpired:
