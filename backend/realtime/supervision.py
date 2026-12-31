@@ -29,7 +29,10 @@ a helpful example, brief social contact or yielding the floor."""
 
 REMINDERS = {
     "guide": "Switch subjects for a worked example. Never reveal the target reason or step.",
-    "reconnect": "Teach one small step with a familiar example unrelated to the worksheet.",
+    "reconnect": (
+        "Answer the missed question. Give a printed name if naming isn't assessed. "
+        "For assessed reasoning, teach a step on another topic."
+    ),
 }
 
 
