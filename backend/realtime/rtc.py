@@ -48,6 +48,33 @@ class CreditLimit(Exception):
     pass
 
 
+class SessionRejected(Exception):
+    """The provider declined the create request before a session existed."""
+
+
+def check_start(result: httpx.Response) -> None:
+    if result.is_success:
+        return
+    if result.status_code not in (400, 401, 403, 404, 422, 429):
+        # A lost or ambiguous response must retain the full reservation.
+        raise ValueError("Unconfirmed voice start")
+    try:
+        code = result.json()["error"]["code"]
+    except (ValueError, TypeError, KeyError):
+        code = None
+    if code == "credit_balance_exhausted":
+        raise CreditLimit
+    reason = {
+        400: "request",
+        401: "authorization",
+        403: "access",
+        404: "model",
+        422: "request",
+        429: "busy",
+    }[result.status_code]
+    raise SessionRejected(reason)
+
+
 @asynccontextmanager
 async def media_session(key, owner, config):
     pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -78,10 +105,7 @@ async def media_session(key, owner, config):
                     "transport": {"type": "webrtc", "sdp": pc.localDescription.sdp},
                 },
             )
-        if not result.is_success:
-            if result.json().get("error", {}).get("code") == "credit_balance_exhausted":
-                raise CreditLimit
-            raise ValueError("Voice negotiation failed")
+        check_start(result)
         answer = result.json()
         sid = quote(answer["session"]["id"], safe="")
         # Start ICE and DTLS while the separate event socket connects.

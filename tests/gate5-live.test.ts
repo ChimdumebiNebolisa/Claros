@@ -118,6 +118,18 @@ it("cuts queued sound on speech and never accepts a provider action", async () =
   adapter.destroy();
 });
 
+it("stops the microphone when session creation is rejected without requesting transcription", async () => {
+  const { adapter, track, events, ws, event } = setup();
+  await adapter.connect(binding);
+  event("provider_rejected", { reason: "busy" });
+  ws.onclose();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(events.at(-1)).toMatchObject({ type: "state", state: "unavailable" });
+  expect(
+    events.some((e) => e.type === "state" && e.state === "disconnected"),
+  ).toBe(false);
+});
+
 it("stops the microphone on a provider limit without requesting transcription", async () => {
   const { adapter, track, events, ws, event } = setup();
   await adapter.connect(binding);

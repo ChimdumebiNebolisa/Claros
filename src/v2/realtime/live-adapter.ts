@@ -148,6 +148,13 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           opening.length = 0;
           listen();
         }
+      } else if (event.type === "provider_rejected") {
+        fail(
+          "unavailable",
+          event.reason === "busy"
+            ? "Voice is busy. Try again in a moment or keep typing."
+            : "Claros couldn’t start a voice session. You can still type and save your answer.",
+        );
       } else if (event.type === "provider_limit") {
         fail(
           "unavailable",
