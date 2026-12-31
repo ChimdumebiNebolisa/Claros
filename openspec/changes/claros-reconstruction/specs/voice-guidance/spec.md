@@ -27,6 +27,10 @@ stop capture, interrupt output, speaker mute/unmute, live captions, retry, and
 and Listening MUST be shown only while microphone capture is active.
 A waveform or color MUST never be the sole state indicator.
 
+The conversation workspace meter MUST reflect measured microphone input while
+listening and measured reply output while speaking. Silence MUST leave the meter
+at its minimum. Where playback cannot be measured, the written state still applies.
+
 #### Scenario: Claros begins speaking
 - **WHEN** playback begins for checked guidance
 - **THEN** the UI displays `Speaking`, exposes an interrupt and mute control, and keeps matching text available

@@ -1,5 +1,6 @@
 import type { TutorTurnResult } from "../api/client";
 import clips from "./marin.json";
+import { createPlaybackMeter } from "./playback-meter";
 
 // One public asset for all lines. Neither the URL nor the cache contains
 // learner input. Offsets are bytes of mono, signed 16-bit LE PCM at 24 kHz.
@@ -133,7 +134,7 @@ export async function prepareVoice(
       if (ctx.state !== "closed") void ctx.close().catch(() => {});
     }
     signal.addEventListener("abort", close, { once: true });
-    return (done: () => void) => {
+    return (done: () => void, onMeter?: (read: () => number) => void) => {
       if (closed || ctx.state !== "running") {
         close();
         return false;
@@ -143,8 +144,10 @@ export async function prepareVoice(
         done();
       };
       try {
-        source.connect(ctx.destination);
+        const meter = onMeter ? createPlaybackMeter(ctx) : undefined;
+        source.connect(meter?.input ?? ctx.destination);
         source.start();
+        if (meter) onMeter?.(meter.level);
         return true;
       } catch {
         close();

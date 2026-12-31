@@ -56,6 +56,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
   let quietFrames: number | undefined;
   let silenceTimer: number | undefined;
   let meter: AudioContext | undefined;
+  let inputLevel = 0;
   let poll: number | undefined;
   function resetSpeech() {
     window.clearTimeout(silenceTimer);
@@ -100,6 +101,7 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
         analyser.getFloatTimeDomainData(samples);
         let energy = 0;
         for (const sample of samples) energy += sample * sample;
+        inputLevel = Math.sqrt(energy / samples.length);
         voicedFrames =
           energy / samples.length > 0.012 ** 2 ? voicedFrames + 1 : 0;
         // Require sustained input, but interrupt before waiting for network ASR.
@@ -404,6 +406,9 @@ export function createOpenAIRealtimeAdapter(emit: (event: InputEvent) => void) {
     pause,
     finish,
     destroy,
+    microphoneLevel() {
+      return !closing && ready && track?.enabled ? inputLevel : 0;
+    },
     get idle() {
       return !uncommitted && !committing && !joinedText;
     },

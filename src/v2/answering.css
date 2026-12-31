@@ -157,6 +157,45 @@
   & .answer-status[data-active="true"]:before {
     box-shadow: 0 0 0 4px #dce9ff;
   }
+  & .answer-voice-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 18px;
+    margin-inline-start: 5px;
+    color: var(--claros-blue);
+
+    &:not([data-level]) {
+      display: none;
+    }
+    & > i {
+      width: 3px;
+      height: 5px;
+      border-radius: 99px;
+      background: currentColor;
+      opacity: 0.24;
+    }
+    & > i:nth-child(2) {
+      height: 8px;
+    }
+    & > i:nth-child(3) {
+      height: 11px;
+    }
+    & > i:nth-child(4) {
+      height: 14px;
+    }
+    & > i:nth-child(5) {
+      height: 17px;
+    }
+
+    &[data-level="1"] > :nth-child(-n+1),
+    &[data-level="2"] > :nth-child(-n+2),
+    &[data-level="3"] > :nth-child(-n+3),
+    &[data-level="4"] > :nth-child(-n+4),
+    &[data-level="5"] > i {
+      opacity: 1;
+    }
+  }
   & .answer-caption {
     font-size: 1.15rem;
     line-height: 1.55;
@@ -191,29 +230,6 @@
     width: min(100%, 600px);
     margin: 10px auto 0;
     padding: 12px 0 42px;
-  }
-  & .answer-waves {
-    width: 64%;
-    height: 76px;
-    position: absolute;
-    z-index: -1;
-    left: 18%;
-    top: calc(50% - 53px);
-    pointer-events: none;
-    fill: none;
-    stroke: var(--claros-blue);
-    opacity: 0.32;
-    mask-image: linear-gradient(90deg, transparent, black 24% 76%, transparent);
-  }
-  & .answer-waves path {
-    vector-effect: non-scaling-stroke;
-    transform-origin: center;
-  }
-  & .answer-waves path:nth-child(2) {
-    opacity: 0.6;
-  }
-  & .answer-waves path:nth-child(3) {
-    opacity: 0.4;
   }
   & .answer-side,
   & .answer-mic {
@@ -305,10 +321,6 @@
   & [data-voice="thinking"] .answer-mic::after {
     border: 3px solid #155eef1c;
     border-top-color: var(--claros-blue);
-  }
-  & [data-voice="speaking"] .answer-waves {
-    opacity: 0.8;
-    stroke-width: 1.6;
   }
   & .answer-panel .answer-caption {
     margin-inline: auto;
@@ -628,16 +640,6 @@
     font-size: 0;
     gap: 0;
   }
-  .v2-app-shell[data-answering] .answer-waves {
-    width: 78%;
-    left: 11%;
-    mask-image: linear-gradient(
-      90deg,
-      transparent 4%,
-      black 17% 83%,
-      transparent 96%
-    );
-  }
   .v2-app-shell[data-answering] .answer-live-actions button svg {
     display: none;
   }
@@ -695,77 +697,5 @@
   }
   & button {
     margin: 4px 8px 4px 0;
-  }
-}
-
-@keyframes mic-listen {
-  0%,
-  60%,
-  100% {
-    transform: translateY(0);
-  }
-  24% {
-    transform: translateY(-4px);
-  }
-  42% {
-    transform: translateY(1px);
-  }
-}
-@keyframes mic-speak {
-  from {
-    transform: scale(0.96);
-  }
-  to {
-    transform: scale(1.07);
-  }
-}
-@keyframes mic-pulse {
-  from {
-    transform: scale(0.97);
-    opacity: 0.95;
-  }
-  to {
-    transform: scale(1.16);
-    opacity: 0.1;
-  }
-}
-@keyframes voice-wave {
-  from {
-    transform: scaleY(0.38);
-  }
-  to {
-    transform: scaleY(1.16);
-  }
-}
-@keyframes mic-wait {
-  to {
-    transform: rotate(1turn);
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  [data-voice="listening"] .answer-mic > svg {
-    animation: mic-listen 2.15s ease-in-out infinite;
-  }
-  [data-voice="speaking"] .answer-mic > svg {
-    animation: mic-speak 0.6s ease-in-out alternate infinite;
-  }
-  [data-voice="speaking"] .answer-mic::before,
-  [data-voice="speaking"] .answer-mic::after {
-    animation: mic-pulse 1.2s ease-out infinite;
-  }
-  [data-voice="speaking"] .answer-mic::after {
-    animation-delay: -0.6s;
-  }
-  [data-voice="speaking"] .answer-waves path {
-    animation: voice-wave 0.72s ease-in-out alternate infinite;
-  }
-  [data-voice="speaking"] .answer-waves path:nth-child(2) {
-    animation-delay: -0.48s;
-  }
-  [data-voice="speaking"] .answer-waves path:nth-child(3) {
-    animation-delay: -0.96s;
-  }
-  [data-voice="thinking"] .answer-mic::after {
-    animation: mic-wait 1.65s linear infinite;
   }
 }

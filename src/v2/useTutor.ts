@@ -73,6 +73,13 @@ export function useTutor(
   const microphone = useRef<ReturnType<
     typeof createOpenAIRealtimeAdapter | typeof createLiveAdapter
   > | null>(null);
+  const replyMeter = useRef<(() => number) | undefined>(undefined);
+  const readVoiceLevel = useCallback((source: "microphone" | "playback") => {
+    const mic = microphone.current;
+    if (source === "microphone") return mic?.microphoneLevel?.() ?? 0;
+    if (replyMeter.current) return replyMeter.current();
+    return mic && "playbackLevel" in mic ? mic.playbackLevel() : undefined;
+  }, []);
   const capture = useRef<Capture | undefined>(undefined);
   const stopSpeech = useRef<(() => void) | undefined>(undefined);
   const session = useMemo(
@@ -89,6 +96,7 @@ export function useTutor(
       audio.current++;
       stopSpeech.current?.();
       stopSpeech.current = undefined;
+      replyMeter.current = undefined;
       setPreparing(false);
       if (preserveLive && mic && "native" in mic && mic.native) return;
       setHearing(false);
@@ -486,6 +494,7 @@ export function useTutor(
       if (state.policy === "closed" || state.policy === "excluded") return;
       const onState = (value: "speaking" | "done" | "error") => {
         if (generation !== audio.current) return;
+        if (value !== "speaking") replyMeter.current = undefined;
         setPreparing(false);
         setHearing(value === "speaking");
         actor.send({
@@ -496,6 +505,9 @@ export function useTutor(
           setSpeechError(
             "A local speaking voice isn’t available. You can still read and review the exact text.",
           );
+      };
+      const onMeter = (read: () => number) => {
+        if (generation === audio.current) replyMeter.current = read;
       };
       if (dynamic) {
         const valid = () =>
@@ -517,6 +529,7 @@ export function useTutor(
           valid,
           () => onState("speaking"),
           delivery,
+          onMeter,
         );
         if (!valid()) return;
         if (result !== "unavailable") {
@@ -539,10 +552,11 @@ export function useTutor(
           return;
         setSpeechError("Using your device voice for this reply.");
       }
-      if (play?.(() => onState("done"))) {
+      if (play?.(() => onState("done"), onMeter)) {
         queued = true;
         onState("speaking");
       } else {
+        replyMeter.current = undefined;
         const cancelLocal = readLocally(text, rate, onState, voice);
         queued = !!cancelLocal;
         if (cancelLocal)
@@ -556,6 +570,7 @@ export function useTutor(
       delivery?.controller.abort();
       if (!queued && audio.current === generation) {
         controller.abort();
+        replyMeter.current = undefined;
         setPreparing(false);
       }
     }
@@ -830,6 +845,7 @@ export function useTutor(
         actor.send({ type: "VOICE_STATE_CHANGED", state: "ready" });
     },
     hearing,
+    readVoiceLevel,
     liveDelivery,
     nativeReply: () => {
       const mic = microphone.current;

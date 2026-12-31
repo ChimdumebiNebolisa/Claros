@@ -59,6 +59,7 @@ export type ConversationWorkspaceProps = {
   | "onInterrupt"
   | "onCancelPlayback"
   | "onToggleMute"
+  | "readVoiceLevel"
 >;
 
 function ConversationTurn({ turn }: { turn: ConversationTurnType }) {
@@ -166,6 +167,7 @@ export function ConversationWorkspace({
   retryHelp,
   candidateText,
   voiceState,
+  readVoiceLevel,
   inputFocus,
   canRewrite = true,
   draftState,
@@ -331,6 +333,7 @@ export function ConversationWorkspace({
               onPause={onPause}
               onCancelCapture={onCancelCapture}
               state={voiceState}
+              readVoiceLevel={readVoiceLevel}
               captureState={captureState}
               muted={muted}
               onStart={onStart}

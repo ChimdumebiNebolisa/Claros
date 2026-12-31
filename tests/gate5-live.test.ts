@@ -48,15 +48,21 @@ function setup() {
   );
   const start = vi.fn(),
     stop = vi.fn();
+  const readPlayback = vi.fn((samples: Float32Array) => samples.fill(0));
   vi.stubGlobal(
     "AudioContext",
     vi.fn(function () {
       return {
         currentTime: 1,
+        state: "running",
         resume: vi.fn(),
         close: async () => {},
         audioWorklet: { addModule: vi.fn() },
         createMediaStreamSource: () => ({ connect: vi.fn() }),
+        createAnalyser: () => ({
+          connect: vi.fn(),
+          getFloatTimeDomainData: readPlayback,
+        }),
         createBuffer: () => ({
           duration: 0.1,
           getChannelData: () => new Float32Array(2400),
@@ -67,8 +73,33 @@ function setup() {
   );
   const event = (type: string, fields = {}) =>
     ws.onmessage({ data: JSON.stringify({ type, ...fields }) });
-  return { events, adapter, track, ws, event, port, start, stop };
+  return { events, adapter, track, ws, event, port, start, stop, readPlayback };
 }
+
+it("reads the captured mic and rendered speaker levels and clears them on pause or mute", async () => {
+  const { adapter, ws, event, port, readPlayback } = setup();
+  await adapter.connect(binding);
+  const data = new Int16Array(960).fill(4096).buffer;
+  port.onmessage({ data });
+  expect(adapter.microphoneLevel()).toBe(0);
+  event("listening");
+  port.onmessage({ data });
+  expect(adapter.microphoneLevel()).toBe(0.125);
+  port.onmessage({ data: new ArrayBuffer(1920) });
+  expect(adapter.microphoneLevel()).toBe(0);
+
+  ws.onmessage({ data });
+  expect(adapter.playbackLevel()).toBe(0);
+  readPlayback.mockImplementation((samples) => samples.fill(0.25));
+  expect(adapter.playbackLevel()).toBe(0.25);
+  adapter.mute(true);
+  expect(adapter.playbackLevel()).toBeUndefined();
+
+  port.onmessage({ data });
+  adapter.pause(true);
+  expect(adapter.microphoneLevel()).toBe(0);
+  adapter.destroy();
+});
 
 it("waits for server permission and mutes input until reauthorized", async () => {
   const { events, adapter, track, ws, event, port } = setup();

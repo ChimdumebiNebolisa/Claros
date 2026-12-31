@@ -2192,6 +2192,7 @@ export default function WorkspaceShell({
               void tutor.speak("Draft. " + context.candidate?.text)
             }
             voiceAvailable={tutor.status?.voice_available}
+            readVoiceLevel={tutor.readVoiceLevel}
             onPause={tutor.micControls.onPause}
             onCancelCapture={tutor.micControls.onCancelCapture}
             paused={tutor.paused}

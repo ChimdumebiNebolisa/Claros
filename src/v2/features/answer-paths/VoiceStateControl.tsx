@@ -11,6 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/v2/ui/Button";
 import type { CaptureState, VoiceState } from "../../domain/contracts";
 
@@ -19,6 +20,7 @@ export type VoiceStateControlProps = {
   voiceAvailable?: boolean;
   captureState?: CaptureState;
   muted?: boolean;
+  readVoiceLevel?: (source: "microphone" | "playback") => number | undefined;
   inAnswer?: boolean;
   prominent?: boolean;
   onCancelPlayback?: () => void;
@@ -67,11 +69,55 @@ const helpForState: Record<VoiceState, string> = {
   disconnected: "Retry voice or keep typing.",
 };
 
+function VoiceMeter({
+  source,
+  readLevel,
+}: {
+  source: "microphone" | "playback";
+  readLevel: NonNullable<VoiceStateControlProps["readVoiceLevel"]>;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const meter = ref.current;
+    if (!meter) return;
+    const update = () => {
+      const amplitude = readLevel(source);
+      if (amplitude === undefined) {
+        delete meter.dataset.level;
+        return;
+      }
+      const decibels = 20 * Math.log10(amplitude);
+      const bars = Math.max(0, Math.min(5, Math.ceil((decibels + 46) / 7)));
+      const level = String(bars);
+      if (level !== meter.dataset.level) meter.dataset.level = level;
+    };
+    update();
+    const timer = window.setInterval(update, 40);
+    return () => window.clearInterval(timer);
+  }, [readLevel, source]);
+
+  return (
+    <span
+      ref={ref}
+      className="answer-voice-meter"
+      data-source={source}
+      aria-hidden="true"
+    >
+      <i />
+      <i />
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 export function VoiceStateControl({
   state,
   voiceAvailable = true,
   captureState = state === "listening" ? "active" : "inactive",
   muted = false,
+  readVoiceLevel,
   inAnswer = false,
   prominent = false,
   onCancelPlayback,
@@ -132,6 +178,12 @@ export function VoiceStateControl({
         : status === "listening" && captureState === "active"
           ? "listening"
           : "still";
+    const meterSource =
+      !thinking && state === "speaking" && !muted
+        ? "playback"
+        : motion === "listening"
+          ? "microphone"
+          : undefined;
     return (
       <div aria-label="Voice controls" data-voice={motion}>
         <div
@@ -146,13 +198,20 @@ export function VoiceStateControl({
                 ? "Ready to listen"
                 : voiceLabels[status]}
           </strong>
+          {suspended && (state === "speaking" || state === "thinking") && (
+            <span> · {voiceLabels[state]}</span>
+          )}
+          {readVoiceLevel && meterSource && (
+            <VoiceMeter
+              key={meterSource}
+              source={meterSource}
+              readLevel={readVoiceLevel}
+            />
+          )}
           {captureState === "active" &&
             state !== "permission" &&
             !isFailure &&
             (loadingVoice || status !== "listening") && <span> · Mic on</span>}
-          {suspended && (state === "speaking" || state === "thinking") && (
-            <span> · {voiceLabels[state]}</span>
-          )}
         </div>
         <div className="answer-controls">
           <Button
@@ -165,16 +224,6 @@ export function VoiceStateControl({
             <Keyboard aria-hidden="true" size={23} />
             <span>Type</span>
           </Button>
-          <svg
-            className="answer-waves"
-            viewBox="0 0 360 76"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path d="M0 38 Q22 38 37 34 T72 41 C109 68 123 2 154 14 S191 76 225 42 S259 8 286 33 S319 38 360 38" />
-            <path d="M0 38 C40 38 51 56 79 35 S108 4 142 40 S178 86 219 38 S252 47 282 49 S314 38 360 38" />
-            <path d="M0 38 Q30 38 53 40 C90 48 98 5 132 29 S193 67 217 32 S254 65 289 41 S328 38 360 38" />
-          </svg>
           <Button
             color="tertiary"
             className={

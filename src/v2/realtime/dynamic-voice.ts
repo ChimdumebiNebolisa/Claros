@@ -5,6 +5,7 @@ import {
 } from "../api/client";
 import type { LiveDelivery } from "../api/tutor-session";
 import { ready } from "./reviewed-voice";
+import { createPlaybackMeter } from "./playback-meter";
 
 export type Recording = { reply: TutorTurnResult; chunks: Uint8Array[] };
 
@@ -18,6 +19,7 @@ export async function playSpeech(
   current: () => boolean,
   started: () => void,
   delivery?: LiveDelivery,
+  onMeter?: (read: () => number) => void,
 ): Promise<Recording | "interrupted" | "unavailable"> {
   const controller = new AbortController();
   let ctx = primed;
@@ -54,6 +56,8 @@ export async function playSpeech(
       ),
     ]);
     active();
+    const meter = onMeter ? createPlaybackMeter(ctx) : undefined;
+    if (meter) onMeter?.(meter.level);
     deadline(6500);
     const chunks: Uint8Array[] = [];
     const source =
@@ -90,7 +94,7 @@ export async function playSpeech(
           samples[i] = data.getInt16(start + 2 * i, true) / 32768;
         const node = ctx.createBufferSource();
         node.buffer = buffer;
-        node.connect(ctx.destination);
+        node.connect(meter?.input ?? ctx.destination);
         end = Math.max(end, ctx.currentTime + 0.015);
         active();
         node.start(end);

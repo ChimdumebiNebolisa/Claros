@@ -1,6 +1,7 @@
 import { type TutorTurnResult } from "../api/client";
 import type { Capture, InputEvent } from "./openai-realtime-adapter";
 import workletUrl from "./live-capture.js?url&no-inline";
+import { createPlaybackMeter } from "./playback-meter";
 
 const rate = 24000;
 
@@ -26,6 +27,9 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
   let caption = "";
   let turn: string | undefined;
   let cursor = 0;
+  let inputLevel = 0;
+  let lastInputAt = -Infinity;
+  let playbackMeter: ReturnType<typeof createPlaybackMeter> | undefined;
   let loud = 0;
   let speaking = false;
   let timeout: number | undefined;
@@ -95,7 +99,8 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
     const source = audio.createBufferSource();
     source.buffer = buffer;
-    source.connect(audio.destination);
+    playbackMeter ??= createPlaybackMeter(audio);
+    source.connect(playbackMeter.input);
     playing.add(source);
     source.onended = () => playing.delete(source);
     cursor = Math.max(audio.currentTime + 0.015, cursor);
@@ -277,10 +282,14 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
           if (online) window.clearTimeout(timeout);
           emit({ type: "state", state: "listening" });
         }
+        const samples = new Int16Array(data);
+        let energy = 0;
+        for (let i = 0; i < samples.length; i += 8) energy += samples[i] ** 2;
+        inputLevel = Math.sqrt((8 * energy) / samples.length) / 32768;
+        lastInputAt = performance.now();
         if (!online) {
           // Skip digital silence before the first sample, never drop words.
-          if (!opening.length && !new Int16Array(data).some((x) => x !== 0))
-            return;
+          if (!opening.length && !samples.some((x) => x !== 0)) return;
           if (opening.length === 50) return fail();
           opening.push(data);
           return;
@@ -288,9 +297,6 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
         if (socket.bufferedAmount > 96000) return fail();
         socket.send(data);
         // Cut the speaker locally while the new words are still in flight.
-        const samples = new Int16Array(data);
-        let energy = 0;
-        for (let i = 0; i < samples.length; i += 8) energy += samples[i] ** 2;
         loud = energy > (500 ** 2 * samples.length) / 8 ? loud + 1 : 0;
         if (loud === 3 && !text) {
           interrupt();
@@ -314,6 +320,15 @@ export function createLiveAdapter(emit: (event: InputEvent) => void) {
     connect,
     destroy,
     interrupt,
+    microphoneLevel() {
+      return !closed && receiving && performance.now() - lastInputAt < 120
+        ? inputLevel
+        : 0;
+    },
+    playbackLevel() {
+      if (!speaking) return;
+      return playing.size ? playbackMeter?.level() : 0;
+    },
     advance(version: number) {
       send({ type: "advance", version });
     },
