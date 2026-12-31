@@ -5,9 +5,10 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
-from backend.realtime import live
+from backend.realtime import live, rtc
 
 LOUD = b"\x00\x10" * 2400
 BINDING = live.Binding(
@@ -196,6 +197,29 @@ async def test_no_browser_authority(conversation, frame):
     conversation.browser.receive.return_value = {"type": "websocket.receive", **frame}
     with pytest.raises(ValueError):
         await conversation.listen()
+
+
+@pytest.mark.parametrize("status,reason", [(401, "authorization"), (403, "access"), (429, "busy")])
+async def test_declined_voice_start_releases_reservation_without_provider_text(
+    conversation, monkeypatch, status, reason
+):
+    def reject(*args):
+        rtc.check_start(httpx.Response(status, text="private error detail"))
+
+    monkeypatch.setattr(live, "media_session", reject)
+    await conversation.run("owner")
+    assert conversation.refused
+    conversation.browser.send_json.assert_awaited_once_with(
+        {"type": "provider_rejected", "sequence": 0, "reason": reason}
+    )
+
+
+def test_unconfirmed_start_is_not_a_refusal():
+    with pytest.raises(ValueError):
+        rtc.check_start(httpx.Response(502))
+    with pytest.raises(live.CreditLimit):
+        rtc.check_start(httpx.Response(429, json={"error": {"code": "credit_balance_exhausted"}}))
+    rtc.check_start(httpx.Response(201))
 
 
 async def test_credit_refusal_before_start_never_opens_mic(conversation, monkeypatch):

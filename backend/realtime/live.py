@@ -16,7 +16,7 @@ from typing import Literal
 from fastapi import WebSocket
 
 from backend.realtime import supervision
-from backend.realtime.rtc import CreditLimit, media_session
+from backend.realtime.rtc import CreditLimit, SessionRejected, media_session
 from backend.realtime.turns import Detector, probability
 from backend.tutoring.models import Identifier, Record
 from backend.tutoring.semantics import restriction
@@ -39,7 +39,9 @@ For WHY or HOW tasks, do NOT explain the target process or mention what
 it uses, makes or causes. This includes follow-ups like "what does it mean?"
 Teach instead. Show a tiny worked example on a DIFFERENT subject, then
 let them apply the reasoning. Leave a real step for them to work out.
-If they ask for a name, give JUST the name if naming isn't assessed.
+If a name is printed on the sheet and naming isn't assessed, say JUST
+the name, even if they add "don't do it for me". Don't promise or refuse.
+When a reference is unclear, ask which word. Never send them away to read.
 Example when asked why ice melted: "What's that called?" "Melting."
 "What's that mean?" "A solid turning liquid. That's the change you saw.
 A cause explains a change, like a bell ringing because I pressed a button."
@@ -523,6 +525,9 @@ class Conversation:
         except CreditLimit:
             self.refused = True
             await self.emit("provider_limit")
+        except SessionRejected as exc:
+            self.refused = True
+            await self.emit("provider_rejected", reason=str(exc))
         finally:
             detector.cancel()
             await asyncio.gather(detector, return_exceptions=True)
@@ -584,6 +589,7 @@ async def live_session(socket: WebSocket):
         await socket.close(code=1008)
         return
     await socket.accept()
+    stage = "binding"
     try:
         raw = await asyncio.wait_for(socket.receive_text(), 10)
         if len(raw) > 1024:
@@ -610,12 +616,14 @@ async def live_session(socket: WebSocket):
             # The owner and question are authorized. Only the tab can hold
             # the opening audio until the budget and media checks also pass.
             await session.emit("capture_ready")
+            stage = "reservation"
             key = secrets.token_hex(32)
             if not await asyncio.to_thread(speech.budget.update, key, reserve=RESERVATION):
                 await socket.send_json({"type": "unavailable"})
                 return
             try:
                 async with asyncio.timeout(SECONDS + 12):
+                    stage = "media"
                     await session.run(owner)
             finally:
                 duration = session.seconds
@@ -654,7 +662,7 @@ async def live_session(socket: WebSocket):
         logging.getLogger(__name__).warning("Voice interrupted (%s)", type(exc).__name__)
         # No socket events, worksheet data, transcripts or credentials in logs.
         with suppress(Exception):
-            await socket.send_json({"type": "disconnected"})
+            await socket.send_json({"type": "disconnected", "stage": stage})
     finally:
         with suppress(Exception):
             await socket.close()

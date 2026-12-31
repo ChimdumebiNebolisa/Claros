@@ -100,6 +100,9 @@ it reuses them only if the source digest matches the server's record.
 GPT-Live speaks directly. Luna monitors in Fast mode after playback begins.
 Typed turns use standard processing. The cumulative speech budget includes
 active and standby time, background supervision and separate speech rendering.
+An explicit rejection before session creation settles as refused with no
+charge. Timeouts, ambiguous upstream failures and missing final usage retain the
+reservation. Only a fixed category reaches the browser, never provider text.
 The browser may play an exact, digest-verified Marin
 line for fixed controls after checking that the release is current.
 
