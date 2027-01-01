@@ -286,6 +286,10 @@ HTTP. The bridge has no public route. A Durable Object per key serializes
 create-only writes, manifest compare-and-swap and generation-checked deletes.
 Each write gets a fresh generation even for identical bytes. Export retries
 for the same assignment version remain idempotent across container restarts.
+If a write fails or its lease expires, the next attempt keeps the export ID
+and appends `_retry_{reservation_generation}` to its private directory name.
+Only the current reservation can record success or failure. Downloads use
+the immutable object reference recorded on success.
 
 Local development and tests can use the filesystem. Production rejects local
 storage. Owner access expires after 24 hours. R2 lifecycle deletion happens

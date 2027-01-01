@@ -25,7 +25,7 @@ from backend.document_execution import DocumentExecutionTimeout
 from backend.domain import RephraseRecord
 from backend.main import create_app
 from backend.service import AssignmentApplicationService
-from backend.storage import LocalObjectStore
+from backend.storage import LocalObjectStore, VersionedManifest
 from backend.tutoring.models import Authority
 from backend.tutoring.semantics import Exposure, TutorText
 
@@ -899,6 +899,39 @@ def test_interrupted_export_status_and_retry_share_one_identity(harness: Harness
         assert response.json()["status"] == "complete"
         assert response.json()["export_id"] == reserved.export.export_id
     assert len(harness.service.manifests.load(assignment_id).manifest.exports) == 1
+
+
+async def test_late_export_cannot_settle_a_reclaimed_attempt(harness: Harness) -> None:
+    assignment, confirmation = _answer_first_question(harness)
+    assignment_id = assignment["assignment_id"]
+    service = harness.service
+
+    def reserve() -> VersionedManifest:
+        current = service.manifests.load(assignment_id)
+        started = service_module.start_export(
+            current.manifest,
+            assignment_version=confirmation["version"],
+            idempotency_key="interrupted-export-same-key",
+            now=harness.clock(),
+            stale_after_seconds=harness.settings.request_timeout_seconds,
+        )
+        return service._save(current, started.manifest)
+
+    original = reserve()
+    export_id = original.manifest.exports[0].export_id
+    harness.clock.advance(seconds=harness.settings.request_timeout_seconds)
+    retry = reserve()
+    assert not await service._record_export_failure(original, export_id, "publish_failed")
+    with pytest.raises(service_module.ClarosError) as error:
+        service._complete_published_export(
+            original,
+            export_id=export_id,
+            object_ref=original.manifest.source,
+            manifest_ref=original.manifest.physical_ir,
+        )
+    assert error.value.code == "publish_failed"
+    assert service.manifests.load(assignment_id) == retry
+    assert await service._record_export_failure(retry, export_id, "publish_failed")
 
 
 def test_export_failure_polling_and_error_translation(
