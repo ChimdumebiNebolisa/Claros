@@ -1332,10 +1332,15 @@ class AssignmentApplicationService:
                 answers,
                 timeout_seconds=budget.remaining(self._document_timeout_seconds),
             )
+            # An interrupted OpenPDF render may leave different bytes at the old
+            # key. Keep the public ID stable and isolate each reclaimed write.
+            publication_id = started.export.export_id
+            if started.replayed:
+                publication_id = f"{publication_id}_retry_{active.generation}"
             pdf_metadata, pdf_created = await self._run_storage(
                 partial(
                     self._create_or_verify,
-                    export_pdf_object_key(assignment_id, started.export.export_id),
+                    export_pdf_object_key(assignment_id, publication_id),
                     artifact.pdf_bytes,
                     content_type="application/pdf",
                 ),
@@ -1348,7 +1353,7 @@ class AssignmentApplicationService:
             manifest_metadata, manifest_created = await self._run_storage(
                 partial(
                     self._create_or_verify,
-                    export_manifest_object_key(assignment_id, started.export.export_id),
+                    export_manifest_object_key(assignment_id, publication_id),
                     artifact.manifest_bytes,
                     content_type="application/json; charset=utf-8",
                 ),
@@ -2054,6 +2059,7 @@ class AssignmentApplicationService:
         manifest_ref: ObjectReference,
     ) -> tuple[VersionedManifest, Any]:
         current = observed
+        reservation = _find_export(observed.manifest, export_id)
         for _attempt in range(4):
             existing = _find_export(current.manifest, export_id)
             if existing.status == DomainExportStatus.COMPLETE:
@@ -2066,7 +2072,7 @@ class AssignmentApplicationService:
                     status_code=409,
                     version=current.manifest.version,
                 )
-            if existing.status != DomainExportStatus.CREATING:
+            if existing.status != DomainExportStatus.CREATING or existing != reservation:
                 raise ClarosError(
                     code="publish_failed",
                     message=_SAFE_EXPORT_FAILURES["publish_failed"],
@@ -2127,10 +2133,11 @@ class AssignmentApplicationService:
         budget: _RequestBudget | None = None,
     ) -> bool:
         current = observed
+        reservation = _find_export(observed.manifest, export_id)
         for _attempt in range(4):
             try:
                 export = _find_export(current.manifest, export_id)
-                if export.status == DomainExportStatus.COMPLETE:
+                if export.status != DomainExportStatus.CREATING or export != reservation:
                     return False
                 updated, _export = fail_export(
                     current.manifest, export_id=export_id, failure_code=code

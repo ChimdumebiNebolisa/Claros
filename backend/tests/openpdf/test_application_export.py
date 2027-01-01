@@ -18,7 +18,12 @@ from backend.config import Settings
 from backend.main import create_app
 from backend.openpdf import OpenPdfRuntime, OpenPdfWorkerExportEngine
 from backend.service import AssignmentApplicationService
-from backend.storage import LocalObjectStore, export_manifest_object_key
+from backend.storage import (
+    LocalObjectStore,
+    ObjectMetadata,
+    StorageError,
+    export_manifest_object_key,
+)
 from backend.tests.document.factories import worksheet_pdf
 
 ORIGIN = "http://testserver"
@@ -121,6 +126,51 @@ def _confirm(
     result = confirmation.json()
     assignment["version"] = result["version"]
     return result
+
+
+def test_openpdf_retry_after_lost_pdf_write_acknowledgement(
+    tmp_path: Path,
+    openpdf_worker_jar: Path,
+    qpdf_executable: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        tmp_path / "objects",
+        pdf_engine="openpdf",
+        openpdf_jar_path=openpdf_worker_jar,
+        openpdf_qpdf_path=qpdf_executable,
+    )
+    app = create_app(settings=settings)
+    with TestClient(app) as client:
+        assignment = _create(client)
+        exact = "Sunlight provides energy for photosynthesis."
+        _confirm(client, assignment, 0, exact)
+        path = f"/api/v2/assignments/{assignment['assignment_id']}/exports"
+        body = {
+            "assignment_version": assignment["version"],
+            "idempotency_key": "openpdf-retry-after-lost-ack",
+        }
+        service = app.state.assignment_service
+        create = service.store.create
+
+        def lose_ack(key: str, data: bytes, *, content_type: str) -> ObjectMetadata:
+            metadata = create(key, data, content_type=content_type)
+            if key.endswith("/completed.pdf"):
+                raise StorageError("Write acknowledged too late")
+            return metadata
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(service.store, "create", lose_ack)
+            failed = client.post(path, json=body, headers=HEADERS)
+        assert failed.status_code == 503
+        (first,) = service.manifests.load(assignment["assignment_id"]).manifest.exports
+        retry = client.post(path, json=body, headers=HEADERS)
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["export_id"] == first.export_id
+        download = client.get(retry.json()["download_url"])
+        assert download.status_code == 200
+        assert exact in PdfReader(BytesIO(download.content)).pages[0].extract_text()
+        assert client.post(path, json=body, headers=HEADERS).json() == retry.json()
 
 
 def test_normal_application_factory_endpoint_exports_with_openpdf(
