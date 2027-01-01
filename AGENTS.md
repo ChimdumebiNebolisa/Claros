@@ -19,6 +19,8 @@ When project sources conflict, use this order:
 Before non-trivial code, architecture, schema, integration, or refactoring,
 read `docs/agents/engineering.md`.
 
+- Merge production changes into `main` before deploying. Verify the release
+  commit is on `origin/main` and deploy from that clean revision.
 - Keep exact-answer review, deterministic server-owned placement, immutable
   source objects, and derivative-only export intact.
 - Treat missing or unreadable inline space as an attached-answer-page outcome;
